@@ -75,6 +75,61 @@ impl LoadedWindows {
     }
 }
 
+/// AI 活跃请求表：取消以 `requestId` 为键。
+/// `ai_chat` 开始时注册，结束时移除；`ai_cancel_chat` 标记取消位，
+/// 流式循环在每次发送事件前检查该位。
+#[derive(Default)]
+pub struct AiActiveRequests(pub Mutex<HashMap<String, AiRequestHandle>>);
+
+/// 单个活跃 AI 请求的取消句柄。
+#[derive(Default)]
+pub struct AiRequestHandle {
+    pub cancelled: bool,
+}
+
+impl AiActiveRequests {
+    pub fn register(&self, request_id: &str) -> Result<(), AppError> {
+        self.0
+            .lock()
+            .map_err(|error| AppError::Native(error.to_string()))?
+            .insert(request_id.to_string(), AiRequestHandle::default());
+        Ok(())
+    }
+
+    pub fn unregister(&self, request_id: &str) -> Result<(), AppError> {
+        self.0
+            .lock()
+            .map_err(|error| AppError::Native(error.to_string()))?
+            .remove(request_id);
+        Ok(())
+    }
+
+    /// 标记取消。返回是否存在该请求（不存在的 requestId 为幂等 no-op 并返回 false）。
+    pub fn cancel(&self, request_id: &str) -> Result<bool, AppError> {
+        let mut map = self
+            .0
+            .lock()
+            .map_err(|error| AppError::Native(error.to_string()))?;
+        if let Some(handle) = map.get_mut(request_id) {
+            handle.cancelled = true;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    /// 查询请求是否已被取消（不存在视为未取消）。
+    pub fn is_cancelled(&self, request_id: &str) -> Result<bool, AppError> {
+        let map = self
+            .0
+            .lock()
+            .map_err(|error| AppError::Native(error.to_string()))?;
+        Ok(map
+            .get(request_id)
+            .map(|handle| handle.cancelled)
+            .unwrap_or(false))
+    }
+}
+
 pub struct WorkspaceWatcherState {
     watcher: Mutex<RecommendedWatcher>,
     watched_roots: Arc<Mutex<HashSet<PathBuf>>>,
@@ -219,11 +274,30 @@ fn path_to_string(path: &Path) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::aggregate_workspace_events;
+    use super::{aggregate_workspace_events, AiActiveRequests};
     use crate::models::WorkspaceChangeKind;
     use notify::{Event, EventKind};
     use std::collections::HashSet;
     use std::path::PathBuf;
+
+    #[test]
+    fn ai_requests_register_cancel_and_unregister() {
+        let registry = AiActiveRequests::default();
+
+        registry.register("req-1").unwrap();
+        assert!(!registry.is_cancelled("req-1").unwrap());
+
+        assert!(registry.cancel("req-1").unwrap());
+        assert!(registry.is_cancelled("req-1").unwrap());
+
+        // 幂等取消：重复取消同一请求返回 true，取消不存在的请求返回 false。
+        assert!(registry.cancel("req-1").unwrap());
+        assert!(!registry.cancel("req-missing").unwrap());
+        assert!(!registry.is_cancelled("req-missing").unwrap());
+
+        registry.unregister("req-1").unwrap();
+        assert!(!registry.is_cancelled("req-1").unwrap());
+    }
 
     #[test]
     fn aggregates_workspace_changes_by_root_and_kind() {

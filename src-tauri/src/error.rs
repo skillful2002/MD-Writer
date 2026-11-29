@@ -2,6 +2,7 @@ use serde::ser::{SerializeStruct, Serializer};
 use thiserror::Error;
 
 #[derive(Debug, Error)]
+#[allow(dead_code)] // P0 骨架阶段部分变体暂未被构造；步骤 5 起接入真实网络流后移除
 pub enum AppError {
     #[error("{0}")]
     Validation(String),
@@ -13,6 +14,10 @@ pub enum AppError {
     Watcher(String),
     #[error("{0}")]
     Network(String),
+    #[error("{0}")]
+    Timeout(String),
+    #[error("{0}")]
+    Cancelled(String),
     #[error("{0}")]
     Native(String),
 }
@@ -26,6 +31,16 @@ impl AppError {
         Self::Conflict(message.into())
     }
 
+    #[allow(dead_code)] // P0 骨架阶段暂未被调用；步骤 5 起接入真实网络流后移除
+    pub fn timeout(message: impl Into<String>) -> Self {
+        Self::Timeout(message.into())
+    }
+
+    #[allow(dead_code)] // P0 骨架阶段暂未被调用；步骤 5 起接入真实网络流后移除
+    pub fn cancelled(message: impl Into<String>) -> Self {
+        Self::Cancelled(message.into())
+    }
+
     pub fn code(&self) -> &'static str {
         match self {
             Self::Validation(_) => "validation_error",
@@ -33,6 +48,8 @@ impl AppError {
             Self::Io(_) => "io_error",
             Self::Watcher(_) => "watcher_error",
             Self::Network(_) => "network_error",
+            Self::Timeout(_) => "timeout_error",
+            Self::Cancelled(_) => "cancelled",
             Self::Native(_) => "native_error",
         }
     }
@@ -84,5 +101,14 @@ mod tests {
 
         assert_eq!(value["code"], "document_conflict");
         assert_eq!(value["message"], "conflict");
+    }
+
+    #[test]
+    fn serializes_timeout_and_cancelled_codes() {
+        let timeout = serde_json::to_value(AppError::timeout("request exceeded 30000ms")).unwrap();
+        assert_eq!(timeout["code"], "timeout_error");
+
+        let cancelled = serde_json::to_value(AppError::cancelled("user stopped")).unwrap();
+        assert_eq!(cancelled["code"], "cancelled");
     }
 }
