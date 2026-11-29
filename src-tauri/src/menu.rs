@@ -2,7 +2,6 @@ use crate::events::emit_menu_event;
 use std::collections::HashMap;
 use std::fs;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
-use tauri::Manager;
 
 fn accelerator(
     shortcuts: &HashMap<String, String>,
@@ -264,20 +263,11 @@ fn build_menu(
 }
 
 fn read_recent_folders(app: &tauri::AppHandle) -> Vec<(String, String)> {
-    let dir = match app.path().app_data_dir() {
-        Ok(d) => d,
+    let history = match crate::commands::config::read_app_history(app) {
+        Ok(h) => h,
         Err(_) => return Vec::new(),
     };
-    let path = dir.join("history.json");
-    let content = match fs::read_to_string(&path) {
-        Ok(c) => c,
-        Err(_) => return Vec::new(),
-    };
-    let value: serde_json::Value = match serde_json::from_str(&content) {
-        Ok(v) => v,
-        Err(_) => return Vec::new(),
-    };
-    let arr = match value.get("recentFolders").and_then(|v| v.as_array()) {
+    let arr = match history.recent_folders.as_array() {
         Some(a) => a,
         None => return Vec::new(),
     };
@@ -294,20 +284,11 @@ fn read_recent_folders(app: &tauri::AppHandle) -> Vec<(String, String)> {
 /// 这些项会作为「打开历史记录」子菜单中「最近打开的文件」分组展示，
 /// 命令 id 形如 file.openRecentFile.<index>。
 fn read_recent_files(app: &tauri::AppHandle) -> Vec<(String, String)> {
-    let dir = match app.path().app_data_dir() {
-        Ok(d) => d,
+    let history = match crate::commands::config::read_app_history(app) {
+        Ok(h) => h,
         Err(_) => return Vec::new(),
     };
-    let path = dir.join("history.json");
-    let content = match fs::read_to_string(&path) {
-        Ok(c) => c,
-        Err(_) => return Vec::new(),
-    };
-    let value: serde_json::Value = match serde_json::from_str(&content) {
-        Ok(v) => v,
-        Err(_) => return Vec::new(),
-    };
-    let arr = match value.get("recentFiles").and_then(|v| v.as_array()) {
+    let arr = match history.recent_files.as_array() {
         Some(a) => a,
         None => return Vec::new(),
     };
@@ -322,30 +303,36 @@ fn read_recent_files(app: &tauri::AppHandle) -> Vec<(String, String)> {
 
 /// 读取设置中「菜单中显示的历史记录条数」(recentFoldersInMenu)，默认 10。
 /// 该值同时限制「打开历史记录」子菜单中文件夹与文件两个分组的展示数量。
-/// 位于 settings.json 的 { "settings": { "recentFoldersInMenu": N } }。
+/// 优先读取新位置 `~/.md-writer/settings.json`；
+/// 迁移窗口内（新位置缺失但旧位置存在）兼容读 `app_data_dir/settings.json`。
 fn read_recent_menu_limit(app: &tauri::AppHandle) -> usize {
     const DEFAULT_LIMIT: usize = 10;
-    let dir = match app.path().app_data_dir() {
-        Ok(d) => d,
-        Err(_) => return DEFAULT_LIMIT,
+
+    let read_limit_from = |path: &std::path::Path| -> Option<usize> {
+        let content = fs::read_to_string(path).ok()?;
+        let value: serde_json::Value = serde_json::from_str(&content).ok()?;
+        value
+            .get("settings")
+            .and_then(|s| s.get("recentFoldersInMenu"))
+            .and_then(|n| n.as_u64())
+            .filter(|n| *n >= 1)
+            .map(|n| n as usize)
     };
-    let path = dir.join("settings.json");
-    let content = match fs::read_to_string(&path) {
-        Ok(c) => c,
-        Err(_) => return DEFAULT_LIMIT,
-    };
-    let value: serde_json::Value = match serde_json::from_str(&content) {
-        Ok(v) => v,
-        Err(_) => return DEFAULT_LIMIT,
-    };
-    match value
-        .get("settings")
-        .and_then(|s| s.get("recentFoldersInMenu"))
-        .and_then(|n| n.as_u64())
-    {
-        Some(n) if n >= 1 => n as usize,
-        _ => DEFAULT_LIMIT,
+
+    if let Ok(new_path) = crate::commands::config::app_settings_path() {
+        if let Some(limit) = read_limit_from(&new_path) {
+            return limit;
+        }
     }
+
+    // 迁移窗口兼容：新位置尚未生成时读旧位置。
+    if let Some(legacy_path) = crate::commands::config::legacy_settings_path(app) {
+        if let Some(limit) = read_limit_from(&legacy_path) {
+            return limit;
+        }
+    }
+
+    DEFAULT_LIMIT
 }
 
 pub fn setup_menu(

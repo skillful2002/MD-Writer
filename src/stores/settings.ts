@@ -3,11 +3,10 @@ import { watch, type WatchStopHandle } from 'vue';
 import type { Theme as AppTheme, ThemeId } from '../themes/types';
 import { applyTheme, generateThemeId, getAllPresetThemes, getTheme } from '../themes/manager';
 import {
-  readStoredFocusMode,
-  readStoredSettings,
-  writeStoredFocusMode,
-  writeStoredSettings,
-} from '../services/tauri/store';
+  readAppSettings,
+  writeAppSettings,
+  type AppSettingsContainer,
+} from '../services/tauri/config';
 import { PANEL_WIDTH_LIMITS } from '../composables/usePanelResize';
 
 export interface Settings {
@@ -121,9 +120,12 @@ export const useSettingsStore = defineStore('settings', {
 
       saveTimeout = setTimeout(async () => {
         try {
-          await writeStoredSettings({
-            ...newSettings,
-            configVersion: CURRENT_CONFIG_VERSION,
+          await writeAppSettings({
+            settings: {
+              ...newSettings,
+              configVersion: CURRENT_CONFIG_VERSION,
+            },
+            focusMode: this.isFocusMode,
           });
         } catch (error) {
           console.error('[Settings] 保存配置失败:', error);
@@ -135,10 +137,11 @@ export const useSettingsStore = defineStore('settings', {
       let shouldPersistNormalizedState: boolean;
 
       try {
-        const [storedSettings, storedFocusMode] = await Promise.all([
-          readStoredSettings<Partial<Settings>>(),
-          readStoredFocusMode(),
-        ]);
+        const container = await readAppSettings();
+        const storedSettings = (container.settings ?? undefined) as
+          | Partial<Settings>
+          | undefined;
+        const storedFocusMode = container.focusMode;
 
         if (storedSettings) {
           this.settings = normalizeSettings(storedSettings);
@@ -157,26 +160,30 @@ export const useSettingsStore = defineStore('settings', {
         }
 
         if (shouldPersistNormalizedState) {
-          await Promise.all([
-            writeStoredSettings(this.settings),
-            writeStoredFocusMode(this.isFocusMode),
-          ]);
+          await writeAppSettings(this.buildSettingsContainer());
         }
       } catch (error) {
         console.error('[Settings] 加载配置失败:', error);
         this.settings = normalizeSettings();
         this.isFocusMode = false;
         try {
-          await Promise.all([
-            writeStoredSettings(this.settings),
-            writeStoredFocusMode(this.isFocusMode),
-          ]);
+          await writeAppSettings(this.buildSettingsContainer());
         } catch (saveError) {
           console.error('[Settings] 保存配置失败:', saveError);
         }
       }
 
       this.isLoaded = true;
+    },
+
+    buildSettingsContainer(): AppSettingsContainer {
+      return {
+        settings: {
+          ...this.settings,
+          configVersion: CURRENT_CONFIG_VERSION,
+        },
+        focusMode: this.isFocusMode,
+      };
     },
 
     updateAllThemes() {
@@ -276,7 +283,7 @@ export const useSettingsStore = defineStore('settings', {
           () => this.isFocusMode,
           (value) => {
             if (this.isLoaded) {
-              void writeStoredFocusMode(value).catch((error) => {
+              void writeAppSettings(this.buildSettingsContainer()).catch((error) => {
                 console.error('[Settings] 保存 focus mode 配置失败:', error);
               });
             }

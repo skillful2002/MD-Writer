@@ -1,4 +1,8 @@
 export const TAURI_COMMANDS = {
+  readAppSettings: 'read_app_settings_command',
+  writeAppSettings: 'write_app_settings_command',
+  readAppHistory: 'read_app_history_command',
+  writeAppHistory: 'write_app_history_command',
   authorizeImageAsset: 'authorize_image_asset',
   consumeStartupOpenRequest: 'consume_startup_open_request',
   consumeWindowOpenRequest: 'consume_window_open_request',

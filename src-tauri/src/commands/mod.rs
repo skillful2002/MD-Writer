@@ -1,9 +1,16 @@
+pub mod ai;
+pub mod config;
 pub mod document;
 pub mod fonts;
 pub mod image;
 pub mod workspace;
 pub mod window;
 
+pub use ai::{ai_cancel_chat, ai_check_config, ai_chat, ai_list_models};
+pub use config::{
+    read_app_history_command, read_app_settings_command, write_app_history_command,
+    write_app_settings_command,
+};
 pub use document::{
     authorize_image_asset, import_document_image, open_document, resolve_document_image_path,
     save_document, save_document_image,

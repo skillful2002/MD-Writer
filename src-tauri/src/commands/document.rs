@@ -330,6 +330,7 @@ mod tests {
             "third".to_string(),
             Some(opened.last_modified_ms),
             false,
+            None,
         )
         .unwrap_err();
 

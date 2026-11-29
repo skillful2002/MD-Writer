@@ -244,6 +244,7 @@ pub fn run() {
             app.manage(StartupOpenRequests::default());
             app.manage(WindowOpenRequests::default());
             app.manage(LoadedWindows::default());
+            app.manage(crate::state::AiActiveRequests::default());
             app.manage(WorkspaceWatcherState::new(&app.handle())?);
 
             {
@@ -355,7 +356,15 @@ pub fn run() {
             print_document,
             reveal_in_finder,
             set_window_background_color,
-            list_system_fonts
+            list_system_fonts,
+            read_app_settings_command,
+            write_app_settings_command,
+            read_app_history_command,
+            write_app_history_command,
+            ai_chat,
+            ai_cancel_chat,
+            ai_check_config,
+            ai_list_models
         ])
         .build(tauri::generate_context!())
         .expect("error while running tauri application")
