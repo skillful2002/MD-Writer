@@ -4,10 +4,32 @@ use crate::models::{
     AiProviderConfig, AiProviderPreset, AiStreamEvent, AiUsage,
 };
 use crate::state::AiActiveRequests;
+use std::sync::OnceLock;
 use std::time::Duration;
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, Runtime};
 use tokio::time::sleep;
+
+/// 模型列表拉取超时。
+const HTTP_TIMEOUT: Duration = Duration::from_secs(30);
+
+static AI_HTTP_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+
+/// AI 域 HTTP 客户端（与 image.rs 的客户端独立，避免超时/UA 互相影响）。
+fn ai_http_client() -> Result<reqwest::Client, AppError> {
+    if let Some(client) = AI_HTTP_CLIENT.get() {
+        return Ok(client.clone());
+    }
+    let client = reqwest::Client::builder()
+        .user_agent("MDWriter/1.2")
+        .build()
+        .map_err(|error| AppError::Network(format!("创建 AI 客户端失败: {error}")))?;
+    let _ = AI_HTTP_CLIENT.set(client);
+    AI_HTTP_CLIENT
+        .get()
+        .cloned()
+        .ok_or_else(|| AppError::Network("AI 客户端初始化失败".to_string()))
+}
 
 /// 内置 Provider 预设（与计划 7.1 一致：baseUrl/name 均为默认值可改，
 /// Claude 原生协议不纳入）。运行时从字面量表构造，单一来源。
@@ -287,28 +309,187 @@ pub fn ai_check_config() -> Result<AiConfigCheckResult, AppError> {
     })
 }
 
-/// `ai_list_models`：模型发现（P0 骨架返回空列表占位；
-/// 步骤 5 实现 Ollama `/api/tags` 与 OpenAI-compatible `/v1/models` 两种解析）。
+/// `ai_list_models`：模型发现。
+/// - Ollama 协议：`GET {base_url}/api/tags`，解析 `models[].name`
+/// - OpenAI-compatible：`GET {base_url}/models`（Bearer Key），解析 `data[].id`
+/// 成功后写 `model-cache.json`（缓存初值，供运行时 stale-while-revalidate 复用）。
 #[tauri::command]
-pub fn ai_list_models(provider_id: String, base_url: Option<String>) -> Result<Vec<AiModelInfo>, AppError> {
+pub async fn ai_list_models(
+    provider_id: String,
+    base_url: Option<String>,
+) -> Result<Vec<AiModelInfo>, AppError> {
     if provider_id.is_empty() {
         return Err(AppError::validation("providerId 不能为空"));
     }
-    // P0 骨架占位：真实实现需要 baseUrl 与网络层（步骤 5）。
-    let _ = base_url;
-    Ok(Vec::new())
+
+    let preset = find_preset(&provider_id)
+        .ok_or_else(|| AppError::validation(format!("未知 Provider 预设: {provider_id}")))?;
+
+    let base_url = base_url
+        .filter(|url| !url.trim().is_empty())
+        .unwrap_or_else(|| preset.default_base_url.clone());
+    if base_url.trim().is_empty() {
+        return Err(AppError::validation("baseUrl 不能为空（custom 预设必须手填）"));
+    }
+
+    let models = match preset.protocol {
+        crate::models::AiProviderProtocol::Ollama => list_ollama_models(&base_url).await?,
+        crate::models::AiProviderProtocol::OpenAiCompatible => {
+            list_openai_compatible_models(&base_url, None).await?
+        }
+    };
+
+    write_model_cache(&provider_id, &models)?;
+    Ok(models)
 }
+
+/// 模型列表缓存路径：`~/.md-writer/model-cache.json`。
+pub fn model_cache_path() -> Result<std::path::PathBuf, AppError> {
+    let home_dir = dirs::home_dir()
+        .ok_or_else(|| AppError::Native("无法确定用户主目录，模型缓存目录不可用".to_string()))?;
+    Ok(home_dir
+        .join(crate::commands::config::APP_CONFIG_DIR_NAME)
+        .join("model-cache.json"))
+}
+
+/// 模型列表缓存结构：按 providerId 分组，记录拉取时间。
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AiModelCache {
+    pub providers: std::collections::HashMap<String, AiModelCacheEntry>,
+}
+
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AiModelCacheEntry {
+    pub models: Vec<AiModelInfo>,
+    /// Unix 毫秒时间戳。
+    pub fetched_at_ms: u64,
+}
+
+fn read_model_cache() -> AiModelCache {
+    let Ok(content) = std::fs::read_to_string(model_cache_path().unwrap_or_default()) else {
+        return AiModelCache::default();
+    };
+    serde_json::from_str(&content).unwrap_or_default()
+}
+
+/// 写入/更新某 Provider 的缓存条目（合并保留其它 Provider 的条目）。
+fn write_model_cache(provider_id: &str, models: &[AiModelInfo]) -> Result<(), AppError> {
+    let mut cache = read_model_cache();
+    cache.providers.insert(
+        provider_id.to_string(),
+        AiModelCacheEntry {
+            models: models.to_vec(),
+            fetched_at_ms: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis() as u64)
+                .unwrap_or(0),
+        },
+    );
+    let path = model_cache_path()?;
+    let content = serde_json::to_string_pretty(&cache)
+        .map_err(|error| AppError::Native(format!("模型缓存序列化失败: {error}")))?;
+    crate::commands::config::atomic_write(&path, &content)
+}
+
+/// Ollama `GET /api/tags` → `{"models":[{"name":"llama3",...},...]}`。
+async fn list_ollama_models(base_url: &str) -> Result<Vec<AiModelInfo>, AppError> {
+    let url = format!("{}/api/tags", base_url.trim_end_matches('/'));
+    let client = ai_http_client()?;
+    let response = client
+        .get(&url)
+        .timeout(HTTP_TIMEOUT)
+        .send()
+        .await
+        .map_err(|error| AppError::Network(format!("Ollama 模型列表请求失败: {error}")))?;
+
+    let status = response.status();
+    if !status.is_success() {
+        return Err(AppError::Network(format!(
+            "Ollama 模型列表 HTTP 错误: {status}"
+        )));
+    }
+
+    let body: serde_json::Value = response
+        .json()
+        .await
+        .map_err(|error| AppError::Validation(format!("Ollama 响应解析失败: {error}")))?;
+
+    let models = body
+        .get("models")
+        .and_then(|v| v.as_array())
+        .ok_or_else(|| AppError::Validation("Ollama 响应缺少 models 数组".to_string()))?;
+
+    Ok(models
+        .iter()
+        .filter_map(|item| {
+            let id = item.get("name")?.as_str()?.to_string();
+            Some(AiModelInfo {
+                display_name: id.clone(),
+                id,
+            })
+        })
+        .collect())
+}
+
+/// OpenAI-compatible `GET {base_url}/models`（Bearer Key 可选）→
+/// `{"data":[{"id":"gpt-4o",...},...]}`。
+async fn list_openai_compatible_models(
+    base_url: &str,
+    api_key: Option<&str>,
+) -> Result<Vec<AiModelInfo>, AppError> {
+    let url = format!("{}/models", base_url.trim_end_matches('/'));
+    let client = ai_http_client()?;
+    let mut request = client.get(&url).timeout(HTTP_TIMEOUT);
+    if let Some(key) = api_key {
+        request = request.bearer_auth(key);
+    }
+    let response = request
+        .send()
+        .await
+        .map_err(|error| AppError::Network(format!("模型列表请求失败: {error}")))?;
+
+    let status = response.status();
+    if !status.is_success() {
+        return Err(AppError::Network(format!("模型列表 HTTP 错误: {status}")));
+    }
+
+    let body: serde_json::Value = response
+        .json()
+        .await
+        .map_err(|error| AppError::Validation(format!("模型列表响应解析失败: {error}")))?;
+
+    let data = body
+        .get("data")
+        .and_then(|v| v.as_array())
+        .ok_or_else(|| AppError::Validation("模型列表响应缺少 data 数组".to_string()))?;
+
+    Ok(data
+        .iter()
+        .filter_map(|item| {
+            let id = item.get("id")?.as_str()?.to_string();
+            Some(AiModelInfo {
+                display_name: id.clone(),
+                id,
+            })
+        })
+        .collect())
+}
+
 
 #[cfg(test)]
 mod tests {
     use super::{
-        ai_config_path, ai_list_models, ai_provider_presets, validate_ai_config,
-        validate_provider,
+        ai_config_path, ai_provider_presets, list_openai_compatible_models, list_ollama_models,
+        validate_ai_config, validate_provider, AiModelCache, AiModelCacheEntry,
     };
     use crate::error::AppError;
     use crate::models::{
-        AiAdvancedParams, AiConfigFile, AiGlobalConfig, AiProviderConfig, AiProviderProtocol,
+        AiAdvancedParams, AiConfigFile, AiGlobalConfig, AiModelInfo, AiProviderConfig,
+        AiProviderProtocol,
     };
+    use std::fs;
 
     fn provider(id: &str, preset_id: &str, base_url: &str, enabled: bool) -> AiProviderConfig {
         AiProviderConfig {
@@ -323,18 +504,106 @@ mod tests {
         }
     }
 
-    #[test]
-    fn list_models_rejects_empty_provider_id() {
-        let error = ai_list_models(String::new(), None).unwrap_err();
-        assert!(matches!(error, AppError::Validation(_)));
+    #[tokio::test]
+    async fn list_ollama_models_parses_tags_response() {
+        // 本地 mock server（TCP 层）验证 Ollama 解析路径。
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            use std::io::{Read, Write};
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = vec![0u8; 4096];
+            let _ = stream.read(&mut buf);
+            let body = r#"{"models":[{"name":"llama3:latest"},{"name":"qwen2.5:7b"}]}"#;
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            let _ = stream.write_all(response.as_bytes());
+        });
+
+        let models = list_ollama_models(&format!("http://{addr}")).await.unwrap();
+        server.join().unwrap();
+
+        assert_eq!(
+            models,
+            vec![
+                AiModelInfo { id: "llama3:latest".to_string(), display_name: "llama3:latest".to_string() },
+                AiModelInfo { id: "qwen2.5:7b".to_string(), display_name: "qwen2.5:7b".to_string() },
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn list_openai_compatible_models_parses_data_array() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            use std::io::{Read, Write};
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = vec![0u8; 4096];
+            let _ = stream.read(&mut buf);
+            let body = r#"{"object":"list","data":[{"id":"deepseek-chat"},{"id":"deepseek-reasoner"}]}"#;
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            let _ = stream.write_all(response.as_bytes());
+        });
+
+        let models = list_openai_compatible_models(&format!("http://{addr}"), Some("sk-test"))
+            .await
+            .unwrap();
+        server.join().unwrap();
+
+        assert_eq!(
+            models,
+            vec![
+                AiModelInfo { id: "deepseek-chat".to_string(), display_name: "deepseek-chat".to_string() },
+                AiModelInfo { id: "deepseek-reasoner".to_string(), display_name: "deepseek-reasoner".to_string() },
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn list_openai_compatible_models_reports_http_error() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            use std::io::{Read, Write};
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = vec![0u8; 4096];
+            let _ = stream.read(&mut buf);
+            let _ = stream.write_all(b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        });
+
+        let error = list_openai_compatible_models(&format!("http://{addr}"), None)
+            .await
+            .unwrap_err();
+        server.join().unwrap();
+        assert!(matches!(error, AppError::Network(_)));
     }
 
     #[test]
-    fn list_models_returns_empty_placeholder_for_valid_provider() {
-        let models =
-            ai_list_models("ollama".to_string(), Some("http://localhost:11434".to_string()))
-                .unwrap();
-        assert!(models.is_empty());
+    fn model_cache_serializes_entries() {
+        let mut cache = AiModelCache::default();
+        cache.providers.insert(
+            "ollama".to_string(),
+            AiModelCacheEntry {
+                models: vec![AiModelInfo {
+                    id: "llama3".to_string(),
+                    display_name: "llama3".to_string(),
+                }],
+                fetched_at_ms: 1234567890,
+            },
+        );
+        let serialized = serde_json::to_string(&cache).unwrap();
+        assert!(serialized.contains("\"providers\""));
+        assert!(serialized.contains("\"fetchedAtMs\":1234567890"));
+        let parsed: AiModelCache = serde_json::from_str(&serialized).unwrap();
+        assert_eq!(parsed, cache);
     }
 
     #[test]
