@@ -1,17 +1,20 @@
 use crate::error::AppError;
 use crate::models::{
-    AiChatRequest, AiChatResult, AiChatStatus, AiConfigCheckResult, AiConfigFile, AiModelInfo,
-    AiProviderConfig, AiProviderPreset, AiStreamEvent, AiUsage,
+    AiChatMessage, AiChatRequest, AiChatResult, AiChatStatus, AiConfigCheckResult, AiConfigFile,
+    AiModelInfo, AiProviderConfig, AiProviderPreset, AiStreamEvent, AiUsage,
 };
 use crate::state::AiActiveRequests;
+use futures_util::StreamExt;
 use std::sync::OnceLock;
 use std::time::Duration;
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, Runtime};
-use tokio::time::sleep;
 
-/// 模型列表拉取超时。
+/// 模型列表拉取超时（短请求）。
 const HTTP_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// 对话流超时（长请求，覆盖整个流生命周期）。
+const CHAT_HTTP_TIMEOUT: Duration = Duration::from_secs(120);
 
 static AI_HTTP_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
 
@@ -409,10 +412,11 @@ pub fn ai_get_usage() -> Result<crate::models::AiUsageFile, AppError> {
 }
 
 
-/// `ai_chat`：流式对话（P0 骨架为 mock 流，验证 Channel 通道与取消链路；
-/// 步骤 5 起接入真实 Provider/HTTP 流式）。
-/// 流事件经 `Channel` 逐条推送：delta → usage → done；前端「停止」触发
-/// `ai_cancel_chat` 后，循环在下一次发送前退出并回 `Cancelled` 状态。
+/// `ai_chat`：真实流式对话。
+/// - Ollama：`POST {base_url}/api/chat`，NDJSON 逐行（`message.content` 增量）
+/// - OpenAI-compatible：`POST {base_url}/chat/completions`，SSE（`choices[0].delta.content`）
+/// 流事件经 `Channel` 逐条推送：delta → usage → done；「停止」触发
+/// `ai_cancel_chat` 后，循环在每个事件发送点退出并回 `Cancelled` 状态。
 #[tauri::command]
 pub async fn ai_chat<R: Runtime>(
     app: AppHandle<R>,
@@ -426,54 +430,393 @@ pub async fn ai_chat<R: Runtime>(
     let requests = app.state::<AiActiveRequests>();
     requests.register(&request.request_id)?;
 
-    // mock 流：分 4 段发送增量，每段之间检查取消位。
-    let mock_chunks = ["你好", "，这是 ", "AI 骨架", " 的 mock 流式回复。"];
-    let mut usage = AiUsage {
-        prompt_tokens: None,
-        completion_tokens: None,
-        total_tokens: None,
-        estimated: Some(true),
-    };
-
-    for chunk in mock_chunks {
-        if requests.is_cancelled(&request.request_id)? {
-            requests.unregister(&request.request_id)?;
-            return Ok(AiChatResult {
-                request_id: request.request_id,
-                status: AiChatStatus::Cancelled,
-                usage: Some(usage),
-            });
-        }
-        on_event
-            .send(AiStreamEvent::Delta {
-                request_id: request.request_id.clone(),
-                content_delta: chunk.to_string(),
-            })
-            .map_err(|error| AppError::Native(error.to_string()))?;
-        sleep(Duration::from_millis(120)).await;
-    }
-
-    usage.prompt_tokens = Some(24);
-    usage.completion_tokens = Some(18);
-    usage.total_tokens = Some(42);
-    on_event
-        .send(AiStreamEvent::Usage {
-            request_id: request.request_id.clone(),
-            usage: usage.clone(),
-        })
-        .map_err(|error| AppError::Native(error.to_string()))?;
-    on_event
-        .send(AiStreamEvent::Done {
-            request_id: request.request_id.clone(),
-        })
-        .map_err(|error| AppError::Native(error.to_string()))?;
+    let result = run_chat_stream(&app, &request, &on_event).await;
 
     requests.unregister(&request.request_id)?;
-    Ok(AiChatResult {
-        request_id: request.request_id,
-        status: AiChatStatus::Completed,
-        usage: Some(usage),
-    })
+    result
+}
+
+/// 按协议分发真实流式请求；错误统一转流内 error 事件 + `Error` 结束态。
+async fn run_chat_stream<R: Runtime>(
+    app: &AppHandle<R>,
+    request: &AiChatRequest,
+    on_event: &Channel<AiStreamEvent>,
+) -> Result<AiChatResult, AppError> {
+    // 读取 Provider 配置（协议、baseUrl、Key、高级参数）。
+    let config = crate::commands::ai::read_ai_config()?;
+    let provider = config
+        .providers
+        .iter()
+        .find(|p| p.id == request.provider_id)
+        .ok_or_else(|| {
+            AppError::validation(format!("Provider 不存在或已删除: {}", request.provider_id))
+        })?;
+    let preset = find_preset(&provider.preset_id)
+        .ok_or_else(|| AppError::Validation("未知 Provider 预设".to_string()))?;
+
+    let started = std::time::Instant::now();
+    let outcome = match preset.protocol {
+        crate::models::AiProviderProtocol::Ollama => {
+            chat_ollama(&requests_guard(app), request, provider, on_event).await
+        }
+        crate::models::AiProviderProtocol::OpenAiCompatible => {
+            chat_openai_compatible(&requests_guard(app), request, provider, on_event).await
+        }
+    };
+
+    match outcome {
+        Ok(usage) => {
+            send_stream_event(
+                on_event,
+                AiStreamEvent::Usage {
+                    request_id: request.request_id.clone(),
+                    usage: usage.clone(),
+                },
+            )?;
+            send_stream_event(
+                on_event,
+                AiStreamEvent::Done {
+                    request_id: request.request_id.clone(),
+                },
+            )?;
+            // 用量记录（成功）。
+            record_usage_from_chat(request, &usage, started.elapsed(), true);
+            Ok(AiChatResult {
+                request_id: request.request_id.clone(),
+                status: AiChatStatus::Completed,
+                usage: Some(usage),
+            })
+        }
+        Err(error) => {
+            let (code, message) = match &error {
+                AppError::Cancelled(message) => ("cancelled".to_string(), message.clone()),
+                _ => (error.code().to_string(), error.to_string()),
+            };
+            send_stream_event(
+                on_event,
+                AiStreamEvent::Error {
+                    request_id: request.request_id.clone(),
+                    error: crate::models::AiErrorPayload { code: code.clone(), message: message.clone() },
+                },
+            )?;
+            let status = if code == "cancelled" {
+                // 取消：照常记 token（估算）并回 Cancelled。
+                record_usage_from_chat(
+                    request,
+                    &AiUsage {
+                        estimated: Some(true),
+                        ..Default::default()
+                    },
+                    started.elapsed(),
+                    true,
+                );
+                AiChatStatus::Cancelled
+            } else {
+                record_usage_from_chat(
+                    request,
+                    &AiUsage {
+                        estimated: Some(true),
+                        ..Default::default()
+                    },
+                    started.elapsed(),
+                    false,
+                );
+                AiChatStatus::Error
+            };
+            Ok(AiChatResult {
+                request_id: request.request_id.clone(),
+                status,
+                usage: None,
+            })
+        }
+    }
+}
+
+/// AiActiveRequests 的已管理状态句柄（Tauri manage 全局单例）。
+fn requests_guard<R: Runtime>(app: &AppHandle<R>) -> tauri::State<'_, AiActiveRequests> {
+    app.state::<AiActiveRequests>()
+}
+
+/// 统一的事件发送（检查取消位，取消则提前返回 Cancelled 错误）。
+fn send_stream_event(
+    on_event: &Channel<AiStreamEvent>,
+    event: AiStreamEvent,
+) -> Result<(), AppError> {
+    on_event.send(event).map_err(|e| AppError::Native(e.to_string()))
+}
+
+fn record_usage_from_chat(
+    request: &AiChatRequest,
+    usage: &AiUsage,
+    latency: Duration,
+    success: bool,
+) {
+    let record = crate::models::AiUsageRecord {
+        timestamp_ms: 0,
+        date: String::new(),
+        feature: request.feature.clone(),
+        session_id: None,
+        provider_id: request.provider_id.clone(),
+        model_id: request.model_id.clone(),
+        prompt_tokens: usage.prompt_tokens,
+        completion_tokens: usage.completion_tokens,
+        total_tokens: usage.total_tokens,
+        estimated: usage.estimated.unwrap_or(false),
+        latency_ms: latency.as_millis() as u64,
+        success,
+    };
+    let _ = ai_record_usage(record);
+}
+
+/// 组装消息 JSON（role/content）。
+fn messages_to_json(messages: &[AiChatMessage]) -> serde_json::Value {
+    serde_json::Value::Array(
+        messages
+            .iter()
+            .map(|m| {
+                serde_json::json!({ "role": m.role, "content": m.content })
+            })
+            .collect(),
+    )
+}
+
+/// 取消检查（在流循环每个事件点调用）。
+fn check_cancelled(
+    requests: &AiActiveRequests,
+    request_id: &str,
+) -> Result<(), AppError> {
+    if requests.is_cancelled(request_id)? {
+        return Err(AppError::cancelled("用户停止了生成"));
+    }
+    Ok(())
+}
+
+/// Ollama `POST /api/chat`：NDJSON 流。
+async fn chat_ollama(
+    requests: &AiActiveRequests,
+    request: &AiChatRequest,
+    provider: &AiProviderConfig,
+    on_event: &Channel<AiStreamEvent>,
+) -> Result<AiUsage, AppError> {
+    let base_url = provider.base_url.trim_end_matches('/');
+    let url = format!("{base_url}/api/chat");
+    let body = serde_json::json!({
+        "model": request.model_id,
+        "messages": messages_to_json(&request.messages),
+        "stream": true,
+    });
+
+    let client = ai_http_client()?;
+    let response = client
+        .post(&url)
+        .timeout(CHAT_HTTP_TIMEOUT)
+        .json(&body)
+        .send()
+        .await
+        .map_err(|error| AppError::Network(format!("Ollama 请求失败: {error}")))?;
+
+    let status = response.status();
+    if !status.is_success() {
+        let detail = response.text().await.unwrap_or_default();
+        return Err(AppError::Network(format!(
+            "Ollama HTTP 错误: {status} {detail}"
+        )));
+    }
+
+    let mut stream = response.bytes_stream();
+    let mut buffer = Vec::<u8>::new();
+    let mut usage = AiUsage {
+        estimated: Some(true),
+        ..Default::default()
+    };
+    let mut completion_chars = 0usize;
+
+    while let Some(chunk) = stream
+        .next()
+        .await
+        .transpose()
+        .map_err(|error| AppError::Network(format!("Ollama 流读取失败: {error}")))?
+    {
+        check_cancelled(requests, &request.request_id)?;
+        buffer.extend_from_slice(&chunk);
+        // NDJSON：按行切分，末尾不完整行留在 buffer。
+        while let Some(pos) = buffer.iter().position(|&b| b == b'\n') {
+            let line: Vec<u8> = buffer.drain(..=pos).collect();
+            let line = String::from_utf8_lossy(&line[..line.len() - 1]).trim().to_string();
+            if line.is_empty() {
+                continue;
+            }
+            let value: serde_json::Value = match serde_json::from_str(&line) {
+                Ok(value) => value,
+                Err(_) => continue,
+            };
+            if value.get("done").and_then(|d| d.as_bool()).unwrap_or(false) {
+                // 最终帧带统计。
+                usage.prompt_tokens = value.pointer("/prompt_eval_count").and_then(|v| v.as_u64());
+                usage.completion_tokens = value.pointer("/eval_count").and_then(|v| v.as_u64());
+                usage.total_tokens = Some(
+                    usage.prompt_tokens.unwrap_or(0) + usage.completion_tokens.unwrap_or(0),
+                );
+                usage.estimated = Some(false);
+                continue;
+            }
+            if let Some(delta) = value.pointer("/message/content").and_then(|v| v.as_str()) {
+                if !delta.is_empty() {
+                    completion_chars += delta.chars().count();
+                    send_stream_event(
+                        on_event,
+                        AiStreamEvent::Delta {
+                            request_id: request.request_id.clone(),
+                            content_delta: delta.to_string(),
+                        },
+                    )?;
+                }
+            }
+        }
+    }
+
+    // Ollama 未返回统计时的兜底估算。
+    if usage.total_tokens.is_none() || usage.total_tokens == Some(0) {
+        usage.completion_tokens = Some(
+            (completion_chars as u64).div_ceil(2),
+        );
+        usage.total_tokens = Some(usage.completion_tokens.unwrap_or(0));
+        usage.estimated = Some(true);
+    }
+    Ok(usage)
+}
+
+/// OpenAI-compatible `POST /chat/completions`：SSE 流。
+async fn chat_openai_compatible(
+    requests: &AiActiveRequests,
+    request: &AiChatRequest,
+    provider: &AiProviderConfig,
+    on_event: &Channel<AiStreamEvent>,
+) -> Result<AiUsage, AppError> {
+    let base_url = provider.base_url.trim_end_matches('/');
+    let url = format!("{base_url}/chat/completions");
+    let mut body = serde_json::json!({
+        "model": request.model_id,
+        "messages": messages_to_json(&request.messages),
+        "stream": true,
+    });
+    // 高级参数透传（缺省 temperature=0.7、maxTokens=2048 由前端或这里兜底）。
+    if let Some(temp) = provider.advanced.temperature {
+        body["temperature"] = serde_json::json!(temp);
+    }
+    if let Some(max_tokens) = provider.advanced.max_tokens {
+        body["max_tokens"] = serde_json::json!(max_tokens);
+    }
+
+    let client = ai_http_client()?;
+    let mut req = client
+        .post(&url)
+        .timeout(CHAT_HTTP_TIMEOUT)
+        .json(&body);
+    if let Some(key) = provider.api_key_ref.as_deref().map(str::trim).filter(|k| !k.is_empty()) {
+        req = req.bearer_auth(key);
+    }
+    let response = req
+        .send()
+        .await
+        .map_err(|error| AppError::Network(format!("模型请求失败: {error}")))?;
+
+    let status = response.status();
+    if !status.is_success() {
+        let detail = response.text().await.unwrap_or_default();
+        if status.as_u16() == 401 || status.as_u16() == 403 {
+            return Err(AppError::Network(format!(
+                "HTTP 错误: {status} —— 认证失败，请检查 API Key"
+            )));
+        }
+        return Err(AppError::Network(format!(
+            "HTTP 错误: {status} {}",
+            detail.chars().take(300).collect::<String>()
+        )));
+    }
+
+    let mut stream = response.bytes_stream();
+    let mut buffer = Vec::<u8>::new();
+    let mut usage = AiUsage {
+        estimated: Some(true),
+        ..Default::default()
+    };
+    let mut completion_chars = 0usize;
+
+    while let Some(chunk) = stream
+        .next()
+        .await
+        .transpose()
+        .map_err(|error| AppError::Network(format!("流读取失败: {error}")))?
+    {
+        check_cancelled(requests, &request.request_id)?;
+        buffer.extend_from_slice(&chunk);
+        // SSE：按空行分隔的 data: 帧。
+        while let Some(pos) = find_sse_frame_end(&buffer) {
+            let frame: Vec<u8> = buffer.drain(..=pos).collect();
+            let text = String::from_utf8_lossy(&frame);
+            for line in text.lines() {
+                let Some(payload) = line.strip_prefix("data:") else {
+                    continue;
+                };
+                let payload = payload.trim();
+                if payload == "[DONE]" {
+                    continue;
+                }
+                let value: serde_json::Value = match serde_json::from_str(payload) {
+                    Ok(value) => value,
+                    Err(_) => continue,
+                };
+                if let Some(delta) = value
+                    .pointer("/choices/0/delta/content")
+                    .and_then(|v| v.as_str())
+                {
+                    if !delta.is_empty() {
+                        completion_chars += delta.chars().count();
+                        send_stream_event(
+                            on_event,
+                            AiStreamEvent::Delta {
+                                request_id: request.request_id.clone(),
+                                content_delta: delta.to_string(),
+                            },
+                        )?;
+                    }
+                }
+                // usage 帧（stream_options.include_usage 时）。
+                if let Some(u) = value.get("usage") {
+                    usage.prompt_tokens = u.get("prompt_tokens").and_then(|v| v.as_u64());
+                    usage.completion_tokens = u.get("completion_tokens").and_then(|v| v.as_u64());
+                    usage.total_tokens = u.get("total_tokens").and_then(|v| v.as_u64());
+                    if usage.total_tokens.is_some() {
+                        usage.estimated = Some(false);
+                    }
+                }
+            }
+        }
+    }
+
+    if usage.total_tokens.is_none() || usage.total_tokens == Some(0) {
+        usage.completion_tokens = Some(
+            (completion_chars as u64).div_ceil(2),
+        );
+        usage.total_tokens = Some(usage.completion_tokens.unwrap_or(0));
+        usage.estimated = Some(true);
+    }
+    Ok(usage)
+}
+
+/// 找到 SSE 帧边界（空行分隔）。返回帧末字节索引（含）。
+fn find_sse_frame_end(buffer: &[u8]) -> Option<usize> {
+    buffer
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .map(|pos| pos + 3)
+        .or_else(|| {
+            buffer
+                .windows(2)
+                .position(|w| w == b"\n\n")
+                .map(|pos| pos + 1)
+        })
 }
 
 /// `ai_cancel_chat`：取消进行中的流式请求。幂等：不存在的 requestId 返回 false。

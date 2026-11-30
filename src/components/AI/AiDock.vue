@@ -288,7 +288,8 @@ watch(
 .ai-dock-panel {
   width: 380px;
   max-width: 90vw;
-  max-height: min(70vh, 560px);
+  /* 高度随内容自适应；上限为窗口高度的 85%（计划要求 80–90%）。 */
+  max-height: 85vh;
   display: flex;
   flex-direction: column;
   border-radius: 12px;
@@ -331,13 +332,14 @@ watch(
 }
 
 .ai-dock-messages {
-  flex: 1;
+  flex: 1 1 auto;
   overflow-y: auto;
   padding: 12px;
   display: flex;
   flex-direction: column;
   gap: 8px;
-  min-height: 120px;
+  /* 空会话最小可见高度；消息增多时随内容撑高，受面板 85vh 上限约束。 */
+  min-height: 96px;
 }
 
 .ai-dock-empty {
