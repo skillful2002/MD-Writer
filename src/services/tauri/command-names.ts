@@ -10,6 +10,8 @@ export const TAURI_COMMANDS = {
   aiLoadSession: 'ai_load_session',
   aiListSessions: 'ai_list_sessions',
   aiDeleteSession: 'ai_delete_session',
+  aiRecordUsage: 'ai_record_usage',
+  aiGetUsage: 'ai_get_usage',
   readAppSettings: 'read_app_settings_command',
   writeAppSettings: 'write_app_settings_command',
   readAppHistory: 'read_app_history_command',

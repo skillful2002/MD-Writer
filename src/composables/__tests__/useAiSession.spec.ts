@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   aiChat: vi.fn(),
   aiCancelChat: vi.fn(),
   aiSaveSession: vi.fn(),
+  aiRecordUsage: vi.fn(),
 }));
 
 vi.mock('../../services/tauri/ai', async (importOriginal) => {
@@ -16,6 +17,7 @@ vi.mock('../../services/tauri/ai', async (importOriginal) => {
     aiChat: mocks.aiChat,
     aiCancelChat: mocks.aiCancelChat,
     aiSaveSession: mocks.aiSaveSession,
+    aiRecordUsage: mocks.aiRecordUsage,
     aiListProviderPresets: vi.fn().mockResolvedValue([]),
     readAiConfig: vi.fn().mockResolvedValue({
       configVersion: 1,
@@ -81,6 +83,8 @@ describe('useAiSession', () => {
     mocks.aiChat.mockReset();
     mocks.aiCancelChat.mockReset();
     mocks.aiSaveSession.mockClear();
+    mocks.aiRecordUsage.mockReset();
+    mocks.aiRecordUsage.mockImplementation(async (record: unknown) => record);
     savedSessions.length = 0;
     mocks.aiSaveSession.mockImplementation(async (session: AiSessionDto) => session);
   });
@@ -311,3 +315,97 @@ describe('useAiSession', () => {
     expect(sessionState.status).toBe('accepted');
   });
 });
+
+describe('useAiSession usage recording', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    mocks.aiChat.mockReset();
+    mocks.aiCancelChat.mockReset();
+    mocks.aiSaveSession.mockReset();
+    mocks.aiSaveSession.mockImplementation(async (session: AiSessionDto) => session);
+    mocks.aiRecordUsage.mockReset();
+    mocks.aiRecordUsage.mockImplementation(async (record) => record);
+  });
+
+  it('records usage with model-reported tokens on success', async () => {
+    const { useAiSession } = await import('../useAiSession');
+    await setupStores();
+    const session = useAiSession();
+
+    mocks.aiChat.mockImplementationOnce(async (request) => {
+      return {
+        requestId: request.requestId,
+        status: 'completed',
+        usage: { promptTokens: 12, completionTokens: 8, totalTokens: 20 },
+      };
+    });
+
+    await session.startSession({
+      feature: 'selectionRewrite',
+      title: 't',
+      sourceContext: [],
+      instruction: '指令',
+    });
+
+    expect(mocks.aiRecordUsage).toHaveBeenCalledTimes(1);
+    const record = mocks.aiRecordUsage.mock.calls[0][0];
+    expect(record.feature).toBe('selectionRewrite');
+    expect(record.providerId).toBe('p1');
+    expect(record.modelId).toBe('llama3');
+    expect(record.totalTokens).toBe(20);
+    expect(record.estimated).toBe(false);
+    expect(record.success).toBe(true);
+    expect(record.latencyMs).toBeGreaterThanOrEqual(0);
+  });
+
+  it('falls back to character-based estimation when usage missing', async () => {
+    const { useAiSession } = await import('../useAiSession');
+    await setupStores();
+    const session = useAiSession();
+
+    mocks.aiChat.mockImplementationOnce(async (request) => {
+      // 模拟 Ollama 未返回 usage：只通过流事件发内容。
+      handlers_ref.current = request;
+      return { requestId: request.requestId, status: 'completed' };
+    });
+
+    await session.startSession({
+      feature: 'test',
+      title: 't',
+      sourceContext: [{ role: 'user', content: 'abcd' }],
+      instruction: '12345678',
+      onDelta: () => undefined,
+    });
+
+    expect(mocks.aiRecordUsage).toHaveBeenCalledTimes(1);
+    const record = mocks.aiRecordUsage.mock.calls[0][0];
+    expect(record.estimated).toBe(true);
+    // promptChars = 4 + 8 = 12 → 6 tokens（/2）；completion 无内容 → 0。
+    expect(record.promptTokens).toBe(6);
+    expect(record.success).toBe(true);
+  });
+
+  it('records failed calls too', async () => {
+    const { useAiSession } = await import('../useAiSession');
+    await setupStores();
+    const session = useAiSession();
+
+    mocks.aiChat.mockRejectedValueOnce(new Error('网络错误'));
+
+    const result = await session.startSession({
+      feature: 'test',
+      title: 't',
+      sourceContext: [],
+      instruction: 'x',
+    });
+
+    expect(result?.status).toBe('error');
+    expect(mocks.aiRecordUsage).toHaveBeenCalledTimes(1);
+    const record = mocks.aiRecordUsage.mock.calls[0][0];
+    expect(record.success).toBe(false);
+    expect(record.estimated).toBe(true);
+  });
+});
+
+// 简易 ref 容器（mock 内赋值 request 供断言）。
+const handlers_ref = { current: null as unknown };

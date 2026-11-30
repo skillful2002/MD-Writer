@@ -234,6 +234,39 @@ export async function aiDeleteSession(sessionId: string): Promise<boolean> {
   return invokeCommand<boolean>(TAURI_COMMANDS.aiDeleteSession, { sessionId });
 }
 
+/** 单次 AI 调用统计记录（与 Rust AiUsageRecord 对应）。 */
+export interface AiUsageRecord {
+  /** Unix 毫秒（0 = Rust 端自动填充当前时间）。 */
+  timestampMs?: number;
+  /** 本地日期 YYYY-MM-DD（空 = Rust 端自动填充）。 */
+  date?: string;
+  feature: string;
+  sessionId?: string;
+  providerId: string;
+  modelId: string;
+  promptTokens?: number;
+  completionTokens?: number;
+  totalTokens?: number;
+  estimated: boolean;
+  latencyMs: number;
+  success: boolean;
+}
+
+/** 用量文件顶层结构。 */
+export interface AiUsageFile {
+  records: AiUsageRecord[];
+}
+
+/** 追加一条用量记录（失败/取消也记录，长期保存）。 */
+export async function aiRecordUsage(record: AiUsageRecord): Promise<AiUsageRecord> {
+  return invokeCommand<AiUsageRecord>(TAURI_COMMANDS.aiRecordUsage, { record });
+}
+
+/** 读取全部用量记录。 */
+export async function aiGetUsage(): Promise<AiUsageFile> {
+  return invokeCommand<AiUsageFile>(TAURI_COMMANDS.aiGetUsage);
+}
+
 /** 供调用方判断命令级错误的类型守卫（re-export 保持 service 层自洽）。 */
 export type { TauriAppError };
 export { isTauriErrorCode } from './client';

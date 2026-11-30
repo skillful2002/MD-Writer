@@ -1,6 +1,12 @@
 import { useAiStore } from '../stores/ai';
 import { useAiConfigStore } from '../stores/aiConfig';
-import { aiCancelChat, aiChat, type AiChatMessage, type AiStreamEvent } from '../services/tauri/ai';
+import {
+  aiCancelChat,
+  aiChat,
+  aiRecordUsage,
+  type AiChatMessage,
+  type AiStreamEvent,
+} from '../services/tauri/ai';
 
 /** 生成会话/消息 id（时间戳 + 随机段）。 */
 export function generateAiId(prefix: string): string {
@@ -32,6 +38,54 @@ export function useAiSession() {
       providerId: provider.id,
       modelId: provider.defaultModelId ?? '',
     };
+  }
+
+  /** 写一条用量记录（失败也记录，不抛错影响主流程）。
+   *  usage 缺失时按字符近似估算（约 2 字符/token 的保守估计）。 */
+  function recordUsage(params: {
+    feature: string;
+    sessionId: string;
+    providerId: string;
+    modelId: string;
+    usage?: { promptTokens?: number; completionTokens?: number; totalTokens?: number; estimated?: boolean };
+    promptChars?: number;
+    completionChars?: number;
+    latencyMs: number;
+    success: boolean;
+  }) {
+    let promptTokens = params.usage?.promptTokens;
+    let completionTokens = params.usage?.completionTokens;
+    let totalTokens = params.usage?.totalTokens;
+    let estimated = params.usage?.estimated ?? false;
+
+    if (totalTokens === undefined || totalTokens === 0) {
+      // 字符近似估算：模型未返回 usage（本地 Ollama 部分模型）。
+      promptTokens =
+        promptTokens ??
+        Math.ceil((params.promptChars ?? 0) / 2);
+      completionTokens =
+        completionTokens ??
+        Math.ceil(
+          (params.completionChars ?? 0) / 2,
+        );
+      totalTokens = (promptTokens ?? 0) + (completionTokens ?? 0);
+      estimated = true;
+    }
+
+    void aiRecordUsage({
+      feature: params.feature,
+      sessionId: params.sessionId,
+      providerId: params.providerId,
+      modelId: params.modelId,
+      promptTokens,
+      completionTokens,
+      totalTokens,
+      estimated,
+      latencyMs: params.latencyMs,
+      success: params.success,
+    }).catch((error) => {
+      console.error('[AiSession] 记录 token 用量失败:', error);
+    });
   }
 
   /** 发起会话：创建会话 → 组装最小上下文 → 流式请求。
@@ -91,6 +145,8 @@ export function useAiSession() {
     };
 
     aiStore.setStreaming(true, requestId);
+    const startedAt = Date.now();
+    const streamUsages: Array<{ promptTokens?: number; completionTokens?: number; totalTokens?: number; estimated?: boolean }> = [];
 
     try {
       const result = await aiChat(request, {
@@ -106,6 +162,7 @@ export function useAiSession() {
             }
             params.onDelta?.(event.contentDelta, sessionIdVar, messageId);
           } else if (event.type === 'usage') {
+            streamUsages.push(event.usage);
             aiStore.addUsage(sessionIdVar, event.usage);
           } else if (event.type === 'error') {
             aiStore.updateMessage(sessionIdVar, messageId, {
@@ -124,6 +181,22 @@ export function useAiSession() {
       }
       aiStore.trimHistory(sessionIdVar);
       await aiStore.persistSession(sessionIdVar);
+
+      // 用量记录：流内 usage / 命令返回 usage / 全缺时字符估算。
+      const session = aiStore.sessions.find((s) => s.id === sessionIdVar);
+      const usage =
+        result.usage ?? streamUsages[streamUsages.length - 1];
+      recordUsage({
+        feature: params.feature,
+        sessionId: sessionIdVar,
+        providerId: provider.providerId,
+        modelId: provider.modelId,
+        usage,
+        promptChars: params.instruction.length + params.sourceContext.reduce((sum, m) => sum + m.content.length, 0),
+        completionChars: session?.messages.find((m) => m.id === messageId)?.content.length ?? 0,
+        latencyMs: Date.now() - startedAt,
+        success: result.status === 'completed',
+      });
       return { sessionId: sessionIdVar, status: result.status };
     } catch (error) {
       aiStore.updateMessage(sessionIdVar, messageId, {
@@ -131,6 +204,15 @@ export function useAiSession() {
         content: error instanceof Error ? error.message : String(error),
       });
       await aiStore.persistSession(sessionIdVar);
+      recordUsage({
+        feature: params.feature,
+        sessionId: sessionIdVar,
+        providerId: provider.providerId,
+        modelId: provider.modelId,
+        promptChars: params.instruction.length,
+        latencyMs: Date.now() - startedAt,
+        success: false,
+      });
       return { sessionId: sessionIdVar, status: 'error' };
     } finally {
       aiStore.setStreaming(false, null);

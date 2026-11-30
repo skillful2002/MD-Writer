@@ -362,17 +362,6 @@ pub struct AiSessionDto {
     pub updated_at_ms: u64,
 }
 
-impl AiSessionDto {
-    /// 会话历史轮次限制（步骤 4 的 global.historyRounds 由前端在追加前裁剪，
-    /// 此处仅提供按时间排序所需的 updated_at_ms）。
-    pub fn touch(&mut self) {
-        self.updated_at_ms = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_millis() as u64)
-            .unwrap_or(0);
-    }
-}
-
 /// 会话摘要（列表展示用，不含消息体）。
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -382,4 +371,36 @@ pub struct AiSessionSummary {
     pub title: String,
     pub status: String,
     pub updated_at_ms: u64,
+}
+
+/// 单次 AI 调用统计记录（`ai-usage.json` 数组项）。
+/// 失败/取消也记录；本地估算标 `estimated: true`。
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AiUsageRecord {
+    /// Unix 毫秒。
+    pub timestamp_ms: u64,
+    /// 本地日期（YYYY-MM-DD，报表按日聚合用）。
+    pub date: String,
+    pub feature: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    pub provider_id: String,
+    pub model_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prompt_tokens: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub completion_tokens: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub total_tokens: Option<u64>,
+    pub estimated: bool,
+    pub latency_ms: u64,
+    pub success: bool,
+}
+
+/// `~/.md-writer/ai-usage.json` 顶层结构（长期保存）。
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AiUsageFile {
+    pub records: Vec<AiUsageRecord>,
 }

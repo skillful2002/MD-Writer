@@ -293,7 +293,7 @@ pub fn ai_list_sessions() -> Result<Vec<crate::models::AiSessionSummary>, AppErr
             });
         }
     }
-    summaries.sort_by(|a, b| b.updated_at_ms.cmp(&a.updated_at_ms));
+    summaries.sort_by_key(|summary| std::cmp::Reverse(summary.updated_at_ms));
     Ok(summaries)
 }
 
@@ -306,6 +306,106 @@ pub fn ai_delete_session(session_id: String) -> Result<bool, AppError> {
         return Ok(true);
     }
     Ok(false)
+}
+
+// ---------------------------------------------------------------------------
+// Token 用量统计（~/.md-writer/ai-usage.json，长期保存，失败也记录）
+// ---------------------------------------------------------------------------
+
+/// 用量文件路径。
+pub fn ai_usage_path() -> Result<std::path::PathBuf, AppError> {
+    let home_dir = dirs::home_dir()
+        .ok_or_else(|| AppError::Native("无法确定用户主目录，统计目录不可用".to_string()))?;
+    Ok(home_dir
+        .join(crate::commands::config::APP_CONFIG_DIR_NAME)
+        .join("ai-usage.json"))
+}
+
+/// 本地日期字符串（YYYY-MM-DD）。
+fn local_date_string() -> String {
+    // 标准库无直接本地日期；用毫秒时间戳换算 UTC 日期即可满足按日聚合
+    //（与界面「按日」视图一致，不做时区修正以保持记录确定性）。
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    let days = now / 86_400;
+    let mut year = 1970i64;
+    let mut remaining = days as i64;
+    loop {
+        let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+        let year_days = if leap { 366 } else { 365 };
+        if remaining < year_days {
+            break;
+        }
+        remaining -= year_days;
+        year += 1;
+    }
+    let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+    let month_lengths = [
+        31,
+        if leap { 29 } else { 28 },
+        31,
+        30,
+        31,
+        30,
+        31,
+        31,
+        30,
+        31,
+        30,
+        31,
+    ];
+    let mut month = 1;
+    for length in month_lengths {
+        if remaining < length {
+            break;
+        }
+        remaining -= length;
+        month += 1;
+    }
+    format!("{year:04}-{month:02}-{:02}", remaining + 1)
+}
+
+/// Tauri 命令：追加一条用量记录（读-改-写，长期保存）。
+#[tauri::command]
+pub fn ai_record_usage(record: crate::models::AiUsageRecord) -> Result<crate::models::AiUsageRecord, AppError> {
+    let path = ai_usage_path()?;
+    let file: crate::models::AiUsageFile = match std::fs::read_to_string(&path) {
+        Ok(content) => serde_json::from_str(&content)
+            .map_err(|error| AppError::Validation(format!("用量文件结构无效: {error}")))?,
+        Err(_) => crate::models::AiUsageFile::default(),
+    };
+
+    let mut file = file;
+    let mut record = record;
+    if record.timestamp_ms == 0 {
+        record.timestamp_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+    }
+    if record.date.is_empty() {
+        record.date = local_date_string();
+    }
+    file.records.push(record.clone());
+
+    let content = serde_json::to_string_pretty(&file)
+        .map_err(|error| AppError::Native(format!("用量文件序列化失败: {error}")))?;
+    crate::commands::config::atomic_write(&path, &content)?;
+    Ok(record)
+}
+
+/// Tauri 命令：读取全部用量记录。
+#[tauri::command]
+pub fn ai_get_usage() -> Result<crate::models::AiUsageFile, AppError> {
+    let path = ai_usage_path()?;
+    let content = match std::fs::read_to_string(&path) {
+        Ok(content) => content,
+        Err(_) => return Ok(crate::models::AiUsageFile::default()),
+    };
+    serde_json::from_str(&content)
+        .map_err(|error| AppError::Validation(format!("用量文件结构无效: {error}")))
 }
 
 
@@ -850,9 +950,45 @@ mod tests {
     }
 
     #[test]
+    fn local_date_string_formats_iso_date() {
+        let date = super::local_date_string();
+        // YYYY-MM-DD 格式且分量合理。
+        let parts: Vec<&str> = date.split('-').collect();
+        assert_eq!(parts.len(), 3);
+        assert_eq!(parts[0].len(), 4);
+        let month: u32 = parts[1].parse().unwrap();
+        let day: u32 = parts[2].parse().unwrap();
+        assert!((1..=12).contains(&month));
+        assert!((1..=31).contains(&day));
+    }
+
+    #[test]
+    fn usage_record_roundtrip_preserves_camel_case() {
+        let record = crate::models::AiUsageRecord {
+            timestamp_ms: 1_700_000_000_000,
+            date: "2026-11-30".to_string(),
+            feature: "selectionRewrite".to_string(),
+            session_id: Some("s1".to_string()),
+            provider_id: "ollama".to_string(),
+            model_id: "llama3".to_string(),
+            prompt_tokens: Some(10),
+            completion_tokens: Some(5),
+            total_tokens: Some(15),
+            estimated: true,
+            latency_ms: 880,
+            success: true,
+        };
+        let serialized = serde_json::to_string(&record).unwrap();
+        assert!(serialized.contains("\"timestampMs\":1700000000000"));
+        assert!(serialized.contains("\"totalTokens\":15"));
+        assert!(serialized.contains("\"estimated\":true"));
+        let parsed: crate::models::AiUsageRecord = serde_json::from_str(&serialized).unwrap();
+        assert_eq!(parsed, record);
+    }
+
+    #[test]
     fn session_dto_roundtrip_preserves_camel_case() {
-        let session = crate::models::AiSessionDto {
-            id: "s1".to_string(),
+        let session = crate::models::AiSessionDto {            id: "s1".to_string(),
             feature: "selectionRewrite".to_string(),
             title: "选区改写".to_string(),
             provider_id: "p1".to_string(),

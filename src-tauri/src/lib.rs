@@ -371,7 +371,9 @@ pub fn run() {
             ai_save_session,
             ai_load_session,
             ai_list_sessions,
-            ai_delete_session
+            ai_delete_session,
+            ai_record_usage,
+            ai_get_usage
         ])
         .build(tauri::generate_context!())
         .expect("error while running tauri application")
