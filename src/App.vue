@@ -34,6 +34,7 @@ import { dirname } from './utils/path';
 import pkg from '../package.json';
 
 const MarkdownEditor = defineAsyncComponent(() => import('./components/Editor/MarkdownEditor.vue'));
+const AiDock = defineAsyncComponent(() => import('./components/AI/AiDock.vue'));
 
 const fileStore = useFileStore();
 const settingsStore = useSettingsStore();
@@ -493,6 +494,9 @@ onUnmounted(() => {
     </div>
 
     <SettingsModal />
+
+    <!-- AI Dock（右下角，默认收起为胶囊） -->
+    <AiDock v-if="activeViewMode === 'editor' && !isSourceMode" :editor-ref="editorRef" />
 
     <ShortcutsModal :visible="isShortcutsModalOpen" @close="isShortcutsModalOpen = false" />
 
