@@ -271,7 +271,7 @@ pub struct AiProviderConfig {
     pub name: String,
     /// 缺省 = 预设默认地址，可改；custom 必填。
     pub base_url: String,
-    /// 钥匙串引用键名（不落配置目录）；Ollama 不需要。
+    /// API Key（按用户决策直接保存到配置文件；历史字段名 apiKeyRef 保留兼容）。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub api_key_ref: Option<String>,
     pub enabled: bool,

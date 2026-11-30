@@ -65,11 +65,26 @@ async function fetchModels() {
     const { aiListModels } = await import('../../services/tauri/ai');
     fetchedModels.value = await aiListModels(provider.presetId, provider.baseUrl);
   } catch (error) {
-    fetchModelsError.value = error instanceof Error ? error.message : String(error);
+    fetchModelsError.value = describeAiError(error);
     // 失败保留旧缓存列表（本面板内存态），不清空已获取的模型。
   } finally {
     isFetchingModels.value = false;
   }
+}
+
+/** 把任意错误归一化为可读文本（结构化 TauriAppError → message）。 */
+function describeAiError(error: unknown): string {
+  if (error instanceof Error) {
+    return error.message;
+  }
+  if (typeof error === 'string') {
+    return error;
+  }
+  const record = error as { message?: unknown; code?: unknown };
+  if (record && typeof record.message === 'string') {
+    return record.message;
+  }
+  return '未知错误';
 }
 
 function setDefaultModel(modelId: string) {
@@ -174,13 +189,14 @@ function setDefaultModel(modelId: string) {
       <div v-if="selectedPreset?.requiresApiKey" class="settings-row settings-row--column">
         <div>
           <label class="settings-row-title">API Key</label>
-          <p class="settings-row-desc">保存到系统钥匙串；配置目录只记录引用键名</p>
+          <p class="settings-row-desc">直接保存在本地配置文件 ~/.md-writer/ai-config.json 中</p>
         </div>
         <input
           class="ai-text-input"
+          :value="selectedProvider.apiKeyRef ?? ''"
           type="password"
-          placeholder="钥匙串功能将在 P1 提供，当前为占位"
-          disabled
+          placeholder="sk-..."
+          @input="aiConfigStore.updateProvider(selectedProvider.id, { apiKeyRef: ($event.target as HTMLInputElement).value })"
         />
       </div>
 
@@ -311,21 +327,42 @@ function setDefaultModel(modelId: string) {
 }
 
 .ai-secondary-btn {
-  padding: 6px 12px;
+  padding: 6px 14px;
   border-radius: 8px;
   border: 1px solid var(--border-color);
   font-size: 13px;
   cursor: pointer;
   white-space: nowrap;
+  transition: border-color 0.15s, opacity 0.15s;
+}
+
+.ai-secondary-btn:hover:not(:disabled) {
+  border-color: var(--primary-color);
+}
+
+.ai-secondary-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .ai-primary-btn {
-  padding: 8px 16px;
+  padding: 7px 18px;
   border-radius: 8px;
-  border: none;
+  border: 1px solid var(--primary-color);
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
+  transition: opacity 0.15s;
+  color: #ffffff;
+  background-color: var(--primary-color);
+}
+.ai-primary-btn:hover:not(:disabled) {
+  opacity: 0.88;
+}
+
+.ai-primary-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 .ai-model-actions {

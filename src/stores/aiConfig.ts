@@ -8,7 +8,21 @@ import {
   type AiProviderConfig,
   type AiProviderPreset,
 } from '../services/tauri/ai';
+import { normalizeTauriError } from '../services/tauri/client';
 import { DEFAULT_AI_GLOBAL_CONFIG } from './ai-defaults';
+
+/** 把任意错误归一化为可读文本（结构化 TauriAppError → message）。 */
+function errorToText(error: unknown): string {
+  if (error instanceof Error) {
+    return error.message;
+  }
+  if (typeof error === 'string') {
+    return normalizeTauriError(error).message;
+  }
+  // 结构化对象 { code, message } 等：取 message 字段而不是 String(error)。
+  const normalized = normalizeTauriError(error);
+  return normalized.message;
+}
 
 /** AI 配置 store：跨组件共享 Provider 配置与预设。
  *  持久化走 Rust 命令（~/.md-writer/ai-config.json），本 store 不做写盘节流。 */
@@ -46,7 +60,7 @@ export const useAiConfigStore = defineStore('aiConfig', {
         this.lastError = null;
       } catch (error) {
         console.error('[AiConfig] 加载 AI 配置失败:', error);
-        this.lastError = error instanceof Error ? error.message : String(error);
+        this.lastError = errorToText(error);
       }
       this.isLoaded = true;
     },
@@ -59,7 +73,7 @@ export const useAiConfigStore = defineStore('aiConfig', {
         this.lastError = null;
       } catch (error) {
         console.error('[AiConfig] 保存 AI 配置失败:', error);
-        this.lastError = error instanceof Error ? error.message : String(error);
+        this.lastError = errorToText(error);
         throw error;
       } finally {
         this.isSaving = false;

@@ -135,11 +135,11 @@ fn validate_provider(provider: &AiProviderConfig) -> Result<(), AppError> {
         )));
     }
 
-    if preset.requires_api_key && provider.api_key_ref.is_none() {
-        // 远程 Provider 在配置 API Key 前允许保存草稿，但启用前必须有 Key 引用。
+    if preset.requires_api_key && provider.api_key_ref.as_deref().map(str::trim).filter(|k| !k.is_empty()).is_none() {
+        // 远程 Provider 的 Key 可后补：未填写时不允许启用（避免调用时 401）。
         if provider.enabled {
             return Err(AppError::validation(format!(
-                "Provider「{}」已启用但缺少 API Key 引用（apiKeyRef）",
+                "Provider「{}」已启用但尚未填写 API Key",
                 provider.name
             )));
         }
@@ -869,6 +869,16 @@ mod tests {
         // 草稿（未启用）允许暂缺 Key。
         let draft = provider("p1", "deepseek", "https://api.deepseek.com/v1", false);
         validate_provider(&draft).unwrap();
+
+        // 已启用且填写了 Key（含空白 trim）→ 通过。
+        let mut with_key = provider("p1", "deepseek", "https://api.deepseek.com/v1", true);
+        with_key.api_key_ref = Some("  sk-test  ".to_string());
+        validate_provider(&with_key).unwrap();
+
+        // 空白 Key 视为未填写。
+        let mut blank_key = provider("p1", "deepseek", "https://api.deepseek.com/v1", true);
+        blank_key.api_key_ref = Some("   ".to_string());
+        assert!(validate_provider(&blank_key).is_err());
     }
 
     #[test]

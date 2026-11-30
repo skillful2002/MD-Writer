@@ -97,7 +97,7 @@ export interface AiProviderConfig {
   presetId: string;
   name: string;
   baseUrl: string;
-  /** 钥匙串引用键名（不落配置目录）；Ollama 不需要。 */
+  /** API Key（按用户决策直接保存；字段名沿用 apiKeyRef 保持兼容）。 */
   apiKeyRef?: string;
   enabled: boolean;
   defaultModelId?: string;
