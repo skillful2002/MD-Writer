@@ -19,8 +19,84 @@ const instruction = ref('');
 const streamingSessionId = ref<string | null>(null);
 const streamingMessageId = ref<string | null>(null);
 const messageAreaRef = ref<HTMLElement | null>(null);
+// 历史折叠与版本对比状态
+const showAllHistory = ref(false);
+const diffMessageId = ref<string | null>(null);
+/** 默认可见的最近消息条数（其余折叠）。 */
+const RECENT_VISIBLE_COUNT = 12;
 
 const activeSession = computed(() => aiStore.activeSession);
+
+/** 被折叠的早期消息（showAllHistory=false 时不可见）。 */
+const hiddenOldMessages = computed(() => {
+  const session = activeSession.value;
+  if (!session || showAllHistory.value) {
+    return [];
+  }
+  const overflow = session.messages.length - RECENT_VISIBLE_COUNT;
+  return overflow > 0 ? session.messages.slice(0, overflow) : [];
+});
+
+/** 当前可见消息：折叠时只展示最近 N 条。 */
+const visibleMessages = computed(() => {
+  const session = activeSession.value;
+  if (!session) {
+    return [];
+  }
+  if (showAllHistory.value || session.messages.length <= RECENT_VISIBLE_COUNT) {
+    return session.messages;
+  }
+  return session.messages.slice(-RECENT_VISIBLE_COUNT);
+});
+
+/** 取指定 assistant 消息的上一版内容（同会话前一个 assistant done 消息）。 */
+function previousAssistantContent(messageId: string): string | null {
+  const session = activeSession.value;
+  if (!session) {
+    return null;
+  }
+  const assistants = session.messages.filter(
+    (m) => m.role === 'assistant' && (m.status === 'done' || m.status === 'error'),
+  );
+  const index = assistants.findIndex((m) => m.id === messageId);
+  if (index <= 0) {
+    return null; // 第一版没有上一版
+  }
+  const previous = assistants[index - 1];
+  return previous && previous.content ? previous.content : null;
+}
+
+function toggleDiff(messageId: string) {
+  diffMessageId.value = diffMessageId.value === messageId ? null : messageId;
+}
+
+/** 行级 Diff：按行对齐新旧文本，标 remove/add/same。 */
+function diffLines(
+  oldText: string,
+  newText: string,
+): Array<{ type: 'remove' | 'add' | 'same'; text: string }> {
+  const oldLines = oldText.split('\n');
+  const newLines = newText.split('\n');
+  const result: Array<{ type: 'remove' | 'add' | 'same'; text: string }> = [];
+  const maxLen = Math.max(oldLines.length, newLines.length);
+  for (let i = 0; i < maxLen; i += 1) {
+    const oldLine = oldLines[i];
+    const newLine = newLines[i];
+    if (oldLine === newLine) {
+      if (newLine !== undefined) {
+        result.push({ type: 'same', text: newLine });
+      }
+    } else {
+      if (oldLine !== undefined) {
+        result.push({ type: 'remove', text: oldLine });
+      }
+      if (newLine !== undefined) {
+        result.push({ type: 'add', text: newLine });
+      }
+    }
+  }
+  return result;
+}
 
 const sessionModelLabel = computed(() => {
   const session = activeSession.value;
@@ -258,7 +334,16 @@ defineExpose({ runFeature });
 
       <div ref="messageAreaRef" class="ai-dock-messages">
         <template v-if="activeSession">
-          <template v-for="message in activeSession.messages" :key="message.id">
+          <!-- 历史轮次折叠：超出 recentVisibleRounds 的早期消息折叠为一行 -->
+          <button
+            v-if="hiddenOldMessages.length > 0"
+            class="ai-history-toggle"
+            type="button"
+            @click="showAllHistory = !showAllHistory"
+          >
+            {{ showAllHistory ? '收起历史' : `展开更早的 ${hiddenOldMessages.length} 条消息` }}
+          </button>
+          <template v-for="message in visibleMessages" :key="message.id">
             <div class="ai-msg" :class="`ai-msg--${message.role}`">
               <div class="ai-msg-bubble">
                 <template v-if="message.role === 'assistant' && streamingMessageId === message.id">
@@ -268,6 +353,30 @@ defineExpose({ runFeature });
                 <span v-if="message.usage?.totalTokens" class="ai-msg-tokens">
                   {{ message.usage.estimated ? '~' : '' }}{{ message.usage.totalTokens }} tokens
                 </span>
+                <!-- assistant 轮操作行：对比上一版 -->
+                <span
+                  v-if="message.role === 'assistant' && previousAssistantContent(message.id)"
+                  class="ai-msg-actions"
+                >
+                  <button
+                    class="ai-msg-action-btn"
+                    type="button"
+                    @click="toggleDiff(message.id)"
+                  >
+                    {{ diffMessageId === message.id ? '收起对比' : '对比上一版' }}
+                  </button>
+                </span>
+              </div>
+              <!-- 行内 Diff 视图（行级 + - 标记） -->
+              <div v-if="diffMessageId === message.id" class="ai-diff">
+                <div
+                  v-for="(line, index) in diffLines(previousAssistantContent(message.id) ?? '', message.content)"
+                  :key="index"
+                  class="ai-diff-line"
+                  :class="`ai-diff-line--${line.type}`"
+                >
+                  {{ line.text }}
+                </div>
               </div>
             </div>
           </template>
@@ -417,6 +526,62 @@ defineExpose({ runFeature });
   flex-direction: column;
   gap: 8px;
   /* min-height 由面板 45vh 下限保证，这里不另设。 */
+}
+
+.ai-history-toggle {
+  align-self: center;
+  padding: 4px 12px;
+  border-radius: 999px;
+  border: 1px dashed var(--border-color);
+  font-size: 11px;
+  cursor: pointer;
+  background-color: transparent;
+  color: var(--text-color);
+  opacity: 0.75;
+}
+
+.ai-msg-actions {
+  display: inline-flex;
+  gap: 8px;
+  margin-left: 8px;
+}
+
+.ai-msg-action-btn {
+  padding: 1px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border-color);
+  font-size: 10px;
+  cursor: pointer;
+  background-color: transparent;
+  color: var(--text-color);
+}
+
+.ai-diff {
+  margin: 4px 0 0 12px;
+  padding: 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border-color);
+  font-size: 12px;
+  line-height: 1.5;
+  max-height: 200px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  background-color: var(--input-bg);
+}
+
+.ai-diff-line {
+  padding: 0 4px;
+  border-radius: 3px;
+}
+
+.ai-diff-line--remove {
+  text-decoration: line-through;
+  opacity: 0.6;
+}
+
+.ai-diff-line--add {
+  font-weight: 600;
 }
 
 .ai-dock-empty {
