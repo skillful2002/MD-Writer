@@ -1,4 +1,8 @@
 export const TAURI_COMMANDS = {
+  aiChat: 'ai_chat',
+  aiCancelChat: 'ai_cancel_chat',
+  aiCheckConfig: 'ai_check_config',
+  aiListModels: 'ai_list_models',
   readAppSettings: 'read_app_settings_command',
   writeAppSettings: 'write_app_settings_command',
   readAppHistory: 'read_app_history_command',
