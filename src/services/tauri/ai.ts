@@ -60,6 +60,67 @@ export interface AiModelInfo {
   displayName: string;
 }
 
+/** Provider 协议类型。 */
+export type AiProviderProtocol = 'ollama' | 'openAiCompatible';
+
+/** 内置 Provider 预设（与 Rust AiProviderPreset 对应）。 */
+export interface AiProviderPreset {
+  presetId: string;
+  displayName: string;
+  protocol: AiProviderProtocol;
+  /** 空字符串表示无默认地址（custom，必须手填）。 */
+  defaultBaseUrl: string;
+  requiresApiKey: boolean;
+}
+
+/** HTTP 附加头（有序键值对）。 */
+export interface AiHeaderEntry {
+  name: string;
+  value: string;
+}
+
+/** Provider 高级参数（均可缺省）。 */
+export interface AiAdvancedParams {
+  temperature?: number;
+  topP?: number;
+  maxTokens?: number;
+  frequencyPenalty?: number;
+  presencePenalty?: number;
+  timeoutMs?: number;
+  contextWindow?: number;
+  headers?: AiHeaderEntry[];
+}
+
+/** 单个 Provider 配置（与 Rust AiProviderConfig 对应）。 */
+export interface AiProviderConfig {
+  id: string;
+  presetId: string;
+  name: string;
+  baseUrl: string;
+  /** 钥匙串引用键名（不落配置目录）；Ollama 不需要。 */
+  apiKeyRef?: string;
+  enabled: boolean;
+  defaultModelId?: string;
+  advanced: AiAdvancedParams;
+}
+
+/** AI 全局参数（ai-config.json 的 global 段）。 */
+export interface AiGlobalConfig {
+  autoTrigger: boolean;
+  historyRounds: number;
+  sessionRetentionDays: number;
+  perRequestTokenBudget: number;
+  dailyWarningTokenBudget: number;
+  monthlyWarningTokenBudget: number;
+}
+
+/** ~/.md-writer/ai-config.json 顶层结构（与 Rust AiConfigFile 对应）。 */
+export interface AiConfigFile {
+  configVersion: number;
+  global: AiGlobalConfig;
+  providers: AiProviderConfig[];
+}
+
 export interface AiChatStreamHandlers {
   onEvent: (event: AiStreamEvent) => void;
 }
@@ -102,6 +163,21 @@ export async function aiListModels(
     providerId,
     baseUrl,
   });
+}
+
+/** 读取 AI 配置（文件缺失返回默认值）。 */
+export async function readAiConfig(): Promise<AiConfigFile> {
+  return invokeCommand<AiConfigFile>(TAURI_COMMANDS.readAiConfig);
+}
+
+/** 写入 AI 配置（Rust 端先整体校验再原子写）。 */
+export async function writeAiConfig(config: AiConfigFile): Promise<AiConfigFile> {
+  return invokeCommand<AiConfigFile>(TAURI_COMMANDS.writeAiConfig, { config });
+}
+
+/** 返回内置 Provider 预设列表（单一来源在 Rust）。 */
+export async function aiListProviderPresets(): Promise<AiProviderPreset[]> {
+  return invokeCommand<AiProviderPreset[]>(TAURI_COMMANDS.aiListProviderPresets);
 }
 
 /** 供调用方判断命令级错误的类型守卫（re-export 保持 service 层自洽）。 */

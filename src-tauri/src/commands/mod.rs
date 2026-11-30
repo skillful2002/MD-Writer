@@ -6,7 +6,10 @@ pub mod image;
 pub mod workspace;
 pub mod window;
 
-pub use ai::{ai_cancel_chat, ai_check_config, ai_chat, ai_list_models};
+pub use ai::{
+    ai_cancel_chat, ai_check_config, ai_chat, ai_list_models, ai_list_provider_presets,
+    read_ai_config, write_ai_config,
+};
 pub use config::{
     read_app_history_command, read_app_settings_command, write_app_history_command,
     write_app_settings_command,

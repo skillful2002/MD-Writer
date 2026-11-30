@@ -171,3 +171,90 @@ describe('tauri ai service', () => {
     });
   });
 });
+
+describe('tauri ai config service', () => {
+  beforeEach(() => {
+    mocks.invokeCommand.mockReset();
+    mocks.dispatchMessage = null;
+    mocks.channelInstance = null;
+  });
+
+  const makeConfig = () => ({
+    configVersion: 1,
+    global: {
+      autoTrigger: false,
+      historyRounds: 10,
+      sessionRetentionDays: 30,
+      perRequestTokenBudget: 8192,
+      dailyWarningTokenBudget: 200000,
+      monthlyWarningTokenBudget: 2000000,
+    },
+    providers: [
+      {
+        id: 'p1',
+        presetId: 'ollama',
+        name: '本地 Ollama',
+        baseUrl: 'http://localhost:11434',
+        enabled: true,
+        defaultModelId: 'llama3',
+        advanced: { temperature: 0.7 },
+      },
+    ],
+  });
+
+  it('reads ai config through read_ai_config', async () => {
+    const config = makeConfig();
+    mocks.invokeCommand.mockResolvedValueOnce(config);
+
+    const { readAiConfig } = await import('../ai');
+
+    await expect(readAiConfig()).resolves.toBe(config);
+    expect(mocks.invokeCommand).toHaveBeenCalledWith(TAURI_COMMANDS.readAiConfig);
+  });
+
+  it('writes ai config through write_ai_config', async () => {
+    const config = makeConfig();
+    mocks.invokeCommand.mockResolvedValueOnce(config);
+
+    const { writeAiConfig } = await import('../ai');
+
+    await expect(writeAiConfig(config)).resolves.toBe(config);
+    expect(mocks.invokeCommand).toHaveBeenCalledWith(TAURI_COMMANDS.writeAiConfig, {
+      config,
+    });
+  });
+
+  it('propagates validation errors from write_ai_config', async () => {
+    const error = { code: 'validation_error', message: 'Provider id 重复: p1' };
+    mocks.invokeCommand.mockRejectedValueOnce(error);
+
+    const { writeAiConfig } = await import('../ai');
+
+    await expect(writeAiConfig(makeConfig())).rejects.toEqual(error);
+  });
+
+  it('lists provider presets through ai_list_provider_presets', async () => {
+    const presets = [
+      {
+        presetId: 'ollama',
+        displayName: 'Ollama（本地）',
+        protocol: 'ollama',
+        defaultBaseUrl: 'http://localhost:11434',
+        requiresApiKey: false,
+      },
+      {
+        presetId: 'custom',
+        displayName: '自定义',
+        protocol: 'openAiCompatible',
+        defaultBaseUrl: '',
+        requiresApiKey: true,
+      },
+    ];
+    mocks.invokeCommand.mockResolvedValueOnce(presets);
+
+    const { aiListProviderPresets } = await import('../ai');
+
+    await expect(aiListProviderPresets()).resolves.toBe(presets);
+    expect(mocks.invokeCommand).toHaveBeenCalledWith(TAURI_COMMANDS.aiListProviderPresets);
+  });
+});

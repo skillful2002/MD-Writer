@@ -364,7 +364,10 @@ pub fn run() {
             ai_chat,
             ai_cancel_chat,
             ai_check_config,
-            ai_list_models
+            ai_list_models,
+            ai_list_provider_presets,
+            read_ai_config,
+            write_ai_config
         ])
         .build(tauri::generate_context!())
         .expect("error while running tauri application")

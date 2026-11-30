@@ -207,3 +207,121 @@ pub struct AiModelInfo {
     pub id: String,
     pub display_name: String,
 }
+
+/// Provider 协议类型。
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum AiProviderProtocol {
+    Ollama,
+    OpenAiCompatible,
+}
+
+/// 内置 Provider 预设（单一来源，前端设置面板与校验共用）。
+/// baseUrl/name 均为默认值、可修改；`custom` 的 baseUrl 必填。
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AiProviderPreset {
+    pub preset_id: String,
+    pub display_name: String,
+    pub protocol: AiProviderProtocol,
+    /// 空字符串表示无默认地址（custom，必须手填）。
+    pub default_base_url: String,
+    /// 远程 Provider 需要 API Key；Ollama 不需要。
+    pub requires_api_key: bool,
+}
+
+/// Provider 高级参数（均可缺省，缺省时后端用内置默认）。
+/// 含 f64 字段，因此只实现 PartialEq 不实现 Eq。
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AiAdvancedParams {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub temperature: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub top_p: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_tokens: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub frequency_penalty: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub presence_penalty: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timeout_ms: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub context_window: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub headers: Option<Vec<AiHeaderEntry>>,
+}
+
+/// HTTP 附加头（有序键值对，保证 JSON 序列化稳定）。
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AiHeaderEntry {
+    pub name: String,
+    pub value: String,
+}
+
+/// 单个 Provider 配置（`ai-config.json` 的 providers 数组项）。
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AiProviderConfig {
+    pub id: String,
+    pub preset_id: String,
+    /// 缺省 = 预设显示名，可改。
+    pub name: String,
+    /// 缺省 = 预设默认地址，可改；custom 必填。
+    pub base_url: String,
+    /// 钥匙串引用键名（不落配置目录）；Ollama 不需要。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub api_key_ref: Option<String>,
+    pub enabled: bool,
+    /// 配置期拉取列表后选定的缺省模型。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_model_id: Option<String>,
+    #[serde(default)]
+    pub advanced: AiAdvancedParams,
+}
+
+/// AI 全局参数（`ai-config.json` 的 global 段）。
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AiGlobalConfig {    pub auto_trigger: bool,
+    pub history_rounds: u32,
+    pub session_retention_days: u32,
+    pub per_request_token_budget: u32,
+    pub daily_warning_token_budget: u64,
+    pub monthly_warning_token_budget: u64,
+}
+
+impl Default for AiGlobalConfig {
+    fn default() -> Self {
+        Self {
+            auto_trigger: false,
+            history_rounds: 10,
+            session_retention_days: 30,
+            per_request_token_budget: 8192,
+            daily_warning_token_budget: 200_000,
+            monthly_warning_token_budget: 2_000_000,
+        }
+    }
+}
+
+/// `~/.md-writer/ai-config.json` 顶层结构。
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AiConfigFile {
+    /// 配置结构版本（AI 域独立于主设置 configVersion）。
+    pub config_version: u32,
+    pub global: AiGlobalConfig,
+    pub providers: Vec<AiProviderConfig>,
+}
+
+impl Default for AiConfigFile {
+    fn default() -> Self {
+        Self {
+            config_version: 1,
+            global: AiGlobalConfig::default(),
+            providers: Vec::new(),
+        }
+    }
+}
