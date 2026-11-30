@@ -211,6 +211,103 @@ pub fn ai_list_provider_presets() -> Vec<AiProviderPreset> {
     ai_provider_presets().to_vec()
 }
 
+// ---------------------------------------------------------------------------
+// 会话持久化（~/.md-writer/sessions/<id>.json）
+// ---------------------------------------------------------------------------
+
+/// 会话目录路径：`~/.md-writer/sessions/`。
+pub fn sessions_dir() -> Result<std::path::PathBuf, AppError> {
+    let home_dir = dirs::home_dir()
+        .ok_or_else(|| AppError::Native("无法确定用户主目录，会话目录不可用".to_string()))?;
+    Ok(home_dir
+        .join(crate::commands::config::APP_CONFIG_DIR_NAME)
+        .join("sessions"))
+}
+
+/// 校验会话 ID（文件名安全）：只允许字母、数字、连字符。
+fn validate_session_id(id: &str) -> Result<(), AppError> {
+    if id.is_empty() || id.len() > 128 {
+        return Err(AppError::validation("session id 长度非法"));
+    }
+    if !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        return Err(AppError::validation("session id 只允许字母、数字、连字符"));
+    }
+    Ok(())
+}
+
+fn session_file_path(id: &str) -> Result<std::path::PathBuf, AppError> {
+    validate_session_id(id)?;
+    Ok(sessions_dir()?.join(format!("{id}.json")))
+}
+
+/// Tauri 命令：保存会话（新建或整体覆盖，原子写）。
+#[tauri::command]
+pub fn ai_save_session(session: crate::models::AiSessionDto) -> Result<crate::models::AiSessionDto, AppError> {
+    if session.id.is_empty() {
+        return Err(AppError::validation("session id 不能为空"));
+    }
+    let path = session_file_path(&session.id)?;
+    let content = serde_json::to_string_pretty(&session)
+        .map_err(|error| AppError::Native(format!("会话序列化失败: {error}")))?;
+    crate::commands::config::atomic_write(&path, &content)?;
+    Ok(session)
+}
+
+/// Tauri 命令：加载单个会话。
+#[tauri::command]
+pub fn ai_load_session(session_id: String) -> Result<crate::models::AiSessionDto, AppError> {
+    let path = session_file_path(&session_id)?;
+    let content = std::fs::read_to_string(&path)
+        .map_err(|error| AppError::Io(format!("会话文件读取失败: {error}")))?;
+    serde_json::from_str(&content)
+        .map_err(|error| AppError::Validation(format!("会话文件结构无效: {error}")))
+}
+
+/// Tauri 命令：列出全部会话摘要（按 updatedAt 降序）。
+#[tauri::command]
+pub fn ai_list_sessions() -> Result<Vec<crate::models::AiSessionSummary>, AppError> {
+    let dir = sessions_dir()?;
+    if !dir.exists() {
+        return Ok(Vec::new());
+    }
+
+    let mut summaries = Vec::new();
+    for entry in std::fs::read_dir(&dir)
+        .map_err(|error| AppError::Io(format!("会话目录读取失败: {error}")))?
+    {
+        let Ok(entry) = entry else { continue };
+        let path = entry.path();
+        if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
+            continue;
+        }
+        let Ok(content) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        if let Ok(session) = serde_json::from_str::<crate::models::AiSessionDto>(&content) {
+            summaries.push(crate::models::AiSessionSummary {
+                id: session.id,
+                feature: session.feature,
+                title: session.title,
+                status: session.status,
+                updated_at_ms: session.updated_at_ms,
+            });
+        }
+    }
+    summaries.sort_by(|a, b| b.updated_at_ms.cmp(&a.updated_at_ms));
+    Ok(summaries)
+}
+
+/// Tauri 命令：删除会话文件。
+#[tauri::command]
+pub fn ai_delete_session(session_id: String) -> Result<bool, AppError> {
+    let path = session_file_path(&session_id)?;
+    if path.exists() {
+        std::fs::remove_file(&path)?;
+        return Ok(true);
+    }
+    Ok(false)
+}
+
 
 /// `ai_chat`：流式对话（P0 骨架为 mock 流，验证 Channel 通道与取消链路；
 /// 步骤 5 起接入真实 Provider/HTTP 流式）。
@@ -732,5 +829,63 @@ mod tests {
         let path_str = path.to_string_lossy().to_string();
         assert!(path_str.contains(".md-writer"), "actual: {path_str}");
         assert!(path_str.ends_with("ai-config.json"), "actual: {path_str}");
+    }
+
+    #[test]
+    fn session_id_validation_rejects_unsafe_names() {
+        use super::validate_session_id;
+        assert!(validate_session_id("abc-123").is_ok());
+        assert!(validate_session_id("").is_err());
+        assert!(validate_session_id("../evil").is_err());
+        assert!(validate_session_id("with space").is_err());
+        assert!(validate_session_id(&"x".repeat(129)).is_err());
+    }
+
+    #[test]
+    fn sessions_dir_points_to_md_writer_sessions() {
+        let path = super::sessions_dir().unwrap();
+        let path_str = path.to_string_lossy().to_string();
+        assert!(path_str.contains(".md-writer"), "actual: {path_str}");
+        assert!(path_str.ends_with("sessions"), "actual: {path_str}");
+    }
+
+    #[test]
+    fn session_dto_roundtrip_preserves_camel_case() {
+        let session = crate::models::AiSessionDto {
+            id: "s1".to_string(),
+            feature: "selectionRewrite".to_string(),
+            title: "选区改写".to_string(),
+            provider_id: "p1".to_string(),
+            model_id: "llama3".to_string(),
+            source_context: vec![crate::models::AiChatMessage {
+                role: "user".to_string(),
+                content: "原文".to_string(),
+            }],
+            messages: vec![crate::models::AiMessageDto {
+                id: "m1".to_string(),
+                role: "assistant".to_string(),
+                content: "改写结果".to_string(),
+                status: Some("done".to_string()),
+                usage: Some(crate::models::AiUsage {
+                    total_tokens: Some(42),
+                    ..Default::default()
+                }),
+                accepted: Some(true),
+            }],
+            status: "active".to_string(),
+            total_usage: crate::models::AiUsage {
+                total_tokens: Some(42),
+                estimated: Some(true),
+                ..Default::default()
+            },
+            created_at_ms: 1000,
+            updated_at_ms: 2000,
+        };
+        let serialized = serde_json::to_string(&session).unwrap();
+        assert!(serialized.contains("\"sourceContext\""));
+        assert!(serialized.contains("\"totalUsage\""));
+        assert!(serialized.contains("\"createdAtMs\":1000"));
+        let parsed: crate::models::AiSessionDto = serde_json::from_str(&serialized).unwrap();
+        assert_eq!(parsed, session);
     }
 }

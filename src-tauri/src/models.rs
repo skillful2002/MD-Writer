@@ -325,3 +325,61 @@ impl Default for AiConfigFile {
         }
     }
 }
+
+/// 会话内一条消息。
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AiMessageDto {
+    pub id: String,
+    pub role: String,
+    pub content: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub usage: Option<AiUsage>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub accepted: Option<bool>,
+}
+
+/// 持久化会话（`~/.md-writer/sessions/<id>.json`）。
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AiSessionDto {
+    pub id: String,
+    pub feature: String,
+    pub title: String,
+    pub provider_id: String,
+    pub model_id: String,
+    /// 初始上下文（功能触发时的选区/文档内容快照，迭代轮不覆盖）。
+    pub source_context: Vec<AiChatMessage>,
+    pub messages: Vec<AiMessageDto>,
+    /// active / accepted / discarded。
+    pub status: String,
+    /// 会话累计 token。
+    pub total_usage: AiUsage,
+    /// Unix 毫秒。
+    pub created_at_ms: u64,
+    pub updated_at_ms: u64,
+}
+
+impl AiSessionDto {
+    /// 会话历史轮次限制（步骤 4 的 global.historyRounds 由前端在追加前裁剪，
+    /// 此处仅提供按时间排序所需的 updated_at_ms）。
+    pub fn touch(&mut self) {
+        self.updated_at_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+    }
+}
+
+/// 会话摘要（列表展示用，不含消息体）。
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AiSessionSummary {
+    pub id: String,
+    pub feature: String,
+    pub title: String,
+    pub status: String,
+    pub updated_at_ms: u64,
+}

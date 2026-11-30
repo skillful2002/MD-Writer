@@ -180,6 +180,60 @@ export async function aiListProviderPresets(): Promise<AiProviderPreset[]> {
   return invokeCommand<AiProviderPreset[]>(TAURI_COMMANDS.aiListProviderPresets);
 }
 
+/** 会话内一条消息（与 Rust AiMessageDto 对应）。 */
+export interface AiMessageDto {
+  id: string;
+  role: string;
+  content: string;
+  status?: 'streaming' | 'done' | 'cancelled' | 'error';
+  usage?: AiUsage;
+  accepted?: boolean;
+}
+
+/** 持久化会话（与 Rust AiSessionDto 对应）。 */
+export interface AiSessionDto {
+  id: string;
+  feature: string;
+  title: string;
+  providerId: string;
+  modelId: string;
+  sourceContext: AiChatMessage[];
+  messages: AiMessageDto[];
+  status: 'active' | 'accepted' | 'discarded';
+  totalUsage: AiUsage;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+/** 会话摘要（列表展示，不含消息体）。 */
+export interface AiSessionSummary {
+  id: string;
+  feature: string;
+  title: string;
+  status: string;
+  updatedAtMs: number;
+}
+
+/** 保存会话（新建或整体覆盖）。 */
+export async function aiSaveSession(session: AiSessionDto): Promise<AiSessionDto> {
+  return invokeCommand<AiSessionDto>(TAURI_COMMANDS.aiSaveSession, { session });
+}
+
+/** 加载单个会话。 */
+export async function aiLoadSession(sessionId: string): Promise<AiSessionDto> {
+  return invokeCommand<AiSessionDto>(TAURI_COMMANDS.aiLoadSession, { sessionId });
+}
+
+/** 列出全部会话摘要（按 updatedAt 降序）。 */
+export async function aiListSessions(): Promise<AiSessionSummary[]> {
+  return invokeCommand<AiSessionSummary[]>(TAURI_COMMANDS.aiListSessions);
+}
+
+/** 删除会话文件。 */
+export async function aiDeleteSession(sessionId: string): Promise<boolean> {
+  return invokeCommand<boolean>(TAURI_COMMANDS.aiDeleteSession, { sessionId });
+}
+
 /** 供调用方判断命令级错误的类型守卫（re-export 保持 service 层自洽）。 */
 export type { TauriAppError };
 export { isTauriErrorCode } from './client';

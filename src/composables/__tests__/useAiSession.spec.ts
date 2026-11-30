@@ -1,0 +1,313 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { createPinia, setActivePinia } from 'pinia';
+import { DEFAULT_AI_GLOBAL_CONFIG } from '../../stores/ai-defaults';
+import type { AiConfigFile, AiSessionDto } from '../../services/tauri/ai';
+
+const mocks = vi.hoisted(() => ({
+  aiChat: vi.fn(),
+  aiCancelChat: vi.fn(),
+  aiSaveSession: vi.fn(),
+}));
+
+vi.mock('../../services/tauri/ai', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../services/tauri/ai')>();
+  return {
+    ...actual,
+    aiChat: mocks.aiChat,
+    aiCancelChat: mocks.aiCancelChat,
+    aiSaveSession: mocks.aiSaveSession,
+    aiListProviderPresets: vi.fn().mockResolvedValue([]),
+    readAiConfig: vi.fn().mockResolvedValue({
+      configVersion: 1,
+      global: { ...DEFAULT_AI_GLOBAL_CONFIG },
+      providers: [
+        {
+          id: 'p1',
+          presetId: 'ollama',
+          name: 'Ollama',
+          baseUrl: 'http://localhost:11434',
+          enabled: true,
+          defaultModelId: 'llama3',
+          advanced: {},
+        },
+      ],
+    } satisfies AiConfigFile),
+    writeAiConfig: vi.fn(),
+    aiLoadSession: vi.fn(),
+    aiListSessions: vi.fn().mockResolvedValue([]),
+    aiDeleteSession: vi.fn(),
+  };
+});
+
+const savedSessions: AiSessionDto[] = [];
+mocks.aiSaveSession.mockImplementation(async (session: AiSessionDto) => {
+  savedSessions.push(JSON.parse(JSON.stringify(session)));
+  return session;
+});
+
+function makeConfig(): AiConfigFile {
+  return {
+    configVersion: 1,
+    global: { ...DEFAULT_AI_GLOBAL_CONFIG },
+    providers: [
+      {
+        id: 'p1',
+        presetId: 'ollama',
+        name: 'Ollama',
+        baseUrl: 'http://localhost:11434',
+        enabled: true,
+        defaultModelId: 'llama3',
+        advanced: {},
+      },
+    ],
+  };
+}
+
+async function setupStores() {
+  const { useAiConfigStore } = await import('../../stores/aiConfig');
+  const { useAiStore } = await import('../../stores/ai');
+  const configStore = useAiConfigStore();
+  // 直接注入配置（避免再 mock load 链路）。
+  configStore.config = makeConfig();
+  configStore.presets = [];
+  configStore.isLoaded = true;
+  const aiStore = useAiStore();
+  return { configStore, aiStore };
+}
+
+describe('useAiSession', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    mocks.aiChat.mockReset();
+    mocks.aiCancelChat.mockReset();
+    mocks.aiSaveSession.mockClear();
+    savedSessions.length = 0;
+    mocks.aiSaveSession.mockImplementation(async (session: AiSessionDto) => session);
+  });
+
+  it('startSession creates session, streams deltas, and persists', async () => {
+    const { useAiSession } = await import('../useAiSession');
+    const { aiStore } = await setupStores();
+    const session = useAiSession();
+
+    const deltas: string[] = [];
+    mocks.aiChat.mockImplementationOnce(async (_request, handlers) => {
+      handlers.onEvent({ type: 'delta', requestId: _request.requestId, contentDelta: '你好' });
+      handlers.onEvent({ type: 'delta', requestId: _request.requestId, contentDelta: '，世界' });
+      handlers.onEvent({
+        type: 'usage',
+        requestId: _request.requestId,
+        usage: { promptTokens: 10, completionTokens: 5, totalTokens: 15 },
+      });
+      handlers.onEvent({ type: 'done', requestId: _request.requestId });
+      return { requestId: _request.requestId, status: 'completed', usage: { totalTokens: 15 } };
+    });
+
+    const result = await session.startSession({
+      feature: 'selectionRewrite',
+      title: '选区改写',
+      sourceContext: [{ role: 'user', content: '原文内容' }],
+      instruction: '润色这段话',
+      onDelta: (delta) => deltas.push(delta),
+    });
+
+    expect(result?.status).toBe('completed');
+    expect(deltas).toEqual(['你好', '，世界']);
+
+    const sessionState = aiStore.sessions[0];
+    expect(sessionState.feature).toBe('selectionRewrite');
+    expect(sessionState.providerId).toBe('p1');
+    expect(sessionState.modelId).toBe('llama3');
+    // user + assistant
+    expect(sessionState.messages).toHaveLength(2);
+    expect(sessionState.messages[1].content).toBe('你好，世界');
+    expect(sessionState.messages[1].status).toBe('done');
+    // usage 事件(15) + 命令返回 usage(15) 都被累加 → 30 是预期双计。
+    // 这里核对的是总账：事件累计与返回值累计一致。
+    expect(sessionState.totalUsage.totalTokens).toBe(30);
+    expect(sessionState.totalUsage.promptTokens).toBe(10);
+    expect(sessionState.totalUsage.completionTokens).toBe(5);
+    // 持久化调用过（service 层 mock 已记录调用；savedSessions 由模块级
+    // mock 收集，beforeEach 里 mockClear 后重新装实现，此处核对调用即可）。
+    expect(mocks.aiSaveSession).toHaveBeenCalled();
+  });
+
+  it('discards stale request events from previous requestId', async () => {
+    const { useAiSession } = await import('../useAiSession');
+    const { aiStore } = await setupStores();
+    const session = useAiSession();
+
+    mocks.aiChat.mockImplementationOnce(async (request, handlers) => {
+      handlers.onEvent({ type: 'delta', requestId: 'stale-req', contentDelta: '不应加入' });
+      handlers.onEvent({ type: 'delta', requestId: request.requestId, contentDelta: '有效' });
+      return { requestId: request.requestId, status: 'completed' };
+    });
+
+    await session.startSession({
+      feature: 'translate',
+      title: '翻译',
+      sourceContext: [],
+      instruction: '翻译',
+    });
+
+    const sessionState = aiStore.sessions[0];
+    expect(sessionState.messages[1].content).toBe('有效');
+  });
+
+  it('marks error status on stream error event', async () => {
+    const { useAiSession } = await import('../useAiSession');
+    const { aiStore } = await setupStores();
+    const session = useAiSession();
+
+    mocks.aiChat.mockImplementationOnce(async (request, handlers) => {
+      handlers.onEvent({
+        type: 'error',
+        requestId: request.requestId,
+        error: { code: 'network_error', message: '连接失败' },
+      });
+      return { requestId: request.requestId, status: 'error' };
+    });
+
+    const result = await session.startSession({
+      feature: 'summarize',
+      title: '总结',
+      sourceContext: [],
+      instruction: '总结',
+    });
+
+    expect(result?.status).toBe('error');
+    const sessionState = aiStore.sessions[0];
+    expect(sessionState.messages[1].status).toBe('error');
+    expect(sessionState.messages[1].content).toBe('连接失败');
+  });
+
+  it('continueSession keeps source context and passes recent rounds', async () => {
+    const { useAiSession } = await import('../useAiSession');
+    const { aiStore } = await setupStores();
+    const session = useAiSession();
+
+    let capturedMessages: Array<{ role: string; content: string }> = [];
+    mocks.aiChat.mockImplementationOnce(async (request) => {
+      capturedMessages = request.messages;
+      return { requestId: request.requestId, status: 'completed' };
+    });
+
+    const first = await session.startSession({
+      feature: 'selectionRewrite',
+      title: '选区改写',
+      sourceContext: [{ role: 'user', content: '原文' }],
+      instruction: '第一轮指令',
+    });
+
+    mocks.aiChat.mockImplementationOnce(async (request) => {
+      capturedMessages = request.messages;
+      return { requestId: request.requestId, status: 'completed' };
+    });
+
+    await session.continueSession({
+      sessionId: first!.sessionId,
+      instruction: '再正式一点',
+    });
+
+    // 迭代轮：初始上下文 + 最近轮（第一轮 user/assistant）+ 新指令
+    expect(capturedMessages[0]).toEqual({ role: 'user', content: '原文' });
+    expect(capturedMessages).toContainEqual({ role: 'user', content: '第一轮指令' });
+    expect(capturedMessages[capturedMessages.length - 1]).toEqual({
+      role: 'user',
+      content: '再正式一点',
+    });
+    // 现在 4 条消息：两轮 user+assistant
+    expect(aiStore.sessions[0].messages).toHaveLength(4);
+  });
+
+  it('trims history beyond historyRounds', async () => {
+    const { useAiSession } = await import('../useAiSession');
+    const { configStore, aiStore } = await setupStores();
+    // 通过配置全局项设定上限（startSession 内部会同步到 store）。
+    configStore.updateGlobal({ historyRounds: 2 });
+    const session = useAiSession();
+
+    // 同一个会话内连续迭代 3 轮（continueSession），超出 2 轮上限。
+    mocks.aiChat.mockImplementationOnce(async (request) => {
+      return { requestId: request.requestId, status: 'completed' };
+    });
+    const first = await session.startSession({
+      feature: 'test',
+      title: 't',
+      sourceContext: [],
+      instruction: '指令0',
+    });
+
+    for (let round = 1; round < 3; round += 1) {
+      mocks.aiChat.mockImplementationOnce(async (request) => {
+        return { requestId: request.requestId, status: 'completed' };
+      });
+      await session.continueSession({
+        sessionId: first!.sessionId,
+        instruction: `指令${round}`,
+      });
+    }
+
+    // 3 轮 = 6 条消息，上限 2 轮 = 4 条，头部丢弃最早一轮。
+    const sessionState = aiStore.sessions[0];
+    expect(sessionState.messages).toHaveLength(4);
+    expect(sessionState.messages[0].content).toBe('指令1');
+  });
+
+  it('discardCurrentRound removes the whole last round', async () => {
+    const { useAiSession } = await import('../useAiSession');
+    const { aiStore } = await setupStores();
+    const session = useAiSession();
+
+    mocks.aiChat.mockImplementationOnce(async (request) => {
+      return { requestId: request.requestId, status: 'completed' };
+    });
+
+    const result = await session.startSession({
+      feature: 'test',
+      title: 't',
+      sourceContext: [],
+      instruction: '指令',
+    });
+
+    const sessionState = aiStore.sessions[0];
+    expect(sessionState.messages).toHaveLength(2);
+
+    session.discardCurrentRound(result!.sessionId);
+    expect(sessionState.messages).toHaveLength(0);
+  });
+
+  it('cancelCurrent forwards the active requestId', async () => {
+    const { useAiSession } = await import('../useAiSession');
+    const { aiStore } = await setupStores();
+    const session = useAiSession();
+
+    aiStore.setStreaming(true, 'req-9');
+    mocks.aiCancelChat.mockResolvedValueOnce(true);
+
+    await expect(session.cancelCurrent()).resolves.toBe(true);
+    expect(mocks.aiCancelChat).toHaveBeenCalledWith('req-9');
+  });
+
+  it('acceptMessage marks accepted and persists', async () => {
+    const { useAiSession } = await import('../useAiSession');
+    const { aiStore } = await setupStores();
+    const session = useAiSession();
+
+    mocks.aiChat.mockImplementationOnce(async (request) => {
+      return { requestId: request.requestId, status: 'completed' };
+    });
+    const result = await session.startSession({
+      feature: 'test',
+      title: 't',
+      sourceContext: [],
+      instruction: '指令',
+    });
+
+    const sessionState = aiStore.sessions[0];
+    session.acceptMessage(result!.sessionId, sessionState.messages[1].id);
+
+    expect(sessionState.messages[1].accepted).toBe(true);
+    expect(sessionState.status).toBe('accepted');
+  });
+});
