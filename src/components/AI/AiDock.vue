@@ -255,10 +255,11 @@ watch(
 </template>
 
 <style scoped>
+/* 展开：右缘贴齐窗口右边界、底边落在状态栏上方，右下角不圆角。 */
 .ai-dock {
   position: fixed;
-  right: 16px;
-  bottom: 16px;
+  right: 0;
+  bottom: 24px; /* 状态栏 h-6 = 24px */
   z-index: 60;
 }
 
@@ -267,8 +268,10 @@ watch(
   align-items: center;
   gap: 6px;
   padding: 8px 14px;
-  border-radius: 999px;
+  /* 右缘贴边：右侧角不圆，左侧保持胶囊圆角。 */
+  border-radius: 999px 0 0 999px;
   border: 1px solid var(--border-color);
+  border-right: none;
   cursor: pointer;
   font-size: 13px;
   font-weight: 600;
@@ -288,12 +291,15 @@ watch(
 .ai-dock-panel {
   width: 380px;
   max-width: 90vw;
-  /* 高度随内容自适应；上限为窗口高度的 85%（计划要求 80–90%）。 */
+  /* 高度随内容自适应；下限 45vh、上限 85vh（计划 80–90% 区间）。 */
+  min-height: 45vh;
   max-height: 85vh;
   display: flex;
   flex-direction: column;
-  border-radius: 12px;
+  /* 右缘贴边：右上/右下角不圆角。 */
+  border-radius: 12px 0 0 12px;
   border: 1px solid var(--border-color);
+  border-right: none;
   overflow: hidden;
   background-color: var(--modal-bg);
   color: var(--text-color);
@@ -338,15 +344,16 @@ watch(
   display: flex;
   flex-direction: column;
   gap: 8px;
-  /* 空会话最小可见高度；消息增多时随内容撑高，受面板 85vh 上限约束。 */
-  min-height: 96px;
+  /* min-height 由面板 45vh 下限保证，这里不另设。 */
 }
 
 .ai-dock-empty {
   font-size: 12px;
   opacity: 0.6;
   text-align: center;
-  margin-top: 24px;
+  /* 45vh 面板下垂直居中。 */
+  margin: auto 0;
+  padding: 0 12px;
 }
 
 .ai-msg {
