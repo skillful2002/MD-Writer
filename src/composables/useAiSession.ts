@@ -267,9 +267,19 @@ export function useAiSession() {
       status: 'streaming',
     });
 
-    // 迭代轮上下文：初始上下文 + 最近 N 轮（含上一轮结果 + 新指令）。
+    // 迭代轮上下文：初始上下文 + 压缩摘要（前情）+ 最近 N 轮（含上一轮结果 + 新指令）。
     const maxMessages = aiStore.historyRounds * 2;
     const recentMessages = session.messages.slice(-maxMessages - 1, -1);
+
+    const contextPrefix: AiChatMessage[] = session.contextSummary
+      ? [
+          {
+            role: 'user',
+            content: `[前情摘要——更早轮次的概要]\n${session.contextSummary}`,
+          },
+          { role: 'assistant', content: '好的，我已了解前情。' },
+        ]
+      : [];
 
     const request = {
       requestId,
@@ -278,6 +288,7 @@ export function useAiSession() {
       feature: session.feature,
       messages: [
         ...session.sourceContext,
+        ...contextPrefix,
         ...recentMessages.map((m) => ({ role: m.role, content: m.content })),
         { role: 'user', content: params.instruction },
       ],

@@ -205,6 +205,8 @@ export interface AiSessionDto {
   totalUsage: AiUsage;
   createdAtMs: number;
   updatedAtMs: number;
+  /** 被裁剪轮次的压缩摘要（步骤 15；随会话持久化）。 */
+  contextSummary?: string;
 }
 
 /** 会话摘要（列表展示，不含消息体）。 */

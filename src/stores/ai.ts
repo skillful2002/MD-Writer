@@ -89,16 +89,34 @@ export const useAiStore = defineStore('ai', {
       };
     },
 
-    /** 超出 historyRounds 的旧轮次（user+assistant 对）从头部丢弃。 */
+    /** 超出 historyRounds 的旧轮次（user+assistant 对）从头部丢弃，
+     *  并把被丢弃轮次的内容压缩为一段摘要存入 session.contextSummary，
+     *  供后续轮次作为前情注入（步骤 15 压缩策略）。 */
     trimHistory(sessionId: string) {
       const session = this.sessions.find((s) => s.id === sessionId);
       if (!session) {
         return;
       }
       const maxMessages = this.historyRounds * 2;
-      if (session.messages.length > maxMessages) {
-        session.messages = session.messages.slice(-maxMessages);
+      if (session.messages.length <= maxMessages) {
+        return;
       }
+      const overflowCount = session.messages.length - maxMessages;
+      const dropped = session.messages.slice(0, overflowCount);
+      session.messages = session.messages.slice(overflowCount);
+
+      // 压缩：每轮截取前 120 字符，按「用户: … / 助手: …」行拼接。
+      const summaryLines = dropped.map((message) => {
+        const preview =
+          message.content.length > 120
+            ? `${message.content.slice(0, 120)}…`
+            : message.content;
+        return `${message.role === 'user' ? '用户' : '助手'}: ${preview}`;
+      });
+      const droppedSummary = summaryLines.join('\n');
+      session.contextSummary = session.contextSummary
+        ? `${session.contextSummary}\n${droppedSummary}`
+        : droppedSummary;
     },
 
     /** 放弃当前轮：移除最后一条未采纳的 assistant 消息及其后指令。 */

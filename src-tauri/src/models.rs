@@ -365,6 +365,9 @@ pub struct AiSessionDto {
     pub status: String,
     /// 会话累计 token。
     pub total_usage: AiUsage,
+    /// 被裁剪轮次的压缩摘要（前端步骤 15 写入；None 保持兼容）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_summary: Option<String>,
     /// Unix 毫秒。
     pub created_at_ms: u64,
     pub updated_at_ms: u64,

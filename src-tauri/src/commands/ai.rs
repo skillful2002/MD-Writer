@@ -1463,7 +1463,8 @@ mod tests {
 
     #[test]
     fn session_dto_roundtrip_preserves_camel_case() {
-        let session = crate::models::AiSessionDto {            id: "s1".to_string(),
+        let session = crate::models::AiSessionDto {
+            id: "s1".to_string(),
             feature: "selectionRewrite".to_string(),
             title: "选区改写".to_string(),
             provider_id: "p1".to_string(),
@@ -1489,6 +1490,7 @@ mod tests {
                 estimated: Some(true),
                 ..Default::default()
             },
+            context_summary: Some("用户: 原始指令…\n助手: 早期回复…".to_string()),
             created_at_ms: 1000,
             updated_at_ms: 2000,
         };
@@ -1496,8 +1498,17 @@ mod tests {
         assert!(serialized.contains("\"sourceContext\""));
         assert!(serialized.contains("\"totalUsage\""));
         assert!(serialized.contains("\"createdAtMs\":1000"));
+        assert!(serialized.contains("\"contextSummary\""));
         let parsed: crate::models::AiSessionDto = serde_json::from_str(&serialized).unwrap();
         assert_eq!(parsed, session);
+    }
+
+    #[test]
+    fn session_dto_accepts_legacy_without_context_summary() {
+        // 旧会话文件缺 contextSummary 字段时兼容解析（default None）。
+        let legacy = r#"{"id":"s1","feature":"f","title":"t","providerId":"p","modelId":"m","sourceContext":[],"messages":[],"status":"active","totalUsage":{},"createdAtMs":1,"updatedAtMs":2}"#;
+        let parsed: crate::models::AiSessionDto = serde_json::from_str(legacy).unwrap();
+        assert_eq!(parsed.context_summary, None);
     }
 
     #[test]
