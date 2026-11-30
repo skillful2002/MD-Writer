@@ -158,16 +158,19 @@ describe('tauri ai service', () => {
     expect(mocks.invokeCommand).toHaveBeenCalledWith(TAURI_COMMANDS.aiCheckConfig);
   });
 
-  it('lists models through ai_list_models', async () => {
+  it('lists models through ai_list_models (with optional api key)', async () => {
     const models = [{ id: 'llama3', displayName: 'Llama 3' }];
     mocks.invokeCommand.mockResolvedValueOnce(models);
 
     const { aiListModels } = await import('../ai');
 
-    await expect(aiListModels('ollama', 'http://localhost:11434')).resolves.toBe(models);
+    await expect(
+      aiListModels('deepseek', 'https://api.deepseek.com/v1', 'sk-test'),
+    ).resolves.toBe(models);
     expect(mocks.invokeCommand).toHaveBeenCalledWith(TAURI_COMMANDS.aiListModels, {
-      providerId: 'ollama',
-      baseUrl: 'http://localhost:11434',
+      providerId: 'deepseek',
+      baseUrl: 'https://api.deepseek.com/v1',
+      apiKey: 'sk-test',
     });
   });
 });

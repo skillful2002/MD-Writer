@@ -154,14 +154,16 @@ export async function aiCheckConfig(): Promise<AiConfigCheckResult> {
   return invokeCommand<AiConfigCheckResult>(TAURI_COMMANDS.aiCheckConfig);
 }
 
-/** 模型发现（P0 占位：返回空列表；步骤 5 实现两种协议解析）。 */
+/** 模型发现（远程 Provider 需传 API Key，否则远端返回 401）。 */
 export async function aiListModels(
   providerId: string,
   baseUrl?: string,
+  apiKey?: string,
 ): Promise<AiModelInfo[]> {
   return invokeCommand<AiModelInfo[]>(TAURI_COMMANDS.aiListModels, {
     providerId,
     baseUrl,
+    apiKey,
   });
 }
 

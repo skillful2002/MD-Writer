@@ -63,7 +63,11 @@ async function fetchModels() {
   fetchModelsError.value = null;
   try {
     const { aiListModels } = await import('../../services/tauri/ai');
-    fetchedModels.value = await aiListModels(provider.presetId, provider.baseUrl);
+    fetchedModels.value = await aiListModels(
+      provider.presetId,
+      provider.baseUrl,
+      provider.apiKeyRef,
+    );
   } catch (error) {
     fetchModelsError.value = describeAiError(error);
     // 失败保留旧缓存列表（本面板内存态），不清空已获取的模型。

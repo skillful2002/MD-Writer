@@ -506,14 +506,24 @@ pub fn ai_check_config() -> Result<AiConfigCheckResult, AppError> {
     })
 }
 
-/// `ai_list_models`：模型发现。
-/// - Ollama 协议：`GET {base_url}/api/tags`，解析 `models[].name`
+/// `ai_list_models`：模型发现（配置期可传 apiKey，避免 401）。
+/// - Ollama 协议：`GET {base_url}/api/tags`（无需 Key），解析 `models[].name`
 /// - OpenAI-compatible：`GET {base_url}/models`（Bearer Key），解析 `data[].id`
 /// 成功后写 `model-cache.json`（缓存初值，供运行时 stale-while-revalidate 复用）。
 #[tauri::command]
 pub async fn ai_list_models(
     provider_id: String,
     base_url: Option<String>,
+    api_key: Option<String>,
+) -> Result<Vec<AiModelInfo>, AppError> {
+    ai_list_models_with_key(provider_id, base_url, api_key).await
+}
+
+/// 模型发现核心逻辑（带可选 Key），供命令与配置期（传入已保存的 Key）共用。
+pub async fn ai_list_models_with_key(
+    provider_id: String,
+    base_url: Option<String>,
+    api_key: Option<String>,
 ) -> Result<Vec<AiModelInfo>, AppError> {
     if provider_id.is_empty() {
         return Err(AppError::validation("providerId 不能为空"));
@@ -532,7 +542,11 @@ pub async fn ai_list_models(
     let models = match preset.protocol {
         crate::models::AiProviderProtocol::Ollama => list_ollama_models(&base_url).await?,
         crate::models::AiProviderProtocol::OpenAiCompatible => {
-            list_openai_compatible_models(&base_url, None).await?
+            list_openai_compatible_models(
+                &base_url,
+                api_key.as_deref().map(str::trim).filter(|k| !k.is_empty()),
+            )
+            .await?
         }
     };
 
@@ -630,8 +644,8 @@ async fn list_ollama_models(base_url: &str) -> Result<Vec<AiModelInfo>, AppError
         .collect())
 }
 
-/// OpenAI-compatible `GET {base_url}/models`（Bearer Key 可选）→
-/// `{"data":[{"id":"gpt-4o",...},...]}`。
+/// OpenAI-compatible `GET {base_url}/models`（Bearer Key）→
+/// `{"data":[{"id":"...",...},...]}`。未带 Key 时远端通常返回 401。
 async fn list_openai_compatible_models(
     base_url: &str,
     api_key: Option<&str>,
@@ -649,6 +663,12 @@ async fn list_openai_compatible_models(
 
     let status = response.status();
     if !status.is_success() {
+        // 401/403 给出可操作提示：常见原因是未填 Key 或 Key 无效。
+        if status.as_u16() == 401 || status.as_u16() == 403 {
+            return Err(AppError::Network(format!(
+                "模型列表 HTTP 错误: {status} —— 认证失败，请检查 API Key 是否正确（DeepSeek 等服务的 /models 接口需要携带 Key）"
+            )));
+        }
         return Err(AppError::Network(format!("模型列表 HTTP 错误: {status}")));
     }
 
