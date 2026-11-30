@@ -7,10 +7,10 @@ pub mod workspace;
 pub mod window;
 
 pub use ai::{
-    ai_cancel_chat, ai_check_config, ai_chat, ai_delete_session, ai_get_cached_models,
-    ai_get_cached_models_fetched_at, ai_get_usage, ai_list_models, ai_list_provider_presets,
-    ai_list_sessions, ai_load_session, ai_record_usage, ai_save_session, read_ai_config,
-    write_ai_config,
+    ai_cancel_chat, ai_check_config, ai_chat, ai_delete_session, ai_export_usage_csv,
+    ai_get_cached_models, ai_get_cached_models_fetched_at, ai_get_usage, ai_get_usage_summary,
+    ai_list_models, ai_list_provider_presets, ai_list_sessions, ai_load_session, ai_record_usage,
+    ai_save_session, read_ai_config, write_ai_config,
 };
 pub use config::{
     read_app_history_command, read_app_settings_command, write_app_history_command,
