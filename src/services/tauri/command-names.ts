@@ -14,6 +14,8 @@ export const TAURI_COMMANDS = {
   aiGetUsage: 'ai_get_usage',
   aiGetCachedModels: 'ai_get_cached_models',
   aiGetCachedModelsFetchedAt: 'ai_get_cached_models_fetched_at',
+  aiGetUsageSummary: 'ai_get_usage_summary',
+  aiExportUsageCsv: 'ai_export_usage_csv',
   readAppSettings: 'read_app_settings_command',
   writeAppSettings: 'write_app_settings_command',
   readAppHistory: 'read_app_history_command',

@@ -281,6 +281,45 @@ export async function aiGetCachedModelsFetchedAt(providerId: string): Promise<nu
   return invokeCommand<number>(TAURI_COMMANDS.aiGetCachedModelsFetchedAt, { providerId });
 }
 
+/** 按日聚合的统计行。 */
+export interface AiUsageDailyRow {
+  date: string;
+  calls: number;
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+  failures: number;
+}
+
+/** 按维度（provider/model/feature）聚合的统计行。 */
+export interface AiUsageGroupRow {
+  key: string;
+  calls: number;
+  totalTokens: number;
+}
+
+/** 用量汇总（报表 + 徽标共用）。 */
+export interface AiUsageSummary {
+  daily: AiUsageDailyRow[];
+  byProvider: AiUsageGroupRow[];
+  byModel: AiUsageGroupRow[];
+  byFeature: AiUsageGroupRow[];
+  totalCalls: number;
+  totalTokens: number;
+  /** 今日 token 总量（状态栏徽标）。 */
+  todayTokens: number;
+}
+
+/** 用量汇总。 */
+export async function aiGetUsageSummary(): Promise<AiUsageSummary> {
+  return invokeCommand<AiUsageSummary>(TAURI_COMMANDS.aiGetUsageSummary);
+}
+
+/** 导出 token 用量 CSV 到指定路径（返回行数）。 */
+export async function aiExportUsageCsv(path: string): Promise<number> {
+  return invokeCommand<number>(TAURI_COMMANDS.aiExportUsageCsv, { path });
+}
+
 /** 供调用方判断命令级错误的类型守卫（re-export 保持 service 层自洽）。 */
 export type { TauriAppError };
 export { isTauriErrorCode } from './client';

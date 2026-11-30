@@ -28,6 +28,7 @@ onMounted(() => {
   if (!aiConfigStore.isLoaded) {
     void aiConfigStore.load();
   }
+  void refreshUsageSummary();
 });
 
 function selectProvider(id: string) {
@@ -133,6 +134,65 @@ function clampInt(raw: string, min: number, max: number, fallback: number): numb
     return fallback;
   }
   return Math.min(max, Math.max(min, parsed));
+}
+
+// ── Token 统计（C 分区） ──────────────────────────────────
+const usageSummary = ref<Awaited<ReturnType<typeof loadUsageSummary>> | null>(null);
+const isExportingCsv = ref(false);
+const exportCsvMessage = ref<string | null>(null);
+
+type AiUsageSummaryType = {
+  daily: Array<{ date: string; calls: number; promptTokens: number; completionTokens: number; totalTokens: number; failures: number }>;
+  byModel: Array<{ key: string; calls: number; totalTokens: number }>;
+  totalCalls: number;
+  totalTokens: number;
+  todayTokens: number;
+};
+
+async function loadUsageSummary(): Promise<AiUsageSummaryType> {
+  const { aiGetUsageSummary } = await import('../../services/tauri/ai');
+  return aiGetUsageSummary();
+}
+
+function formatTokens(value: number): string {
+  if (value >= 1_000_000) {
+    return `${(value / 1_000_000).toFixed(1)}M`;
+  }
+  if (value >= 1000) {
+    return `${(value / 1000).toFixed(1)}k`;
+  }
+  return String(value);
+}
+
+async function refreshUsageSummary() {
+  try {
+    usageSummary.value = await loadUsageSummary();
+  } catch {
+    // 统计读取失败不阻塞设置面板。
+  }
+}
+
+async function exportCsv() {
+  isExportingCsv.value = true;
+  exportCsvMessage.value = null;
+  try {
+    const { save } = await import('../../services/tauri/dialog');
+    const { aiExportUsageCsv } = await import('../../services/tauri/ai');
+    const path = await save({
+      title: '导出 Token 用量 CSV',
+      defaultPath: `md-writer-ai-usage-${new Date().toISOString().slice(0, 10)}.csv`,
+      filters: [{ name: 'CSV', extensions: ['csv'] }],
+    });
+    if (!path) {
+      return; // 用户取消
+    }
+    const rows = await aiExportUsageCsv(path);
+    exportCsvMessage.value = `已导出 ${rows} 条记录到 ${path}`;
+  } catch (error) {
+    exportCsvMessage.value = describeAiError(error);
+  } finally {
+    isExportingCsv.value = false;
+  }
 }
 
 function setDefaultModel(modelId: string) {
@@ -392,6 +452,83 @@ function setDefaultModel(modelId: string) {
         </button>
       </div>
     </section>
+
+    <!-- C Token 统计 + CSV 导出分区 -->
+    <section class="settings-section-card">
+      <div>
+        <div class="settings-section-title">Token 统计</div>
+        <p class="settings-section-desc">
+          本地统计，不上传；只记 token 用量，不涉及费用。
+        </p>
+      </div>
+
+      <div class="ai-usage-cards">
+        <div class="ai-usage-card">
+          <div class="ai-usage-value">{{ formatTokens(usageSummary?.todayTokens ?? 0) }}</div>
+          <div class="ai-usage-label">今日 tokens</div>
+        </div>
+        <div class="ai-usage-card">
+          <div class="ai-usage-value">{{ formatTokens(usageSummary?.totalTokens ?? 0) }}</div>
+          <div class="ai-usage-label">累计 tokens</div>
+        </div>
+        <div class="ai-usage-card">
+          <div class="ai-usage-value">{{ usageSummary?.totalCalls ?? 0 }}</div>
+          <div class="ai-usage-label">调用次数</div>
+        </div>
+      </div>
+
+      <div v-if="(usageSummary?.daily.length ?? 0) > 0" class="ai-usage-table-wrap">
+        <table class="ai-usage-table">
+          <thead>
+            <tr>
+              <th>日期</th>
+              <th>调用</th>
+              <th>输入</th>
+              <th>输出</th>
+              <th>合计</th>
+              <th>失败</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="row in usageSummary?.daily" :key="row.date">
+              <td>{{ row.date }}</td>
+              <td>{{ row.calls }}</td>
+              <td>{{ formatTokens(row.promptTokens) }}</td>
+              <td>{{ formatTokens(row.completionTokens) }}</td>
+              <td>{{ formatTokens(row.totalTokens) }}</td>
+              <td>{{ row.failures > 0 ? row.failures : '—' }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p v-else class="ai-empty-hint">尚无用量记录。发起一次 AI 会话后这里会出现按日统计。</p>
+
+      <div v-if="(usageSummary?.byModel.length ?? 0) > 0" class="ai-usage-table-wrap">
+        <table class="ai-usage-table">
+          <thead>
+            <tr>
+              <th>Model</th>
+              <th>调用</th>
+              <th>合计 tokens</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="row in usageSummary?.byModel" :key="row.key">
+              <td>{{ row.key }}</td>
+              <td>{{ row.calls }}</td>
+              <td>{{ formatTokens(row.totalTokens) }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="ai-save-row ai-save-row--left">
+        <button class="ai-secondary-btn" type="button" :disabled="isExportingCsv" @click="exportCsv">
+          {{ isExportingCsv ? '导出中…' : '导出 CSV（仅 token 字段）' }}
+        </button>
+        <span v-if="exportCsvMessage" class="ai-fetched-at">{{ exportCsvMessage }}</span>
+      </div>
+    </section>
   </div>
 </template>
 
@@ -571,5 +708,55 @@ function setDefaultModel(modelId: string) {
 
 .ai-budget-row .ai-text-input {
   flex: 1;
+}
+
+.ai-usage-cards {
+  display: flex;
+  gap: 10px;
+}
+
+.ai-usage-card {
+  flex: 1;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border-color);
+  text-align: center;
+}
+
+.ai-usage-value {
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.ai-usage-label {
+  font-size: 11px;
+  opacity: 0.65;
+  margin-top: 2px;
+}
+
+.ai-usage-table-wrap {
+  overflow-x: auto;
+}
+
+.ai-usage-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.ai-usage-table th,
+.ai-usage-table td {
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--border-color);
+  text-align: left;
+}
+
+.ai-usage-table th {
+  font-weight: 600;
+  opacity: 0.75;
+}
+
+.ai-save-row--left {
+  justify-content: flex-start;
 }
 </style>
