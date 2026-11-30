@@ -272,6 +272,9 @@ watch(
   cursor: pointer;
   font-size: 13px;
   font-weight: 600;
+  background-color: var(--modal-bg);
+  color: var(--text-color);
+  box-shadow: var(--modal-shadow);
 }
 
 .ai-dock-pill-badge {
@@ -291,6 +294,9 @@ watch(
   border-radius: 12px;
   border: 1px solid var(--border-color);
   overflow: hidden;
+  background-color: var(--modal-bg);
+  color: var(--text-color);
+  box-shadow: var(--modal-shadow);
 }
 
 .ai-dock-header {
@@ -320,6 +326,8 @@ watch(
   cursor: pointer;
   font-size: 14px;
   padding: 2px 8px;
+  background-color: transparent;
+  color: var(--text-color);
 }
 
 .ai-dock-messages {
@@ -356,10 +364,12 @@ watch(
   white-space: pre-wrap;
   word-break: break-word;
   border: 1px solid var(--border-color);
+  background-color: var(--input-bg);
 }
 
 .ai-msg--user .ai-msg-bubble {
   border-radius: 10px 10px 2px 10px;
+  background-color: var(--bg-secondary);
 }
 
 .ai-msg--assistant .ai-msg-bubble {
@@ -403,6 +413,8 @@ watch(
   border: 1px solid var(--border-color);
   font-size: 13px;
   min-width: 0;
+  background-color: var(--input-bg);
+  color: var(--text-color);
 }
 
 .ai-dock-btn {
@@ -412,6 +424,8 @@ watch(
   font-size: 12px;
   cursor: pointer;
   white-space: nowrap;
+  background-color: var(--input-bg);
+  color: var(--text-color);
 }
 
 .ai-dock-btn:disabled {
@@ -421,6 +435,14 @@ watch(
 
 .ai-dock-btn--primary {
   font-weight: 600;
+  background-color: var(--primary-color);
+  color: #ffffff;
+  border-color: var(--primary-color);
+}
+
+.ai-dock-btn--primary:disabled {
+  background-color: var(--input-bg);
+  color: var(--text-color);
 }
 
 .ai-dock-btn--stop {
