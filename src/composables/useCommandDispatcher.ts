@@ -39,6 +39,7 @@ export interface CommandDispatcherOptions {
   openRecentByIndex: (index: number) => void | Promise<void>;
   openRecentFileByIndex: (index: number) => void | Promise<void>;
   clearRecentFolders: () => void | Promise<void>;
+  runAiCommand: (commandId: string) => void | Promise<void>;
 }
 
 export function useCommandDispatcher(options: CommandDispatcherOptions) {
@@ -87,6 +88,14 @@ export function useCommandDispatcher(options: CommandDispatcherOptions) {
     }
 
     switch (commandId) {
+      // ── AI 功能命令：委托 App 级 AI 编排（Dock 展开或直接触发功能） ──
+      case 'ai.summarize':
+      case 'ai.translate':
+      case 'ai.outline':
+      case 'ai.rewrite':
+      case 'ai.dock':
+        await options.runAiCommand(commandId);
+        return true;
       case 'file.new':
         await options.handleNew();
         return true;

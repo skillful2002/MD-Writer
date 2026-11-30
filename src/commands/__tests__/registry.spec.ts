@@ -71,3 +71,29 @@ describe('command registry', () => {
     }
   });
 });
+
+describe('ai command registry', () => {
+  const AI_COMMAND_IDS = ['ai.summarize', 'ai.translate', 'ai.outline', 'ai.rewrite', 'ai.dock'];
+
+  it('registers all ai.* commands with palette visibility', () => {
+    for (const id of AI_COMMAND_IDS) {
+      const command = getCommand(id);
+      expect(command, `${id} should be registered`).toBeDefined();
+      expect(command?.group).toBe('ai');
+      expect(command?.palette).toBe(true);
+    }
+  });
+
+  it('keeps selection-scoped ai commands in editor scope', () => {
+    for (const id of ['ai.translate', 'ai.rewrite', 'ai.outline', 'ai.summarize']) {
+      expect(getCommand(id)?.scope).toBe('editor');
+    }
+    expect(getCommand('ai.dock')?.scope).toBe('app');
+  });
+
+  it('assigns no default shortcuts to ai commands (no conflicts with editor)', () => {
+    for (const id of AI_COMMAND_IDS) {
+      expect(getCommand(id)?.defaultShortcut).toBeUndefined();
+    }
+  });
+});

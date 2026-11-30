@@ -158,6 +158,78 @@ watch(
     }
   },
 );
+
+/** 命令面板触发的 AI 功能入口（ai.summarize / ai.translate / ai.outline /
+ *  ai.rewrite / ai.dock）。展开 Dock 并直接发起对应功能的会话。 */
+async function runFeature(commandId: string) {
+  isExpanded.value = true;
+  await ensureConfigLoaded();
+
+  const selection = props.editorRef?.getSelectionMarkdown?.() ?? '';
+  const document = props.editorRef?.getContent?.() ?? '';
+
+  const featureMap: Record<
+    string,
+    { feature: string; title: string; instruction: string; context: AiChatMessage[] }
+  > = {
+    'ai.summarize': {
+      feature: 'summarize',
+      title: '全文总结',
+      instruction: '请总结这篇文档的核心内容，列出 3-5 个要点，用 Markdown 列表输出。',
+      context: document.trim() ? [{ role: 'user', content: `文档全文：\n\n${document}` }] : [],
+    },
+    'ai.translate': {
+      feature: 'translate',
+      title: '选区翻译',
+      instruction:
+        '请翻译以下内容：中文译英文，英文译中文；保持 Markdown 结构与术语一致性，只输出译文。',
+      context: selection.trim() ? [{ role: 'user', content: `待翻译内容：\n\n${selection}` }] : [],
+    },
+    'ai.outline': {
+      feature: 'outline',
+      title: '生成大纲',
+      instruction: '请为这篇文档生成标题层级大纲，并指出结构上可改进的地方。',
+      context: document.trim() ? [{ role: 'user', content: `文档全文：\n\n${document}` }] : [],
+    },
+    'ai.rewrite': {
+      feature: 'selectionRewrite',
+      title: '选区改写',
+      instruction: selection.trim()
+        ? '请润色选中的内容，使其更流畅、专业，保持原意与 Markdown 格式。'
+        : '请告诉我你想改写的内容（先在编辑器中选中文字）。',
+      context: selection.trim() ? [{ role: 'user', content: `选中内容：\n\n${selection}` }] : [],
+    },
+  };
+
+  const spec = featureMap[commandId];
+  if (!spec) {
+    return; // ai.dock：仅展开
+  }
+  if (commandId === 'ai.translate' || commandId === 'ai.rewrite') {
+    if (!selection.trim()) {
+      return; // 选区类功能无选区时不发起
+    }
+  }
+
+  const result = await session.startSession({
+    feature: spec.feature,
+    title: spec.title,
+    sourceContext: spec.context,
+    instruction: spec.instruction,
+    onDelta: (_delta, sessionId, messageId) => {
+      streamingSessionId.value = sessionId;
+      streamingMessageId.value = messageId;
+      void scrollToBottom();
+    },
+  });
+  streamingSessionId.value = null;
+  streamingMessageId.value = null;
+  if (result) {
+    await scrollToBottom();
+  }
+}
+
+defineExpose({ runFeature });
 </script>
 
 <template>

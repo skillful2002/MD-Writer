@@ -96,6 +96,14 @@ const {
 } = workspaceSession;
 const { autoSaveStatus, externalFileWarning } = documentSession;
 
+// AI Dock 引用（供命令面板 ai.* 命令触发功能）
+const aiDockRef = ref<InstanceType<NonNullable<typeof AiDock>> | null>(null);
+
+/** AI 功能命令的 App 级编排：转发给 AiDock（展开面板并触发对应功能）。 */
+function runAiCommand(commandId: string) {
+  void aiDockRef.value?.runFeature?.(commandId);
+}
+
 const { exportHtml, exportPdf, copyToWechat } = useExportActions({
   editorRef,
   activeViewMode,
@@ -302,6 +310,7 @@ const { executeCommand } = useCommandDispatcher({
   openRecentByIndex,
   openRecentFileByIndex,
   clearRecentFolders,
+  runAiCommand,
 });
 
 useAppDomEvents({
@@ -496,7 +505,7 @@ onUnmounted(() => {
     <SettingsModal />
 
     <!-- AI Dock（右下角，默认收起为胶囊） -->
-    <AiDock v-if="activeViewMode === 'editor' && !isSourceMode" :editor-ref="editorRef" />
+    <AiDock v-if="activeViewMode === 'editor' && !isSourceMode" ref="aiDockRef" :editor-ref="editorRef" />
 
     <ShortcutsModal :visible="isShortcutsModalOpen" @close="isShortcutsModalOpen = false" />
 

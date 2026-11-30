@@ -76,6 +76,7 @@ function createDispatcher() {
     openRecentByIndex: vi.fn(),
     openRecentFileByIndex: vi.fn(),
     clearRecentFolders: vi.fn(),
+    runAiCommand: vi.fn(),
   });
 
   return {

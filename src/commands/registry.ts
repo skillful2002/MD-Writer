@@ -12,6 +12,7 @@ export type CommandGroup =
   | 'history'
   | 'view'
   | 'export'
+  | 'ai'
   | 'help';
 export type MenuSection = 'app' | 'file' | 'edit' | 'view' | 'help';
 
@@ -41,6 +42,7 @@ const GROUP_LABELS: Record<CommandGroup, string> = {
   history: '历史',
   view: '视图',
   export: '导出',
+  ai: 'AI',
   help: '帮助',
 };
 
@@ -504,6 +506,52 @@ export const COMMANDS: CommandDefinition[] = [
     group: 'help',
     defaultShortcut: 'Mod-q',
     menuSection: 'app',
+  },
+  // ── AI 功能命令（均创建/复用 AI 会话；入口在 AI Dock 与命令面板） ──
+  {
+    id: 'ai.summarize',
+    title: 'AI 总结全文',
+    description: '让 AI 总结当前文档，生成摘要与要点',
+    icon: '✨',
+    scope: 'editor',
+    group: 'ai',
+    palette: true,
+  },
+  {
+    id: 'ai.translate',
+    title: 'AI 翻译选区',
+    description: '中英互译选中内容，保持 Markdown 结构',
+    icon: '🌐',
+    scope: 'editor',
+    group: 'ai',
+    palette: true,
+  },
+  {
+    id: 'ai.outline',
+    title: 'AI 生成大纲',
+    description: '基于全文生成标题大纲与结构建议',
+    icon: '📋',
+    scope: 'editor',
+    group: 'ai',
+    palette: true,
+  },
+  {
+    id: 'ai.rewrite',
+    title: 'AI 改写选区',
+    description: '润色、扩写、改语气等选区改写（支持迭代）',
+    icon: '✍️',
+    scope: 'editor',
+    group: 'ai',
+    palette: true,
+  },
+  {
+    id: 'ai.dock',
+    title: '打开 AI 助手',
+    description: '展开右下角 AI 对话面板',
+    icon: '💬',
+    scope: 'app',
+    group: 'ai',
+    palette: true,
   },
 ];
 
