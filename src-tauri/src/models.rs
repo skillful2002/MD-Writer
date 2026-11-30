@@ -149,19 +149,27 @@ pub struct AiChatMessage {
 }
 
 /// 流式事件 payload：经 Tauri IPC `Channel` 逐条推送给前端。
+/// 流式事件 payload：经 Tauri IPC `Channel` 逐条推送给前端。
 /// 不进入领域事件系统（工程标准 §5）。
+/// 变体 tag 显式 rename 为小写（delta/usage/step/done/error），字段名
+/// camelCase —— 与前端 `AiStreamEvent` 类型逐字段对应。
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", tag = "type")]
+#[serde(tag = "type")]
 pub enum AiStreamEvent {
     /// 增量内容。
+    #[serde(rename_all = "camelCase", rename = "delta")]
     Delta { request_id: String, content_delta: String },
     /// 用量上报（一次调用可多次发送，前端以最后一次为准）。
+    #[serde(rename_all = "camelCase", rename = "usage")]
     Usage { request_id: String, usage: AiUsage },
     /// 智能体过程步骤（P2 时间线复用）。
+    #[serde(rename_all = "camelCase", rename = "step")]
     Step { request_id: String, step_id: String, title: String },
     /// 流结束。
+    #[serde(rename_all = "camelCase", rename = "done")]
     Done { request_id: String },
     /// 流内错误（区别于命令级 AppError：流已建立后的失败）。
+    #[serde(rename_all = "camelCase", rename = "error")]
     Error { request_id: String, error: AiErrorPayload },
 }
 
