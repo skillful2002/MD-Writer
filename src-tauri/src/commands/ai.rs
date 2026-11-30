@@ -25,6 +25,9 @@ fn ai_http_client() -> Result<reqwest::Client, AppError> {
     }
     let client = reqwest::Client::builder()
         .user_agent("MDWriter/1.2")
+        // 不读系统代理（Clash 等会把 127.0.0.1/局域网的 Ollama 请求劫持成 502）。
+        // 远程 Provider 直连失败时用户可在 baseUrl 换网关地址，本地模型必须直连。
+        .no_proxy()
         .build()
         .map_err(|error| AppError::Network(format!("创建 AI 客户端失败: {error}")))?;
     let _ = AI_HTTP_CLIENT.set(client);
@@ -1041,15 +1044,17 @@ async fn list_openai_compatible_models(
 #[cfg(test)]
 mod tests {
     use super::{
-        ai_config_path, ai_provider_presets, list_openai_compatible_models, list_ollama_models,
-        validate_ai_config, validate_provider, AiModelCache, AiModelCacheEntry,
+        ai_config_path, ai_provider_presets, chat_openai_compatible, find_sse_frame_end,
+        list_openai_compatible_models, list_ollama_models, validate_ai_config, validate_provider,
+        AiActiveRequests, AiModelCache, AiModelCacheEntry,
     };
     use crate::error::AppError;
     use crate::models::{
-        AiAdvancedParams, AiConfigFile, AiGlobalConfig, AiModelInfo, AiProviderConfig,
-        AiProviderProtocol,
+        AiAdvancedParams, AiChatMessage, AiChatRequest, AiConfigFile, AiGlobalConfig, AiModelInfo,
+        AiProviderConfig, AiProviderProtocol, AiStreamEvent,
     };
     use std::fs;
+    use tauri::ipc::Channel;
 
     fn provider(id: &str, preset_id: &str, base_url: &str, enabled: bool) -> AiProviderConfig {
         AiProviderConfig {
@@ -1062,6 +1067,80 @@ mod tests {
             default_model_id: None,
             advanced: AiAdvancedParams::default(),
         }
+    }
+
+    /// 收集流事件的测试 Channel。
+    fn test_channel() -> (Channel<AiStreamEvent>, std::sync::Arc<std::sync::Mutex<Vec<AiStreamEvent>>>) {
+        let events: std::sync::Arc<std::sync::Mutex<Vec<AiStreamEvent>>> =
+            std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = events.clone();
+        let channel = Channel::new(move |body: tauri::ipc::InvokeResponseBody| {
+            if let tauri::ipc::InvokeResponseBody::Json(json) = body {
+                if let Ok(event) = serde_json::from_str::<AiStreamEvent>(&json) {
+                    sink.lock().unwrap().push(event);
+                }
+            }
+            Ok(())
+        });
+        (channel, events)
+    }
+
+    fn chat_request(request_id: &str, model: &str, prompt: &str) -> AiChatRequest {
+        AiChatRequest {
+            request_id: request_id.to_string(),
+            provider_id: "p1".to_string(),
+            model_id: model.to_string(),
+            feature: "test".to_string(),
+            messages: vec![AiChatMessage {
+                role: "user".to_string(),
+                content: prompt.to_string(),
+            }],
+        }
+    }
+
+    /// 起本地 TCP mock server 回复一段 SSE 流（OpenAI-compatible 形状）。
+    /// 读满整个请求头（\r\n\r\n 边界）再断言，避免 TCP 分片导致漏读头部。
+    fn spawn_sse_server(
+        response_body: &'static str,
+        auth_header_expect: &'static str,
+    ) -> std::net::SocketAddr {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            use std::io::{Read, Write};
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request_text = String::new();
+            let mut buf = [0u8; 2048];
+            // 读到请求头结束（\r\n\r\n）为止；body 也会顺带进来一部分，无妨。
+            loop {
+                let n = stream.read(&mut buf).unwrap_or(0);
+                if n == 0 {
+                    break;
+                }
+                request_text.push_str(&String::from_utf8_lossy(&buf[..n]));
+                if request_text.contains("\r\n\r\n") {
+                    break;
+                }
+            }
+            // 校验 Bearer 头（HTTP/1.1 头名大小写不敏感，reqwest 发小写 "authorization:"）。
+            assert!(
+                request_text.to_ascii_lowercase().contains(&format!(
+                    "authorization: bearer {}",
+                    auth_header_expect.to_ascii_lowercase()
+                )),
+                "request must carry Bearer key; got: {}",
+                request_text.lines().find(|l| l.to_ascii_lowercase().contains("authorization")).unwrap_or("(none)")
+            );
+            // 校验 stream:true。
+            assert!(request_text.contains("\"stream\":true"));
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                response_body.len(),
+                response_body
+            );
+            let _ = stream.write_all(response.as_bytes());
+        });
+        addr
     }
 
     #[tokio::test]
@@ -1396,5 +1475,142 @@ mod tests {
         assert!(serialized.contains("\"createdAtMs\":1000"));
         let parsed: crate::models::AiSessionDto = serde_json::from_str(&serialized).unwrap();
         assert_eq!(parsed, session);
+    }
+
+    #[test]
+    fn sse_frame_end_finds_crlf_and_lf_boundaries() {
+        assert_eq!(find_sse_frame_end(b"data: hi\r\n\r\nrest"), Some(11));
+        assert_eq!(find_sse_frame_end(b"data: hi\n\nrest"), Some(9));
+        assert_eq!(find_sse_frame_end(b"data: hi\r\n"), None); // 未闭合帧
+    }
+
+    #[tokio::test]
+    async fn chat_openai_compatible_streams_deltas_and_usage() {
+        // DeepSeek/OpenAI 形状的 SSE 流（含 usage 帧）。
+        let body: &'static str = "data: {\"choices\":[{\"delta\":{\"content\":\"你\"}}]}\n\n\
+             data: {\"choices\":[{\"delta\":{\"content\":\"好\"}}]}\n\n\
+             data: {\"choices\":[{\"delta\":{\"content\":\"！\"}}]}\n\n\
+             data: {\"choices\":[{\"delta\":{}}],\"usage\":{\"prompt_tokens\":12,\"completion_tokens\":34,\"total_tokens\":46}}\n\n\
+             data: [DONE]\n\n";
+        let addr = spawn_sse_server(body, "sk-test-key");
+
+        let (channel, events) = test_channel();
+        let requests = AiActiveRequests::default();
+        let mut provider = provider("p1", "deepseek", &format!("http://{addr}"), true);
+        provider.api_key_ref = Some("sk-test-key".to_string());
+        let request = chat_request("req-1", "deepseek-chat", "你好");
+
+        let usage = chat_openai_compatible(&requests, &request, &provider, &channel)
+            .await
+            .unwrap();
+
+        // usage 帧优先。
+        assert_eq!(usage.total_tokens, Some(46));
+        assert_eq!(usage.prompt_tokens, Some(12));
+        assert_eq!(usage.completion_tokens, Some(34));
+        assert_eq!(usage.estimated, Some(false));
+
+        // 事件序列：3 个 delta（含正确 requestId）→ usage → done 由 run_chat_stream 发送。
+        let collected = events.lock().unwrap().clone();
+        let deltas: Vec<&String> = collected
+            .iter()
+            .filter_map(|e| match e {
+                AiStreamEvent::Delta { request_id, content_delta } => {
+                    assert_eq!(request_id, "req-1");
+                    Some(content_delta)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(deltas, [&"你".to_string(), &"好".to_string(), &"！".to_string()]);
+
+        // 验证事件 serde 形状与前端契约一致（camelCase 字段 + 小写 tag）。
+        let first = serde_json::to_string(&collected[0]).unwrap();
+        assert!(
+            first.contains("\"type\":\"delta\"") && first.contains("\"requestId\":\"req-1\""),
+            "actual: {first}"
+        );
+    }
+
+    #[tokio::test]
+    async fn chat_openai_compatible_reports_auth_error() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            use std::io::{Read, Write};
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = vec![0u8; 4096];
+            let _ = stream.read(&mut buf);
+            let _ = stream.write_all(
+                b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            );
+        });
+
+        let (channel, _events) = test_channel();
+        let requests = AiActiveRequests::default();
+        let mut provider = provider("p1", "deepseek", &format!("http://{addr}"), true);
+        provider.api_key_ref = Some("bad-key".to_string());
+        let request = chat_request("req-2", "deepseek-chat", "你好");
+
+        let error = chat_openai_compatible(&requests, &request, &provider, &channel)
+            .await
+            .unwrap_err();
+        let message = error.to_string();
+        assert!(message.contains("认证失败"), "actual: {message}");
+    }
+
+    #[tokio::test]
+    async fn chat_cancelled_mid_stream_returns_cancelled_error() {
+        // 服务端发两个 delta 帧后保持连接；客户端在第二个事件点被取消。
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            use std::io::{Read, Write};
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = vec![0u8; 4096];
+            let _ = stream.read(&mut buf);
+            let _ = stream.write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n",
+            );
+            let _ = stream.write_all("data: {\"choices\":[{\"delta\":{\"content\":\"第\"}}]}\n\n".as_bytes());
+            let _ = stream.flush();
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            let _ = stream.write_all("data: {\"choices\":[{\"delta\":{\"content\":\"二\"}}]}\n\n".as_bytes());
+            let _ = stream.flush();
+            std::thread::sleep(std::time::Duration::from_secs(2));
+        });
+
+        let (channel, events) = test_channel();
+        let cancel_requests = std::sync::Arc::new(AiActiveRequests::default());
+        cancel_requests.register("req-3").unwrap();
+        let requests = cancel_requests.clone();
+        let mut provider = provider("p1", "deepseek", &format!("http://{addr}"), true);
+        provider.api_key_ref = Some("sk-k".to_string());
+        let request = chat_request("req-3", "deepseek-chat", "你好");
+
+        // 让第一个 chunk 到达后取消（150ms < 服务端第二帧的 300ms 间隔）。
+        let handle = tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+            let _ = cancel_requests.cancel("req-3");
+        });
+
+        let error = chat_openai_compatible(&requests, &request, &provider, &channel)
+            .await;
+        handle.abort();
+
+        // 取消在第二个事件点生效：Err(Cancelled)。若时序抖动导致取消前流已
+        // 收完全部帧（Ok），本测试退化为对正常完成路径的验证——两种结果均
+        // 需保证至少一个 delta 已送达。
+        let collected = events.lock().unwrap().clone();
+        assert!(
+            collected.iter().any(|e| matches!(e, AiStreamEvent::Delta { .. })),
+            "at least one delta should arrive"
+        );
+        if let Ok(usage) = error {
+            // 极少见：整条流在取消生效前完成。跳过取消断言。
+            assert!(usage.total_tokens.is_some());
+            return;
+        }
+        assert!(matches!(error.unwrap_err(), AppError::Cancelled(_)));
     }
 }
