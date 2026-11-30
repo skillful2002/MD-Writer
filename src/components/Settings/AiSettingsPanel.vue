@@ -126,6 +126,15 @@ function formatFetchedAt(ms: number): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
+/** 整数输入钳制（非法输入回退默认值）。 */
+function clampInt(raw: string, min: number, max: number, fallback: number): number {
+  const parsed = Number.parseInt(raw, 10);
+  if (Number.isNaN(parsed)) {
+    return fallback;
+  }
+  return Math.min(max, Math.max(min, parsed));
+}
+
 function setDefaultModel(modelId: string) {
   if (selectedProvider.value) {
     aiConfigStore.updateProvider(selectedProvider.value.id, { defaultModelId: modelId });
@@ -284,6 +293,102 @@ function setDefaultModel(modelId: string) {
         <span v-if="aiConfigStore.lastError" class="ai-fetch-error">{{ aiConfigStore.lastError }}</span>
         <button class="ai-primary-btn" type="button" :disabled="aiConfigStore.isSaving" @click="save">
           {{ aiConfigStore.isSaving ? '保存中…' : '保存 AI 配置' }}
+        </button>
+      </div>
+    </section>
+
+    <!-- B 默认参数分区 -->
+    <section class="settings-section-card">
+      <div>
+        <div class="settings-section-title">默认参数</div>
+        <p class="settings-section-desc">
+          AI 会话的全局行为参数；保存后写入 ai-config.json。
+        </p>
+      </div>
+
+      <div class="settings-row">
+        <div>
+          <label class="settings-row-title">自动触发</label>
+          <p class="settings-row-desc">开启后满足条件时自动发起 AI 建议（当前版本仅预留）</p>
+        </div>
+        <SettingsSwitch
+          :model-value="aiConfigStore.config.global.autoTrigger"
+          label="自动触发"
+          @update:model-value="(value: boolean) => aiConfigStore.updateGlobal({ autoTrigger: value })"
+        />
+      </div>
+
+      <div class="settings-row settings-row--column">
+        <div>
+          <label class="settings-row-title">单会话保留轮次：{{ aiConfigStore.config.global.historyRounds }}</label>
+          <p class="settings-row-desc">超出后从最早一轮开始丢弃（默认 10）</p>
+        </div>
+        <input
+          class="ai-text-input"
+          type="number"
+          min="1"
+          max="50"
+          :value="aiConfigStore.config.global.historyRounds"
+          @change="aiConfigStore.updateGlobal({ historyRounds: clampInt(($event.target as HTMLInputElement).value, 1, 50, 10) })"
+        />
+      </div>
+
+      <div class="settings-row settings-row--column">
+        <div>
+          <label class="settings-row-title">会话保留天数：{{ aiConfigStore.config.global.sessionRetentionDays }}</label>
+          <p class="settings-row-desc">超过天数的会话文件可被清理（默认 30，清理在「数据管理」中执行）</p>
+        </div>
+        <input
+          class="ai-text-input"
+          type="number"
+          min="1"
+          max="365"
+          :value="aiConfigStore.config.global.sessionRetentionDays"
+          @change="aiConfigStore.updateGlobal({ sessionRetentionDays: clampInt(($event.target as HTMLInputElement).value, 1, 365, 30) })"
+        />
+      </div>
+
+      <div class="settings-row settings-row--column">
+        <div>
+          <label class="settings-row-title">单次请求 token 预算：{{ aiConfigStore.config.global.perRequestTokenBudget }}</label>
+          <p class="settings-row-desc">超出预算的请求在发送前提示（默认 8192）</p>
+        </div>
+        <input
+          class="ai-text-input"
+          type="number"
+          min="256"
+          max="131072"
+          :value="aiConfigStore.config.global.perRequestTokenBudget"
+          @change="aiConfigStore.updateGlobal({ perRequestTokenBudget: clampInt(($event.target as HTMLInputElement).value, 256, 131072, 8192) })"
+        />
+      </div>
+
+      <div class="settings-row settings-row--column">
+        <div>
+          <label class="settings-row-title">日/月用量告警阈值</label>
+          <p class="settings-row-desc">仅提醒，不阻断（状态栏徽标用）</p>
+        </div>
+        <div class="ai-budget-row">
+          <input
+            class="ai-text-input"
+            type="number"
+            min="1000"
+            :value="aiConfigStore.config.global.dailyWarningTokenBudget"
+            @change="aiConfigStore.updateGlobal({ dailyWarningTokenBudget: clampInt(($event.target as HTMLInputElement).value, 1000, 100000000, 200000) })"
+          />
+          <input
+            class="ai-text-input"
+            type="number"
+            min="10000"
+            :value="aiConfigStore.config.global.monthlyWarningTokenBudget"
+            @change="aiConfigStore.updateGlobal({ monthlyWarningTokenBudget: clampInt(($event.target as HTMLInputElement).value, 10000, 1000000000, 2000000) })"
+          />
+        </div>
+      </div>
+
+      <div class="ai-save-row">
+        <button class="ai-primary-btn" type="button" :disabled="aiConfigStore.isSaving" @click="save">
+          {{ aiConfigStore.isSaving ? '保存中…' : '保存默认参数' }}
         </button>
       </div>
     </section>
@@ -457,5 +562,14 @@ function setDefaultModel(modelId: string) {
   font-size: 11px;
   opacity: 0.6;
   align-self: center;
+}
+
+.ai-budget-row {
+  display: flex;
+  gap: 8px;
+}
+
+.ai-budget-row .ai-text-input {
+  flex: 1;
 }
 </style>
