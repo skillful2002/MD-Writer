@@ -269,6 +269,16 @@ export async function aiGetUsage(): Promise<AiUsageFile> {
   return invokeCommand<AiUsageFile>(TAURI_COMMANDS.aiGetUsage);
 }
 
+/** 读取某 Provider 的缓存模型列表（立即显示旧缓存，stale-while-revalidate）。 */
+export async function aiGetCachedModels(providerId: string): Promise<AiModelInfo[]> {
+  return invokeCommand<AiModelInfo[]>(TAURI_COMMANDS.aiGetCachedModels, { providerId });
+}
+
+/** 读取某 Provider 缓存的拉取时间（Unix 毫秒；无缓存返回 0）。 */
+export async function aiGetCachedModelsFetchedAt(providerId: string): Promise<number> {
+  return invokeCommand<number>(TAURI_COMMANDS.aiGetCachedModelsFetchedAt, { providerId });
+}
+
 /** 供调用方判断命令级错误的类型守卫（re-export 保持 service 层自洽）。 */
 export type { TauriAppError };
 export { isTauriErrorCode } from './client';

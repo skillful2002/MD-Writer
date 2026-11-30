@@ -931,6 +931,29 @@ fn read_model_cache() -> AiModelCache {
     serde_json::from_str(&content).unwrap_or_default()
 }
 
+/// Tauri 命令：读取某 Provider 的缓存模型列表（stale-while-revalidate 的
+/// 「立即显示旧缓存」路径）。无缓存返回空。
+#[tauri::command]
+pub fn ai_get_cached_models(provider_id: String) -> Result<Vec<AiModelInfo>, AppError> {
+    let cache = read_model_cache();
+    Ok(cache
+        .providers
+        .get(&provider_id)
+        .map(|entry| entry.models.clone())
+        .unwrap_or_default())
+}
+
+/// Tauri 命令：读取某 Provider 缓存的拉取时间（Unix 毫秒；无缓存返回 0）。
+#[tauri::command]
+pub fn ai_get_cached_models_fetched_at(provider_id: String) -> Result<u64, AppError> {
+    let cache = read_model_cache();
+    Ok(cache
+        .providers
+        .get(&provider_id)
+        .map(|entry| entry.fetched_at_ms)
+        .unwrap_or(0))
+}
+
 /// 写入/更新某 Provider 的缓存条目（合并保留其它 Provider 的条目）。
 fn write_model_cache(provider_id: &str, models: &[AiModelInfo]) -> Result<(), AppError> {
     let mut cache = read_model_cache();

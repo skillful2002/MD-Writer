@@ -10,6 +10,7 @@ const selectedProviderId = ref<string | null>(null);
 const isFetchingModels = ref(false);
 const fetchModelsError = ref<string | null>(null);
 const fetchedModels = ref<Array<{ id: string; displayName: string }>>([]);
+const fetchedAt = ref<number>(0);
 const newProviderCounter = ref(0);
 
 const selectedProvider = computed<AiProviderConfig | null>(
@@ -33,6 +34,28 @@ function selectProvider(id: string) {
   selectedProviderId.value = id;
   fetchModelsError.value = null;
   fetchedModels.value = [];
+  fetchedAt.value = 0;
+  // stale-while-revalidate「立即显示旧缓存」路径。
+  void showCachedModels(id);
+}
+
+/** 立即显示缓存列表（不阻塞），随后后台刷新。 */
+async function showCachedModels(providerId: string) {
+  try {
+    const { aiGetCachedModels, aiGetCachedModelsFetchedAt } = await import(
+      '../../services/tauri/ai'
+    );
+    const [cached, at] = await Promise.all([
+      aiGetCachedModels(providerId),
+      aiGetCachedModelsFetchedAt(providerId),
+    ]);
+    if (selectedProviderId.value === providerId && cached.length > 0) {
+      fetchedModels.value = cached;
+      fetchedAt.value = at;
+    }
+  } catch {
+    // 缓存读取失败静默忽略（首拉场景正常）。
+  }
 }
 
 function addProvider(presetId: string) {
@@ -62,12 +85,14 @@ async function fetchModels() {
   isFetchingModels.value = true;
   fetchModelsError.value = null;
   try {
-    const { aiListModels } = await import('../../services/tauri/ai');
+    const { aiListModels, aiGetCachedModelsFetchedAt } = await import('../../services/tauri/ai');
     fetchedModels.value = await aiListModels(
       provider.presetId,
       provider.baseUrl,
       provider.apiKeyRef,
     );
+    // 成功后刷新显示拉取时间（缓存已被 Rust 端更新）。
+    fetchedAt.value = await aiGetCachedModelsFetchedAt(provider.id);
   } catch (error) {
     fetchModelsError.value = describeAiError(error);
     // 失败保留旧缓存列表（本面板内存态），不清空已获取的模型。
@@ -89,6 +114,16 @@ function describeAiError(error: unknown): string {
     return record.message;
   }
   return '未知错误';
+}
+
+/** 拉取时间的本地展示格式。 */
+function formatFetchedAt(ms: number): string {
+  if (!ms) {
+    return '未知时间';
+  }
+  const date = new Date(ms);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
 function setDefaultModel(modelId: string) {
@@ -213,6 +248,9 @@ function setDefaultModel(modelId: string) {
           <button class="ai-secondary-btn" type="button" :disabled="isFetchingModels" @click="fetchModels">
             {{ isFetchingModels ? '获取中…' : '获取模型列表' }}
           </button>
+          <span v-if="fetchedAt > 0" class="ai-fetched-at">
+            拉取于 {{ formatFetchedAt(fetchedAt) }} · 切换 Provider 时自动显示缓存并后台更新
+          </span>
         </div>
         <p v-if="fetchModelsError" class="ai-fetch-error">
           获取失败：{{ fetchModelsError }}（已保留上次列表）
@@ -413,5 +451,11 @@ function setDefaultModel(modelId: string) {
   justify-content: flex-end;
   gap: 12px;
   margin-top: 8px;
+}
+
+.ai-fetched-at {
+  font-size: 11px;
+  opacity: 0.6;
+  align-self: center;
 }
 </style>

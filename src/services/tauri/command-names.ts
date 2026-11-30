@@ -12,6 +12,8 @@ export const TAURI_COMMANDS = {
   aiDeleteSession: 'ai_delete_session',
   aiRecordUsage: 'ai_record_usage',
   aiGetUsage: 'ai_get_usage',
+  aiGetCachedModels: 'ai_get_cached_models',
+  aiGetCachedModelsFetchedAt: 'ai_get_cached_models_fetched_at',
   readAppSettings: 'read_app_settings_command',
   writeAppSettings: 'write_app_settings_command',
   readAppHistory: 'read_app_history_command',
