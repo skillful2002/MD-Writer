@@ -25,6 +25,7 @@ import TitleBar from './components/Layout/TitleBar.vue';
 import SettingsModal from './components/Settings/SettingsModal.vue';
 import SidebarOutlinePanel from './components/Editor/SidebarOutlinePanel.vue';
 import { useFileStore } from './stores/file';
+import { useAiUsageBadge } from './composables/useAiUsage';
 import { useSettingsStore } from './stores/settings';
 import { useRecentFoldersStore } from './stores/recentFolders';
 import { useRecentFilesStore } from './stores/recentFiles';
@@ -103,6 +104,11 @@ const aiDockRef = ref<InstanceType<NonNullable<typeof AiDock>> | null>(null);
 function runAiCommand(commandId: string) {
   void aiDockRef.value?.runFeature?.(commandId);
 }
+
+// AI 用量徽标（步骤 17）：加载今日 token，会话变化时自动刷新。
+const { todayTokens: aiTodayTokens, refresh: refreshAiUsage, bindAutoRefresh: bindAiUsageRefresh } = useAiUsageBadge();
+bindAiUsageRefresh();
+void refreshAiUsage();
 
 const { exportHtml, exportPdf, copyToWechat } = useExportActions({
   editorRef,
@@ -499,6 +505,7 @@ onUnmounted(() => {
         :auto-save-status="autoSaveStatus"
         :image-paste-warning="imagePasteWarning"
         :external-file-warning="externalFileWarning"
+        :ai-today-tokens="aiTodayTokens"
       />
     </div>
 

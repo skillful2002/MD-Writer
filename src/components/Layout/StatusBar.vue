@@ -10,6 +10,10 @@
       <div v-if="selectionText" class="text-blue-500 font-medium">
         已选中 {{ selectionText.length }} 字
       </div>
+      <div v-if="aiTokensLabel" class="flex items-center space-x-1" title="今日 AI token 用量（本地统计）">
+        <span>✨</span>
+        <span>{{ aiTokensLabel }}</span>
+      </div>
     </div>
 
     <div class="flex items-center space-x-4">
@@ -51,11 +55,24 @@ const props = defineProps<{
   autoSaveStatus?: AutoSaveStatus | null;
   imagePasteWarning?: string | null;
   externalFileWarning?: string | null;
+  aiTodayTokens?: number;
 }>();
 
 const fileStore = useFileStore();
 
 const readingTime = computed(() => {
   return Math.max(1, Math.ceil(props.wordCount / 400));
+});
+
+/** 今日 AI token 的短格式（0 时不显示）。 */
+const aiTokensLabel = computed(() => {
+  const value = props.aiTodayTokens ?? 0;
+  if (value <= 0) {
+    return null;
+  }
+  if (value >= 1000) {
+    return `AI ${(value / 1000).toFixed(1)}k tokens`;
+  }
+  return `AI ${value} tokens`;
 });
 </script>
