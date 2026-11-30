@@ -1,0 +1,376 @@
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue';
+import { useAiConfigStore } from '../../stores/aiConfig';
+import SettingsSwitch from './SettingsSwitch.vue';
+import type { AiProviderConfig } from '../../services/tauri/ai';
+
+const aiConfigStore = useAiConfigStore();
+
+const selectedProviderId = ref<string | null>(null);
+const isFetchingModels = ref(false);
+const fetchModelsError = ref<string | null>(null);
+const fetchedModels = ref<Array<{ id: string; displayName: string }>>([]);
+const newProviderCounter = ref(0);
+
+const selectedProvider = computed<AiProviderConfig | null>(
+  () => aiConfigStore.providerById(selectedProviderId.value ?? '') ?? null,
+);
+
+const selectedPreset = computed(() => {
+  if (!selectedProvider.value) {
+    return null;
+  }
+  return aiConfigStore.presetById(selectedProvider.value.presetId) ?? null;
+});
+
+onMounted(() => {
+  if (!aiConfigStore.isLoaded) {
+    void aiConfigStore.load();
+  }
+});
+
+function selectProvider(id: string) {
+  selectedProviderId.value = id;
+  fetchModelsError.value = null;
+  fetchedModels.value = [];
+}
+
+function addProvider(presetId: string) {
+  newProviderCounter.value += 1;
+  const id = `${presetId}-${Date.now()}-${newProviderCounter.value}`;
+  aiConfigStore.addProviderFromPreset(presetId, id);
+  selectProvider(id);
+}
+
+function resetBaseUrl() {
+  if (selectedProvider.value && selectedPreset.value) {
+    aiConfigStore.updateProvider(selectedProvider.value.id, {
+      baseUrl: selectedPreset.value.defaultBaseUrl,
+    });
+  }
+}
+
+async function save() {
+  await aiConfigStore.save();
+}
+
+async function fetchModels() {
+  const provider = selectedProvider.value;
+  if (!provider) {
+    return;
+  }
+  isFetchingModels.value = true;
+  fetchModelsError.value = null;
+  try {
+    const { aiListModels } = await import('../../services/tauri/ai');
+    fetchedModels.value = await aiListModels(provider.presetId, provider.baseUrl);
+  } catch (error) {
+    fetchModelsError.value = error instanceof Error ? error.message : String(error);
+    // 失败保留旧缓存列表（本面板内存态），不清空已获取的模型。
+  } finally {
+    isFetchingModels.value = false;
+  }
+}
+
+function setDefaultModel(modelId: string) {
+  if (selectedProvider.value) {
+    aiConfigStore.updateProvider(selectedProvider.value.id, { defaultModelId: modelId });
+  }
+}
+</script>
+
+<template>
+  <div class="ai-settings-panel">
+    <section class="settings-section-card">
+      <div>
+        <div class="settings-section-title">AI Provider 配置</div>
+        <p class="settings-section-desc">
+          选择内置预设创建 Provider，默认地址与名称均可修改；API Key 保存在系统钥匙串，不写入配置目录。
+        </p>
+      </div>
+
+      <div class="ai-provider-preset-row">
+        <button
+          v-for="preset in aiConfigStore.presets"
+          :key="preset.presetId"
+          class="ai-preset-chip"
+          type="button"
+          @click="addProvider(preset.presetId)"
+        >
+          + {{ preset.displayName }}
+        </button>
+      </div>
+
+      <div v-if="aiConfigStore.config.providers.length === 0" class="ai-empty-hint">
+        尚未添加 Provider。点击上方预设卡片开始配置。
+      </div>
+
+      <div class="ai-provider-list">
+        <button
+          v-for="provider in aiConfigStore.config.providers"
+          :key="provider.id"
+          class="ai-provider-card"
+          :class="{ 'ai-provider-card--active': selectedProviderId === provider.id }"
+          type="button"
+          @click="selectProvider(provider.id)"
+        >
+          <span class="ai-provider-card-name">{{ provider.name }}</span>
+          <span class="ai-provider-card-meta">
+            {{ aiConfigStore.presetById(provider.presetId)?.displayName ?? provider.presetId }}
+            · {{ provider.enabled ? '已启用' : '未启用' }}
+            <template v-if="provider.defaultModelId"> · 默认模型 {{ provider.defaultModelId }}</template>
+          </span>
+        </button>
+      </div>
+    </section>
+
+    <section v-if="selectedProvider" class="settings-section-card">
+      <div class="settings-section-title">编辑：{{ selectedProvider.name }}</div>
+
+      <div class="settings-row">
+        <div>
+          <label class="settings-row-title">名称</label>
+          <p class="settings-row-desc">展示用名称，可修改</p>
+        </div>
+        <input
+          class="ai-text-input"
+          :value="selectedProvider.name"
+          type="text"
+          @input="aiConfigStore.updateProvider(selectedProvider.id, { name: ($event.target as HTMLInputElement).value })"
+        />
+      </div>
+
+      <div class="settings-row settings-row--column">
+        <div>
+          <label class="settings-row-title">Base URL</label>
+          <p class="settings-row-desc">
+            预设默认：{{ selectedPreset?.defaultBaseUrl || '（无默认，必须手填）' }}
+          </p>
+        </div>
+        <div class="ai-url-row">
+          <input
+            class="ai-text-input ai-text-input--url"
+            :value="selectedProvider.baseUrl"
+            type="text"
+            placeholder="http:// 或 https://"
+            @input="aiConfigStore.updateProvider(selectedProvider.id, { baseUrl: ($event.target as HTMLInputElement).value })"
+          />
+          <button class="ai-secondary-btn" type="button" @click="resetBaseUrl">重置为默认</button>
+        </div>
+      </div>
+
+      <div class="settings-row">
+        <div>
+          <label class="settings-row-title">启用此 Provider</label>
+          <p class="settings-row-desc">远程 Provider 启用前需先配置 API Key</p>
+        </div>
+        <SettingsSwitch
+          :model-value="selectedProvider.enabled"
+          label="启用 Provider"
+          @update:model-value="(value: boolean) => aiConfigStore.updateProvider(selectedProvider!.id, { enabled: value })"
+        />
+      </div>
+
+      <div v-if="selectedPreset?.requiresApiKey" class="settings-row settings-row--column">
+        <div>
+          <label class="settings-row-title">API Key</label>
+          <p class="settings-row-desc">保存到系统钥匙串；配置目录只记录引用键名</p>
+        </div>
+        <input
+          class="ai-text-input"
+          type="password"
+          placeholder="钥匙串功能将在 P1 提供，当前为占位"
+          disabled
+        />
+      </div>
+
+      <div class="settings-row settings-row--column">
+        <div>
+          <label class="settings-row-title">模型列表</label>
+          <p class="settings-row-desc">按当前 Base URL 拉取可用模型，并选择缺省模型</p>
+        </div>
+        <div class="ai-model-actions">
+          <button class="ai-secondary-btn" type="button" :disabled="isFetchingModels" @click="fetchModels">
+            {{ isFetchingModels ? '获取中…' : '获取模型列表' }}
+          </button>
+        </div>
+        <p v-if="fetchModelsError" class="ai-fetch-error">
+          获取失败：{{ fetchModelsError }}（已保留上次列表）
+        </p>
+        <div v-if="fetchedModels.length > 0" class="ai-model-list">
+          <button
+            v-for="model in fetchedModels"
+            :key="model.id"
+            class="ai-model-item"
+            :class="{ 'ai-model-item--default': selectedProvider.defaultModelId === model.id }"
+            type="button"
+            @click="setDefaultModel(model.id)"
+          >
+            {{ model.displayName }}
+            <span v-if="selectedProvider.defaultModelId === model.id" class="ai-model-default-tag">默认</span>
+          </button>
+        </div>
+        <div class="settings-row settings-row--column">
+          <label class="settings-row-desc">或手动输入模型 ID（自定义网关场景）</label>
+          <input
+            class="ai-text-input"
+            :value="selectedProvider.defaultModelId ?? ''"
+            type="text"
+            placeholder="model-id"
+            @input="setDefaultModel(($event.target as HTMLInputElement).value)"
+          />
+        </div>
+      </div>
+
+      <div class="ai-save-row">
+        <span v-if="aiConfigStore.lastError" class="ai-fetch-error">{{ aiConfigStore.lastError }}</span>
+        <button class="ai-primary-btn" type="button" :disabled="aiConfigStore.isSaving" @click="save">
+          {{ aiConfigStore.isSaving ? '保存中…' : '保存 AI 配置' }}
+        </button>
+      </div>
+    </section>
+  </div>
+</template>
+
+<style scoped>
+.ai-settings-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ai-provider-preset-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ai-preset-chip {
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border-color);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.ai-empty-hint {
+  font-size: 13px;
+  opacity: 0.7;
+  padding: 8px 0;
+}
+
+.ai-provider-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ai-provider-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border-color);
+  cursor: pointer;
+  text-align: left;
+}
+
+.ai-provider-card--active {
+  border-color: var(--primary-color);
+}
+
+.ai-provider-card-name {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.ai-provider-card-meta {
+  font-size: 12px;
+  opacity: 0.7;
+}
+
+.ai-text-input {
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-color);
+  font-size: 13px;
+  min-width: 200px;
+}
+
+.ai-text-input--url {
+  flex: 1;
+  min-width: 280px;
+}
+
+.ai-url-row {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+}
+
+.ai-secondary-btn {
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border-color);
+  font-size: 13px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.ai-primary-btn {
+  padding: 8px 16px;
+  border-radius: 8px;
+  border: none;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ai-model-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.ai-model-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ai-model-item {
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-color);
+  font-size: 12px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ai-model-item--default {
+  border-color: var(--primary-color);
+}
+
+.ai-model-default-tag {
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--primary-color);
+}
+
+.ai-fetch-error {
+  font-size: 12px;
+  opacity: 0.8;
+}
+
+.ai-save-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  margin-top: 8px;
+}
+</style>

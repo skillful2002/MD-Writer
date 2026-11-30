@@ -1,11 +1,12 @@
 <script setup lang="ts">
-export type SettingsTabKey = 'appearance' | 'editor' | 'shortcuts' | 'save' | 'export';
+export type SettingsTabKey = 'appearance' | 'editor' | 'ai' | 'shortcuts' | 'save' | 'export';
 
 const activeTab = defineModel<SettingsTabKey>({ required: true });
 
 const tabs: Array<{ key: SettingsTabKey; label: string; icon: string }> = [
   { key: 'appearance', label: '外观', icon: '🎨' },
   { key: 'editor', label: '编辑器', icon: '✏️' },
+  { key: 'ai', label: 'AI', icon: '✨' },
   { key: 'shortcuts', label: '快捷键', icon: '⌨️' },
   { key: 'save', label: '保存', icon: '💾' },
   { key: 'export', label: '导出', icon: '📤' },

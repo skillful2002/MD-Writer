@@ -3,6 +3,7 @@ import { ref, computed } from 'vue';
 import { useSettingsStore } from '../../stores/settings';
 import { confirm } from '../../services/tauri/dialog';
 import AppearanceSettingsPanel from './AppearanceSettingsPanel.vue';
+import AiSettingsPanel from './AiSettingsPanel.vue';
 import EditorSettingsPanel from './EditorSettingsPanel.vue';
 import ExportSettingsPanel from './ExportSettingsPanel.vue';
 import SaveSettingsPanel from './SaveSettingsPanel.vue';
@@ -45,6 +46,10 @@ const tabMeta = {
   editor: {
     title: '编辑器偏好',
     description: '调整编辑器行为、显示细节和写作体验相关设置。',
+  },
+  ai: {
+    title: 'AI 配置',
+    description: '配置 AI Provider（本地 Ollama 或远程模型服务）、缺省模型与高级参数。',
   },
   shortcuts: {
     title: '快捷键',
@@ -150,6 +155,9 @@ function onKeyDown(e: KeyboardEvent) {
                   v-model:outline-expanded="settings.outlineExpanded"
                   v-model:tab-width="settings.tabWidth"
                 />
+
+                <!-- AI 配置 -->
+                <AiSettingsPanel v-show="activeTab === 'ai'" />
 
                 <!-- 快捷键设置 -->
                 <ShortcutSettingsPanel
