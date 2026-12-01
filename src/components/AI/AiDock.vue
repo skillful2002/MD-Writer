@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue';
+import { renderAiMessageMarkdown } from '../../utils/ai-markdown';
 import { useAiStore } from '../../stores/ai';
 import { useAiConfigStore } from '../../stores/aiConfig';
 import { useAiSession } from '../../composables/useAiSession';
@@ -345,7 +346,15 @@ defineExpose({ runFeature });
           </button>
           <template v-for="message in visibleMessages" :key="message.id">
             <div class="ai-msg" :class="`ai-msg--${message.role}`">
-              <div class="ai-msg-bubble">
+              <!-- assistant：Markdown 渲染（流式中纯文本防抖动，完成后富文本） -->
+              <!-- eslint-disable-next-line vue/no-v-html -- 内容经 ai-markdown html:false 转义，无原始 HTML -->
+              <div
+                v-if="message.role === 'assistant' && streamingMessageId !== message.id"
+                class="ai-msg-bubble ai-msg-markdown"
+                v-html="renderAiMessageMarkdown(message.content || '')"
+              />
+              <!-- user / 流式中：纯文本 -->
+              <div v-else class="ai-msg-bubble">
                 <template v-if="message.role === 'assistant' && streamingMessageId === message.id">
                   {{ message.content }}<span class="ai-cursor">▍</span>
                 </template>
@@ -611,6 +620,101 @@ defineExpose({ runFeature });
   word-break: break-word;
   border: 1px solid var(--border-color);
   background-color: var(--input-bg);
+}
+
+/* Markdown 渲染气泡：改用块级排版（关闭 pre-wrap 避免双重换行）。 */
+.ai-msg-markdown {
+  white-space: normal;
+  max-width: 92%;
+}
+
+.ai-msg-markdown :deep(p) {
+  margin: 0 0 6px;
+}
+
+.ai-msg-markdown :deep(p:last-child) {
+  margin-bottom: 0;
+}
+
+.ai-msg-markdown :deep(h1),
+.ai-msg-markdown :deep(h2),
+.ai-msg-markdown :deep(h3),
+.ai-msg-markdown :deep(h4) {
+  font-size: 14px;
+  font-weight: 700;
+  margin: 8px 0 4px;
+}
+
+.ai-msg-markdown :deep(h1:first-child),
+.ai-msg-markdown :deep(h2:first-child),
+.ai-msg-markdown :deep(h3:first-child) {
+  margin-top: 0;
+}
+
+.ai-msg-markdown :deep(ul),
+.ai-msg-markdown :deep(ol) {
+  margin: 4px 0;
+  padding-left: 20px;
+}
+
+.ai-msg-markdown :deep(pre) {
+  margin: 6px 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  overflow-x: auto;
+  background-color: var(--bg-secondary);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.ai-msg-markdown :deep(pre code) {
+  background: none;
+  padding: 0;
+  font-size: inherit;
+}
+
+.ai-msg-markdown :deep(code) {
+  padding: 1px 4px;
+  border-radius: 4px;
+  font-size: 12px;
+  background-color: var(--bg-secondary);
+}
+
+.ai-msg-markdown :deep(pre code) {
+  background-color: transparent;
+}
+
+.ai-msg-markdown :deep(table) {
+  border-collapse: collapse;
+  margin: 6px 0;
+  font-size: 12px;
+  max-width: 100%;
+  display: block;
+  overflow-x: auto;
+}
+
+.ai-msg-markdown :deep(th),
+.ai-msg-markdown :deep(td) {
+  padding: 3px 8px;
+  border: 1px solid var(--border-color);
+  text-align: left;
+}
+
+.ai-msg-markdown :deep(blockquote) {
+  margin: 6px 0;
+  padding: 2px 10px;
+  border-left: 3px solid var(--primary-color);
+  opacity: 0.85;
+}
+
+.ai-msg-markdown :deep(a) {
+  color: var(--primary-color);
+}
+
+.ai-msg-markdown :deep(hr) {
+  border: none;
+  border-top: 1px solid var(--border-color);
+  margin: 8px 0;
 }
 
 .ai-msg--user .ai-msg-bubble {
