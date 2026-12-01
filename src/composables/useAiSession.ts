@@ -180,6 +180,12 @@ export function useAiSession() {
               message.content += event.contentDelta;
             }
             params.onDelta?.(event.contentDelta, sessionIdVar, messageId);
+          } else if (event.type === 'reasoning') {
+            const session = aiStore.sessions.find((s) => s.id === sessionIdVar);
+            const message = session?.messages.find((m) => m.id === messageId);
+            if (message) {
+              message.reasoning = (message.reasoning ?? '') + event.reasoningDelta;
+            }
           } else if (event.type === 'usage') {
             streamUsages.push(event.usage);
             aiStore.addUsage(sessionIdVar, event.usage);
@@ -340,6 +346,11 @@ export function useAiSession() {
               message.content += event.contentDelta;
             }
             params.onDelta?.(event.contentDelta, params.sessionId, messageId);
+          } else if (event.type === 'reasoning') {
+            const message = session.messages.find((m) => m.id === messageId);
+            if (message) {
+              message.reasoning = (message.reasoning ?? '') + event.reasoningDelta;
+            }
           } else if (event.type === 'usage') {
             aiStore.addUsage(params.sessionId, event.usage);
           } else if (event.type === 'error') {

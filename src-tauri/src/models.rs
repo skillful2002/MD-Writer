@@ -159,6 +159,9 @@ pub enum AiStreamEvent {
     /// 增量内容。
     #[serde(rename_all = "camelCase", rename = "delta")]
     Delta { request_id: String, content_delta: String },
+    /// 增量思考内容（带 thinking/reasoning 的模型，如 DeepSeek R1、Ollama 思考模型）。
+    #[serde(rename_all = "camelCase", rename = "reasoning")]
+    Reasoning { request_id: String, reasoning_delta: String },
     /// 用量上报（一次调用可多次发送，前端以最后一次为准）。
     #[serde(rename_all = "camelCase", rename = "usage")]
     Usage { request_id: String, usage: AiUsage },
@@ -360,6 +363,9 @@ pub struct AiMessageDto {
     pub id: String,
     pub role: String,
     pub content: String,
+    /// 模型的思考过程（思考型模型返回；普通模型为空）。旧会话文件缺字段时兼容。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub status: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]

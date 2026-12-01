@@ -136,6 +136,36 @@ describe('useAiSession', () => {
     expect(mocks.aiSaveSession).toHaveBeenCalled();
   });
 
+  it('accumulates reasoning deltas into the assistant message and persists them', async () => {
+    const { useAiSession } = await import('../useAiSession');
+    const { aiStore } = await setupStores();
+    const session = useAiSession();
+
+    mocks.aiChat.mockImplementationOnce(async (request, handlers) => {
+      handlers.onEvent({ type: 'reasoning', requestId: request.requestId, reasoningDelta: '先想' });
+      handlers.onEvent({ type: 'reasoning', requestId: request.requestId, reasoningDelta: '再答' });
+      handlers.onEvent({ type: 'delta', requestId: request.requestId, contentDelta: '答案' });
+      handlers.onEvent({ type: 'done', requestId: request.requestId });
+      return { requestId: request.requestId, status: 'completed' };
+    });
+
+    const result = await session.startSession({
+      feature: 'chat',
+      title: '思考测试',
+      sourceContext: [],
+      instruction: '问题',
+    });
+
+    expect(result?.status).toBe('completed');
+    const assistant = aiStore.sessions[0].messages[1];
+    expect(assistant.reasoning).toBe('先想再答');
+    expect(assistant.content).toBe('答案');
+    // 思考内容随会话落盘（持久化调用的参数中包含 reasoning）。
+    const allCalls = mocks.aiSaveSession.mock.calls;
+    const persisted = allCalls[allCalls.length - 1]?.[0] as AiSessionDto;
+    expect(persisted.messages[1].reasoning).toBe('先想再答');
+  });
+
   it('resolves the provider designated as default', async () => {
     const { useAiSession } = await import('../useAiSession');
     const { configStore } = await setupStores();

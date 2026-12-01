@@ -32,6 +32,7 @@ export interface AiChatRequest {
 /** 流式事件：与 Rust `AiStreamEvent` 一一对应。 */
 export type AiStreamEvent =
   | { type: 'delta'; requestId: string; contentDelta: string }
+  | { type: 'reasoning'; requestId: string; reasoningDelta: string }
   | { type: 'usage'; requestId: string; usage: AiUsage }
   | { type: 'step'; requestId: string; stepId: string; title: string }
   | { type: 'done'; requestId: string }
@@ -238,6 +239,8 @@ export interface AiMessageDto {
   id: string;
   role: string;
   content: string;
+  /** 模型思考过程（思考型模型返回；普通模型为空）。 */
+  reasoning?: string;
   status?: 'streaming' | 'done' | 'cancelled' | 'error';
   usage?: AiUsage;
   accepted?: boolean;

@@ -1149,6 +1149,22 @@ async fn chat_ollama(
                 usage.estimated = Some(false);
                 continue;
             }
+            // 思考型模型：Ollama 用 message.thinking（部分变体用 message.reasoning）。
+            if let Some(delta) = value
+                .pointer("/message/thinking")
+                .or_else(|| value.pointer("/message/reasoning"))
+                .and_then(|v| v.as_str())
+            {
+                if !delta.is_empty() {
+                    send_stream_event(
+                        on_event,
+                        AiStreamEvent::Reasoning {
+                            request_id: request.request_id.clone(),
+                            reasoning_delta: delta.to_string(),
+                        },
+                    )?;
+                }
+            }
             if let Some(delta) = value.pointer("/message/content").and_then(|v| v.as_str()) {
                 if !delta.is_empty() {
                     completion_chars += delta.chars().count();
@@ -1256,6 +1272,23 @@ async fn chat_openai_compatible(
                     Ok(value) => value,
                     Err(_) => continue,
                 };
+                // 思考型模型（如 DeepSeek R1）：推理过程在 delta.reasoning_content
+                // （部分兼容实现用 delta.reasoning），与正式回复分开发送。
+                if let Some(delta) = value
+                    .pointer("/choices/0/delta/reasoning_content")
+                    .or_else(|| value.pointer("/choices/0/delta/reasoning"))
+                    .and_then(|v| v.as_str())
+                {
+                    if !delta.is_empty() {
+                        send_stream_event(
+                            on_event,
+                            AiStreamEvent::Reasoning {
+                                request_id: request.request_id.clone(),
+                                reasoning_delta: delta.to_string(),
+                            },
+                        )?;
+                    }
+                }
                 if let Some(delta) = value
                     .pointer("/choices/0/delta/content")
                     .and_then(|v| v.as_str())
@@ -2276,6 +2309,7 @@ mod tests {
                 id: "m1".to_string(),
                 role: "assistant".to_string(),
                 content: "改写结果".to_string(),
+                reasoning: None,
                 status: Some("done".to_string()),
                 usage: Some(crate::models::AiUsage {
                     total_tokens: Some(42),
@@ -2300,6 +2334,16 @@ mod tests {
         assert!(serialized.contains("\"contextSummary\""));
         let parsed: crate::models::AiSessionDto = serde_json::from_str(&serialized).unwrap();
         assert_eq!(parsed, session);
+    }
+
+    #[test]
+    fn message_dto_accepts_legacy_without_reasoning() {
+        // 旧会话文件的消息缺 reasoning 字段时兼容解析（default None），且序列化时省略。
+        let legacy = r#"{"id":"m1","role":"assistant","content":"答案","status":"done"}"#;
+        let parsed: crate::models::AiMessageDto = serde_json::from_str(legacy).unwrap();
+        assert_eq!(parsed.reasoning, None);
+        let serialized = serde_json::to_string(&parsed).unwrap();
+        assert!(!serialized.contains("reasoning"));
     }
 
     #[test]
@@ -2537,6 +2581,55 @@ mod tests {
         assert!(
             first.contains("\"type\":\"delta\"") && first.contains("\"requestId\":\"req-1\""),
             "actual: {first}"
+        );
+    }
+
+    #[tokio::test]
+    async fn chat_openai_compatible_emits_reasoning_deltas() {
+        // 思考型模型：reasoning_content 走 reasoning 事件，content 走 delta 事件。
+        let body: &'static str = "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"我\"}}]}\n\n\
+             data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"思考\"}}]}\n\n\
+             data: {\"choices\":[{\"delta\":{\"content\":\"答案\"}}]}\n\n\
+             data: [DONE]\n\n";
+        let addr = spawn_sse_server(body, "sk-test-key");
+
+        let (channel, events) = test_channel();
+        let requests = AiActiveRequests::default();
+        let mut provider = provider("p2", "deepseek", &format!("http://{addr}"), true);
+        provider.api_key_ref = Some("sk-test-key".to_string());
+        let request = chat_request("req-reason", "deepseek-reasoner", "问题");
+
+        chat_openai_compatible(&requests, &request, &provider, &channel)
+            .await
+            .unwrap();
+
+        let collected = events.lock().unwrap().clone();
+        let reasoning: Vec<&String> = collected
+            .iter()
+            .filter_map(|e| match e {
+                AiStreamEvent::Reasoning { request_id, reasoning_delta } => {
+                    assert_eq!(request_id, "req-reason");
+                    Some(reasoning_delta)
+                }
+                _ => None,
+            })
+            .collect();
+        let deltas: Vec<&String> = collected
+            .iter()
+            .filter_map(|e| match e {
+                AiStreamEvent::Delta { content_delta, .. } => Some(content_delta),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(reasoning, [&"我".to_string(), &"思考".to_string()]);
+        assert_eq!(deltas, [&"答案".to_string()]);
+
+        // serde 形状：type=reasoning、字段 reasoningDelta（camelCase）。
+        let serialized = serde_json::to_string(&collected[0]).unwrap();
+        assert!(
+            serialized.contains("\"type\":\"reasoning\"")
+                && serialized.contains("\"reasoningDelta\":\"我\""),
+            "actual: {serialized}"
         );
     }
 
