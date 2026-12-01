@@ -577,6 +577,7 @@ const AI_TOOL_WHITELIST: &[&str] = &[
     "workspace.list",   // 列出工作区条目（复用 workspace 过滤规则）
     "workspace.stats",  // 工作区统计（文件数/类型分布/大小）
     "doc.read_head",    // 读文档前 N 行
+    "workspace.audit",  // 工作区整理扫描（重复文件名/缺失图片引用）
 ];
 
 #[allow(dead_code)]
@@ -675,6 +676,92 @@ pub fn ai_run_tool(invocation: AiToolInvocation) -> Result<AiToolResult, AppErro
                     "path": path,
                     "lines": head,
                     "truncated": content.lines().count() > lines,
+                })),
+                error: None,
+            })
+        }
+        "workspace.audit" => {
+            // 只读整理扫描：重复文件名 + Markdown 内缺失图片引用。
+            // 递归收集 Markdown 文件（不依赖 list_workspace_entries 的单层过滤）。
+            let root = invocation
+                .args
+                .get("rootPath")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+
+            fn collect_markdown_files(dir: &std::path::Path, out: &mut Vec<(String, String)>) {
+                let Ok(entries) = std::fs::read_dir(dir) else {
+                    return;
+                };
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    if path.is_dir() {
+                        collect_markdown_files(&path, out);
+                    } else if path.extension().and_then(|e| e.to_str()).map(|e| {
+                        e.eq_ignore_ascii_case("md") || e.eq_ignore_ascii_case("markdown")
+                    }) == Some(true)
+                    {
+                        if let (Some(p), Some(n)) = (path.to_str(), path.file_name().and_then(|n| n.to_str())) {
+                            out.push((p.to_string(), n.to_string()));
+                        }
+                    }
+                }
+            }
+
+            let mut md_files: Vec<(String, String)> = Vec::new();
+            collect_markdown_files(std::path::Path::new(root), &mut md_files);
+
+            // 1) 重复文件名（stem 相同即重复，跨目录）。
+            let mut stem_seen: std::collections::HashMap<String, Vec<String>> = Default::default();
+            for (path, name) in &md_files {
+                let stem = std::path::Path::new(name)
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("")
+                    .to_string();
+                stem_seen.entry(stem).or_default().push(path.clone());
+            }
+            let duplicates: Vec<serde_json::Value> = stem_seen
+                .into_iter()
+                .filter(|(_, paths)| paths.len() > 1)
+                .map(|(stem, paths)| {
+                    serde_json::json!({ "stem": stem, "paths": paths })
+                })
+                .collect();
+
+            // 2) Markdown 内缺失图片引用（![](rel) 指向不存在的文件）。
+            let image_pattern = regex::Regex::new(r"!\[[^\]]*\]\(([^)]+)\)").unwrap();
+            let mut missing_images: Vec<serde_json::Value> = Vec::new();
+            for (path, _name) in &md_files {
+                let Ok(content) = std::fs::read_to_string(path) else {
+                    continue;
+                };
+                for capture in image_pattern.captures_iter(&content) {
+                    let Some(target) = capture.get(1) else { continue };
+                    let rel = target.as_str();
+                    if rel.starts_with("http://") || rel.starts_with("https://") {
+                        continue;
+                    }
+                    let doc_dir = std::path::Path::new(path)
+                        .parent()
+                        .unwrap_or(std::path::Path::new("."));
+                    let resolved = doc_dir.join(rel);
+                    if !resolved.exists() {
+                        missing_images.push(serde_json::json!({
+                            "doc": path,
+                            "reference": rel,
+                        }));
+                    }
+                }
+            }
+
+            Ok(AiToolResult {
+                tool: invocation.tool,
+                ok: true,
+                payload: Some(serde_json::json!({
+                    "rootPath": root,
+                    "duplicateStems": duplicates,
+                    "missingImages": missing_images,
                 })),
                 error: None,
             })
@@ -1994,6 +2081,34 @@ mod tests {
         let payload = result.payload.unwrap();
         assert_eq!(payload["lines"].as_array().unwrap().len(), 2);
         assert_eq!(payload["truncated"], true);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn tool_workspace_audit_finds_duplicates_and_missing_images() {
+        let dir = test_dir();
+        // 同 stem 的重复文件（子目录同名）+ 缺失图片引用。
+        std::fs::write(dir.join("notes.md"), "# notes\n![img](./missing.png)").unwrap();
+        let sub = dir.join("sub");
+        std::fs::create_dir(&sub).unwrap();
+        std::fs::write(sub.join("notes.md"), "# notes in subdir").unwrap();
+        std::fs::write(dir.join("other.txt"), "x").unwrap();
+
+        let invocation = super::AiToolInvocation {
+            tool: "workspace.audit".to_string(),
+            args: serde_json::json!({ "rootPath": dir.to_string_lossy() }),
+        };
+        let result = super::ai_run_tool(invocation).unwrap();
+        assert!(result.ok);
+        let payload = result.payload.unwrap();
+
+        let duplicates = payload["duplicateStems"].as_array().unwrap();
+        assert_eq!(duplicates.len(), 1);
+        assert_eq!(duplicates[0]["stem"], "notes");
+
+        let missing = payload["missingImages"].as_array().unwrap();
+        assert_eq!(missing.len(), 1);
+        assert_eq!(missing[0]["reference"], "./missing.png");
         let _ = fs::remove_dir_all(dir);
     }
 
