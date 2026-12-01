@@ -415,9 +415,12 @@ pub struct AiSessionSummary {
     /// 会话关联的文件夹（供前端按当前编辑文件所在文件夹过滤）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folder_path: Option<String>,
-    /// 会话引用的选区/文档内容预览（供历史列表展示）。
+    /// 会话引用的选区/文档内容预览（供历史列表折叠展示）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub selection_preview: Option<String>,
+    /// 会话引用的选区/文档完整内容（供历史列表展开展示）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quoted_content: Option<String>,
     /// 会话所在文档完整路径（历史列表展示用）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub document_path: Option<String>,

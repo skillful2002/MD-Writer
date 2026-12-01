@@ -27,6 +27,14 @@ export function extractQuotedContent(sourceContext: AiChatMessage[] | undefined 
   return '';
 }
 
+/** 引用内容超过该长度（字符数）即默认折叠显示，可点击展开；短内容直接完整显示。 */
+export const QUOTED_CONTENT_COLLAPSE_THRESHOLD = 120;
+
+/** 引用内容是否需要折叠显示（按字符数，含换行；超长时收缩）。 */
+export function isQuotedContentLong(content: string | null | undefined): boolean {
+  return Boolean(content && content.length > QUOTED_CONTENT_COLLAPSE_THRESHOLD);
+}
+
 /** 清理文本为单行标题素材：去代码块标记、压平换行与空白。 */
 function flattenForTitle(text: string): string {
   return text

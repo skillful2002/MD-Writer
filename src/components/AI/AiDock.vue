@@ -8,7 +8,7 @@ import { useAiSession } from '../../composables/useAiSession';
 import { useAiSessionHistory } from '../../composables/useAiSessionHistory';
 import { useAiModelCatalog } from '../../composables/useAiModelCatalog';
 import { folderOfFile } from '../../composables/useAiSessionHistory';
-import { extractQuotedContent } from '../../utils/ai-session-meta';
+import { extractQuotedContent, isQuotedContentLong } from '../../utils/ai-session-meta';
 import { basename } from '../../utils/path';
 import type { AppEditorExpose } from '../../composables/useAppEditorState';
 import type { AiChatMessage, AiMessageDto } from '../../services/tauri/ai';
@@ -352,7 +352,9 @@ const activeSession = computed(() => aiStore.activeSession);
 const activeQuotedContent = computed(() =>
   extractQuotedContent(activeSession.value?.sourceContext),
 );
-/** 选区块是否展开（默认折叠为单行预览）。 */
+/** 引用内容是否超长（超长时默认折叠为单行，点击可展开全文）。 */
+const activeQuotedLong = computed(() => isQuotedContentLong(activeQuotedContent.value));
+/** 选区块是否展开（短内容直接完整显示；长内容默认折叠）。 */
 const quotedContentExpanded = ref(false);
 watch(activeSession, () => {
   quotedContentExpanded.value = false;
@@ -369,11 +371,13 @@ const currentSessionItem = computed(() => {
   if (!s) {
     return null;
   }
-  const preview = extractQuotedContent(s.sourceContext).replace(/\s+/g, ' ').trim().slice(0, 80);
+  const quoted = extractQuotedContent(s.sourceContext);
+  const preview = quoted.replace(/\s+/g, ' ').trim().slice(0, 80);
   return {
     id: s.id,
     title: s.title || s.feature,
     selectionPreview: preview,
+    quotedContent: quoted,
     documentPath: s.documentPath ?? null,
     updatedAtMs: s.updatedAtMs,
     status: s.status,
@@ -384,6 +388,20 @@ const currentSessionItem = computed(() => {
 const otherHistorySessions = computed(() =>
   historySessions.value.filter((item) => item.id !== activeSession.value?.id),
 );
+
+/** 历史会话中已展开引用内容的 id 集合（超长内容默认折叠）。 */
+const expandedHistoryQuoteIds = ref<Set<string>>(new Set());
+
+function isHistoryQuoteExpanded(id: string): boolean {
+  return expandedHistoryQuoteIds.value.has(id);
+}
+
+function toggleHistoryQuote(id: string) {
+  const next = new Set(expandedHistoryQuoteIds.value);
+  if (next.has(id)) next.delete(id);
+  else next.add(id);
+  expandedHistoryQuoteIds.value = next;
+}
 
 /** 点击「当前会话」：关闭抽屉回到会话窗口，输入框聚焦以继续对话。 */
 function backToCurrentSession() {
@@ -1334,8 +1352,21 @@ defineExpose({ runFeature });
                     <span v-if="documentLabel(currentSessionItem.documentPath)" class="ai-history-item-doc" :title="currentSessionItem.documentPath ?? undefined">
                       📄 {{ documentLabel(currentSessionItem.documentPath) }}
                     </span>
-                    <span v-if="currentSessionItem.selectionPreview" class="ai-history-item-selection">
-                      📎 {{ currentSessionItem.selectionPreview }}
+                    <span v-if="currentSessionItem.quotedContent" class="ai-history-item-quote">
+                      <button
+                        v-if="isQuotedContentLong(currentSessionItem.quotedContent)"
+                        class="ai-history-quote-toggle"
+                        type="button"
+                        @click.stop="toggleHistoryQuote(currentSessionItem.id)"
+                      >
+                        📎 引用内容（{{ currentSessionItem.quotedContent.length }} 字）
+                        {{ isHistoryQuoteExpanded(currentSessionItem.id) ? '▾ 收起' : '▸ 展开' }}
+                      </button>
+                      <span v-else class="ai-history-item-selection">📎 {{ currentSessionItem.selectionPreview }}</span>
+                      <pre
+                        v-if="isHistoryQuoteExpanded(currentSessionItem.id)"
+                        class="ai-history-quote-body"
+                      >{{ currentSessionItem.quotedContent }}</pre>
                     </span>
                     <span class="ai-history-item-meta">
                       {{ formatSessionTime(currentSessionItem.updatedAtMs) }}
@@ -1354,8 +1385,21 @@ defineExpose({ runFeature });
                     <span v-if="documentLabel(item.documentPath)" class="ai-history-item-doc" :title="item.documentPath ?? undefined">
                       📄 {{ documentLabel(item.documentPath) }}
                     </span>
-                    <span v-if="item.selectionPreview" class="ai-history-item-selection">
-                      📎 {{ item.selectionPreview }}
+                    <span v-if="item.quotedContent" class="ai-history-item-quote">
+                      <button
+                        v-if="isQuotedContentLong(item.quotedContent)"
+                        class="ai-history-quote-toggle"
+                        type="button"
+                        @click.stop="toggleHistoryQuote(item.id)"
+                      >
+                        📎 引用内容（{{ item.quotedContent.length }} 字）
+                        {{ isHistoryQuoteExpanded(item.id) ? '▾ 收起' : '▸ 展开' }}
+                      </button>
+                      <span v-else class="ai-history-item-selection">📎 {{ item.selectionPreview }}</span>
+                      <pre
+                        v-if="isHistoryQuoteExpanded(item.id)"
+                        class="ai-history-quote-body"
+                      >{{ item.quotedContent }}</pre>
                     </span>
                     <span class="ai-history-item-meta">
                       {{ formatSessionTime(item.updatedAtMs) }}
@@ -1370,21 +1414,23 @@ defineExpose({ runFeature });
             <template v-else>
               <div ref="messageAreaRef" class="ai-dock-messages">
                 <template v-if="activeSession">
-                  <!-- 会话引用的选区/文档内容：默认折叠为单行，点击展开全文 -->
+                  <!-- 会话引用的选区/文档内容：短内容完整显示；超长内容默认折叠为单行，点击展开全文 -->
                   <div v-if="activeQuotedContent" class="ai-quoted">
                     <button
+                      v-if="activeQuotedLong"
                       class="ai-quoted-toggle"
                       type="button"
                       :aria-expanded="quotedContentExpanded"
                       @click="quotedContentExpanded = !quotedContentExpanded"
                     >
                       <span class="ai-quoted-caret">{{ quotedContentExpanded ? '▾' : '▸' }}</span>
-                      <span class="ai-quoted-label">📎 引用内容</span>
+                      <span class="ai-quoted-label">📎 引用内容（{{ activeQuotedContent.length }} 字）</span>
                       <span v-if="!quotedContentExpanded" class="ai-quoted-preview">
-                        {{ activeQuotedContent.replace(/\s+/g, ' ').slice(0, 60) }}
+                        {{ activeQuotedContent.replace(/\s+/g, ' ').slice(0, 60) }}…
                       </span>
                     </button>
-                    <pre v-if="quotedContentExpanded" class="ai-quoted-body">{{ activeQuotedContent }}</pre>
+                    <div v-else class="ai-quoted-label-static">📎 引用内容</div>
+                    <pre v-if="!activeQuotedLong || quotedContentExpanded" class="ai-quoted-body">{{ activeQuotedContent }}</pre>
                   </div>
                   <!-- 历史轮次折叠：超出 recentVisibleRounds 的早期消息折叠为一行 -->
                   <button
@@ -2052,6 +2098,43 @@ defineExpose({ runFeature });
   white-space: nowrap;
 }
 
+.ai-history-item-quote {
+  display: block;
+  width: 100%;
+}
+
+.ai-history-quote-toggle {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: none;
+  background-color: transparent;
+  color: var(--primary-color);
+  font-size: 10px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ai-history-quote-toggle:hover {
+  text-decoration: underline;
+}
+
+.ai-history-quote-body {
+  margin: 4px 0 0;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border-color);
+  background-color: var(--modal-bg);
+  font-family: var(--mk-font-family, var(--font-text)), monospace;
+  font-size: 10px;
+  line-height: var(--mk-line-height, 1.5);
+  color: var(--muted-color);
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 160px;
+  overflow-y: auto;
+}
+
 .ai-history-item-selection {
   display: block;
   width: 100%;
@@ -2344,6 +2427,12 @@ defineExpose({ runFeature });
   font-size: 11px;
   text-align: left;
   cursor: pointer;
+}
+
+.ai-quoted-label-static {
+  padding: 5px 8px;
+  font-size: 11px;
+  color: var(--muted-color);
 }
 
 .ai-quoted-toggle:hover {

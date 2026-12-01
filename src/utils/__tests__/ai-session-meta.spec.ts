@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { buildSessionTitle, extractQuotedContent } from '../ai-session-meta';
+import {
+  buildSessionTitle,
+  extractQuotedContent,
+  isQuotedContentLong,
+  QUOTED_CONTENT_COLLAPSE_THRESHOLD,
+} from '../ai-session-meta';
 import type { AiChatMessage } from '../../services/tauri/ai';
 
 describe('ai-session-meta', () => {
@@ -36,5 +41,12 @@ describe('ai-session-meta', () => {
 
   it('falls back to feature name when nothing else', () => {
     expect(buildSessionTitle('', '', '选区改写')).toBe('选区改写');
+  });
+
+  it('flags long quoted content for collapsing', () => {
+    expect(isQuotedContentLong('短内容')).toBe(false);
+    expect(isQuotedContentLong('a'.repeat(QUOTED_CONTENT_COLLAPSE_THRESHOLD))).toBe(false);
+    expect(isQuotedContentLong('a'.repeat(QUOTED_CONTENT_COLLAPSE_THRESHOLD + 1))).toBe(true);
+    expect(isQuotedContentLong(null)).toBe(false);
   });
 });

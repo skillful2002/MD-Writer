@@ -281,9 +281,9 @@ pub fn ai_load_session(session_id: String) -> Result<crate::models::AiSessionDto
         .map_err(|error| AppError::Validation(format!("会话文件结构无效: {error}")))
 }
 
-/// 从会话 sourceContext 中提取被引用（选区/文档）正文，作为历史列表预览。
+/// 从会话 sourceContext 中提取被引用（选区/文档）的完整正文。
 /// 上下文以自然语言前缀持久化，兼容新旧会话，无需改数据结构。
-fn quoted_content_preview(source_context: &[crate::models::AiChatMessage]) -> Option<String> {
+fn quoted_content_full(source_context: &[crate::models::AiChatMessage]) -> Option<String> {
     const MARKERS: &[&str] = &[
         "以下是我引用的选区内容：",
         "以下是我选中的内容：",
@@ -299,18 +299,24 @@ fn quoted_content_preview(source_context: &[crate::models::AiChatMessage]) -> Op
                 if body.is_empty() {
                     return None;
                 }
-                // 单行预览：压平空白并截断到 80 字符。
-                let flat = body.split_whitespace().collect::<Vec<_>>().join(" ");
-                let preview: String = flat.chars().take(80).collect();
-                return Some(if flat.chars().count() > 80 {
-                    format!("{preview}…")
-                } else {
-                    preview
-                });
+                return Some(body.to_string());
             }
         }
     }
     None
+}
+
+/// 由完整引用内容生成单行预览（压平空白并截断到 80 字符）。
+fn quoted_content_preview(source_context: &[crate::models::AiChatMessage]) -> Option<String> {
+    quoted_content_full(source_context).map(|body| {
+        let flat = body.split_whitespace().collect::<Vec<_>>().join(" ");
+        let preview: String = flat.chars().take(80).collect();
+        if flat.chars().count() > 80 {
+            format!("{preview}…")
+        } else {
+            preview
+        }
+    })
 }
 
 /// Tauri 命令：列出全部会话摘要（按 updatedAt 降序）。
@@ -340,6 +346,7 @@ pub fn ai_list_sessions() -> Result<Vec<crate::models::AiSessionSummary>, AppErr
                 title: session.title,
                 folder_path: session.folder_path,
                 selection_preview: quoted_content_preview(&session.source_context),
+                quoted_content: quoted_content_full(&session.source_context),
                 document_path: session.document_path,
                 status: session.status,
                 updated_at_ms: session.updated_at_ms,
@@ -1786,7 +1793,7 @@ mod tests {
     use super::{
         ai_config_path, ai_provider_presets, ai_run_tool, chat_openai_compatible,
         find_sse_frame_end, list_openai_compatible_models, list_ollama_models,
-        normalize_default_provider, quoted_content_preview, resolve_preset_key, validate_ai_config, validate_provider,
+        normalize_default_provider, quoted_content_full, quoted_content_preview, resolve_preset_key, validate_ai_config, validate_provider,
         AiActiveRequests, AiModelCache, AiModelCacheEntry,
     };
     use crate::error::AppError;
@@ -2764,6 +2771,15 @@ mod tests {
         assert!(preview.contains("func main()"));
         // 多行压平为单行预览。
         assert!(!preview.contains('\n'));
+    }
+
+    #[test]
+    fn quoted_content_full_preserves_multiline_body() {
+        let context = vec![AiChatMessage {
+            role: "user".to_string(),
+            content: "以下是我引用的选区内容：\n\n第一行\n第二行".to_string(),
+        }];
+        assert_eq!(quoted_content_full(&context).unwrap(), "第一行\n第二行");
     }
 
     #[test]

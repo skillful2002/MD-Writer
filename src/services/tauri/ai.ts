@@ -274,8 +274,10 @@ export interface AiSessionSummary {
   title: string;
   /** 会话关联的文件夹（按文件夹过滤历史用）。 */
   folderPath?: string | null;
-  /** 会话引用的选区/文档内容预览（历史列表展示用）。 */
+  /** 会话引用的选区/文档内容预览（历史列表折叠展示用）。 */
   selectionPreview?: string | null;
+  /** 会话引用的选区/文档完整内容（历史列表展开展示用）。 */
+  quotedContent?: string | null;
   /** 会话所在文档完整路径（历史列表展示用）。 */
   documentPath?: string | null;
   status: string;
