@@ -378,7 +378,8 @@ pub fn run() {
             ai_get_cached_models,
             ai_get_cached_models_fetched_at,
             ai_get_usage_summary,
-            ai_export_usage_csv
+            ai_export_usage_csv,
+            ai_run_tool
         ])
         .build(tauri::generate_context!())
         .expect("error while running tauri application")

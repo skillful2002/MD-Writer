@@ -554,6 +554,140 @@ pub fn ai_export_usage_csv(path: String) -> Result<u64, AppError> {
     Ok(row_count)
 }
 
+// ---------------------------------------------------------------------------
+// 智能体工具白名单（P2 步骤 19）：只读工具，供 AI Dock 智能体模式调用
+// ---------------------------------------------------------------------------
+
+/// 工具执行结果（返回给模型/前端的只读数据）。
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AiToolResult {
+    pub tool: String,
+    pub ok: bool,
+    /// JSON 序列化的结果载荷（工具相关结构）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub payload: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// 允许的工具集合（白名单：只读优先）。
+#[allow(dead_code)] // 由 ai_run_tool 使用；测试亦可直接引用
+const AI_TOOL_WHITELIST: &[&str] = &[
+    "workspace.list",   // 列出工作区条目（复用 workspace 过滤规则）
+    "workspace.stats",  // 工作区统计（文件数/类型分布/大小）
+    "doc.read_head",    // 读文档前 N 行
+];
+
+#[allow(dead_code)]
+fn is_tool_allowed(tool: &str) -> bool {
+    AI_TOOL_WHITELIST.contains(&tool)
+}
+
+/// 工具调用请求。
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AiToolInvocation {
+    pub tool: String,
+    #[serde(default)]
+    pub args: serde_json::Value,
+}
+
+/// 执行白名单内的只读工具。非白名单工具直接拒绝（不执行）。
+#[tauri::command]
+pub fn ai_run_tool(invocation: AiToolInvocation) -> Result<AiToolResult, AppError> {
+    if !is_tool_allowed(&invocation.tool) {
+        return Ok(AiToolResult {
+            tool: invocation.tool,
+            ok: false,
+            payload: None,
+            error: Some(format!(
+                "工具不在白名单内（仅允许只读工具: {}）",
+                AI_TOOL_WHITELIST.join(", ")
+            )),
+        });
+    }
+
+    match invocation.tool.as_str() {
+        "workspace.list" => {
+            let root = invocation
+                .args
+                .get("rootPath")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let entries = crate::commands::workspace::list_workspace_entries(root.to_string())?;
+            Ok(AiToolResult {
+                tool: invocation.tool,
+                ok: true,
+                payload: Some(
+                    serde_json::to_value(&entries).unwrap_or(serde_json::Value::Array(vec![])),
+                ),
+                error: None,
+            })
+        }
+        "workspace.stats" => {
+            let root = invocation
+                .args
+                .get("rootPath")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let entries = crate::commands::workspace::list_workspace_entries(root.to_string())?;
+            let mut markdown_count = 0u64;
+            let mut other_count = 0u64;
+            for entry in &entries {
+                if entry.kind == crate::models::WorkspaceEntryKind::Markdown {
+                    markdown_count += 1;
+                } else {
+                    other_count += 1;
+                }
+            }
+            Ok(AiToolResult {
+                tool: invocation.tool,
+                ok: true,
+                payload: Some(serde_json::json!({
+                    "rootPath": root,
+                    "entries": entries.len(),
+                    "markdownFiles": markdown_count,
+                    "otherEntries": other_count,
+                })),
+                error: None,
+            })
+        }
+        "doc.read_head" => {
+            let path = invocation
+                .args
+                .get("path")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let lines = invocation
+                .args
+                .get("lines")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(20)
+                .clamp(1, 100) as usize;
+            let content = std::fs::read_to_string(path)
+                .map_err(|error| AppError::Io(format!("读取失败: {error}")))?;
+            let head: Vec<&str> = content.lines().take(lines).collect();
+            Ok(AiToolResult {
+                tool: invocation.tool,
+                ok: true,
+                payload: Some(serde_json::json!({
+                    "path": path,
+                    "lines": head,
+                    "truncated": content.lines().count() > lines,
+                })),
+                error: None,
+            })
+        }
+        _ => Ok(AiToolResult {
+            tool: invocation.tool,
+            ok: false,
+            payload: None,
+            error: Some("未知工具".to_string()),
+        }),
+    }
+}
+
 
 /// `ai_chat`：真实流式对话。
 /// - Ollama：`POST {base_url}/api/chat`，NDJSON 逐行（`message.content` 增量）
@@ -1353,9 +1487,9 @@ async fn list_openai_compatible_models(
 #[cfg(test)]
 mod tests {
     use super::{
-        ai_config_path, ai_provider_presets, chat_openai_compatible, find_sse_frame_end,
-        list_openai_compatible_models, list_ollama_models, validate_ai_config, validate_provider,
-        AiActiveRequests, AiModelCache, AiModelCacheEntry,
+        ai_config_path, ai_provider_presets, ai_run_tool, chat_openai_compatible,
+        find_sse_frame_end, list_openai_compatible_models, list_ollama_models, validate_ai_config,
+        validate_provider, AiActiveRequests, AiModelCache, AiModelCacheEntry,
     };
     use crate::error::AppError;
     use crate::models::{
@@ -1363,7 +1497,24 @@ mod tests {
         AiProviderConfig, AiProviderProtocol, AiStreamEvent,
     };
     use std::fs;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::{SystemTime, UNIX_EPOCH};
     use tauri::ipc::Channel;
+
+    static TEST_DIR_COUNTER: AtomicU64 = AtomicU64::new(1);
+
+    fn test_dir() -> PathBuf {
+        let millis = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
+        let seq = TEST_DIR_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("md-ai-tool-test-{}-{}", millis, seq));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
 
     fn provider(id: &str, preset_id: &str, base_url: &str, enabled: bool) -> AiProviderConfig {
         AiProviderConfig {
@@ -1795,6 +1946,55 @@ mod tests {
         let legacy = r#"{"id":"s1","feature":"f","title":"t","providerId":"p","modelId":"m","sourceContext":[],"messages":[],"status":"active","totalUsage":{},"createdAtMs":1,"updatedAtMs":2}"#;
         let parsed: crate::models::AiSessionDto = serde_json::from_str(legacy).unwrap();
         assert_eq!(parsed.context_summary, None);
+    }
+
+    #[test]
+    fn tool_whitelist_rejects_unknown_tools() {
+        let invocation = super::AiToolInvocation {
+            tool: "workspace.write".to_string(), // 写工具不在白名单
+            args: serde_json::json!({}),
+        };
+        let result = super::ai_run_tool(invocation).unwrap();
+        assert!(!result.ok);
+        assert!(result.error.unwrap().contains("白名单"));
+    }
+
+    #[test]
+    fn tool_workspace_stats_aggregates_counts() {
+        // 临时目录作为 rootPath。
+        let dir = test_dir();
+        std::fs::write(dir.join("a.md"), "# a").unwrap();
+        std::fs::write(dir.join("b.md"), "# b").unwrap();
+        std::fs::write(dir.join("c.txt"), "c").unwrap();
+
+        let invocation = super::AiToolInvocation {
+            tool: "workspace.stats".to_string(),
+            args: serde_json::json!({ "rootPath": dir.to_string_lossy() }),
+        };
+        let result = super::ai_run_tool(invocation).unwrap();
+        assert!(result.ok);
+        let payload = result.payload.unwrap();
+        assert_eq!(payload["markdownFiles"], 2);
+        assert_eq!(payload["otherEntries"], 1);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn tool_doc_read_head_respects_line_limit() {
+        let dir = test_dir();
+        let path = dir.join("doc.md");
+        std::fs::write(&path, "line1\nline2\nline3\nline4\n").unwrap();
+
+        let invocation = super::AiToolInvocation {
+            tool: "doc.read_head".to_string(),
+            args: serde_json::json!({ "path": path.to_string_lossy(), "lines": 2 }),
+        };
+        let result = super::ai_run_tool(invocation).unwrap();
+        assert!(result.ok);
+        let payload = result.payload.unwrap();
+        assert_eq!(payload["lines"].as_array().unwrap().len(), 2);
+        assert_eq!(payload["truncated"], true);
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]

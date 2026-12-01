@@ -149,6 +149,25 @@ export async function aiComplete(request: AiChatRequest): Promise<string> {
   return invokeCommand<string>(TAURI_COMMANDS.aiComplete, { request });
 }
 
+/** 工具执行结果（Rust AiToolResult 对应）。 */
+export interface AiToolResult {
+  tool: string;
+  ok: boolean;
+  payload?: unknown;
+  error?: string;
+}
+
+/** 工具调用请求（白名单只读工具）。 */
+export interface AiToolInvocation {
+  tool: string;
+  args: Record<string, unknown>;
+}
+
+/** 执行白名单内的只读工具（非白名单工具直接拒绝）。 */
+export async function aiRunTool(invocation: AiToolInvocation): Promise<AiToolResult> {
+  return invokeCommand<AiToolResult>(TAURI_COMMANDS.aiRunTool, { invocation });
+}
+
 /** 取消进行中的流式请求（幂等：不存在的 requestId 返回 false）。 */
 export async function aiCancelChat(requestId: string): Promise<boolean> {
   return invokeCommand<boolean>(TAURI_COMMANDS.aiCancelChat, { requestId });
