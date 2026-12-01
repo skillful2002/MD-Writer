@@ -1,6 +1,6 @@
 # MD Writer Architecture
 
-更新时间：2026-06-11
+更新时间：2026-12-01
 
 ## 1. 系统目标与设计原则
 
@@ -45,7 +45,6 @@ Rust Domain Kernel
         │
         ▼
 Native Plugins / OS APIs
-  ├─ plugin-store
   ├─ plugin-window-state
   ├─ plugin-dialog
   ├─ plugin-opener
@@ -74,11 +73,14 @@ Native Plugins / OS APIs
 
 以下能力优先走插件，不在业务层重复实现：
 
-- 设置持久化：`plugin-store`
 - 窗口状态：`plugin-window-state`
 - 对话框：`plugin-dialog`
 - Reveal / 外链：`plugin-opener`
 - CLI 参数：`plugin-cli`
+
+> 设置/历史持久化不走插件：需落盘到用户目录 `~/.md-writer/`（plugin-store
+> 路径锚定应用数据目录无法表达），属「插件不能表达业务语义」的例外，
+> 由 Rust `commands/config.rs` 领域命令承担。
 
 只有当插件不能表达编辑器业务语义时，才在 Rust 领域层补充逻辑。
 
@@ -129,8 +131,14 @@ Native Plugins / OS APIs
 
 ### Settings
 
-- 设置持久化走 `plugin-store`，由 `src/services/tauri/store.ts` 封装
+- 设置持久化走 Rust `commands/config.rs`（`read_app_settings_command` /
+  `write_app_settings_command`），存储于 `~/.md-writer/settings.json`；
+  打开历史存储于 `~/.md-writer/history.json`（`read/write_app_history_command`）
+- 旧 `app_data_dir` 下设置/历史文件在首次读取时自动迁移（旧文件改名 .bak 保留）
 - `settings` store 只管理 UI 配置和主题，不管理文档/工作区/窗口运行时
+- AI 域配置独立存储：`~/.md-writer/ai-config.json`（Provider/预设/全局参数）、
+  `ai-usage.json`（token 统计）、`model-cache.json`（模型列表缓存）、
+  `sessions/`（持久化会话）——均由 Rust 命令管理，前端不直接写盘
 
 ### Export
 
@@ -217,7 +225,7 @@ src/services/tauri/
   ├─ opener.ts      plugin-opener access
   ├─ os.ts          plugin-os access
   ├─ window-state.ts
-  └─ store.ts       plugin-store access
+  └─ config.ts       app settings/history commands (~/.md-writer/)
 
 src/components/Editor/
   ├─ MarkdownEditor.vue
@@ -234,6 +242,13 @@ src/components/Settings/
   ├─ SettingsModal.vue
   ├─ focused settings panels and controls
   └─ theme editor / selector components
+
+src/components/AI/
+  └─ AiDock.vue    AI 对话面板（流式渲染、迭代、工作区整理清单）
+
+src/composables/
+  ├─ useAiSession.ts   AI 会话编排（流式消费/迭代上下文/持久化）
+  └─ useAiUsage.ts     AI 用量徽标
 ```
 
 规则：
@@ -251,7 +266,7 @@ src-tauri/src/
   lib.rs          app bootstrap only
   error.rs        AppError
   models.rs       DTO + event payloads
-  state.rs        runtime state + watcher runtime
+  state.rs        runtime state + watcher runtime + AI request registry
   events.rs       event names + emit helpers
   menu.rs         native menu definition
   commands/
@@ -259,6 +274,8 @@ src-tauri/src/
     workspace.rs  workspace commands
     window.rs     window/native commands
     image.rs      remote image fetch
+    config.rs     app settings/history (~/.md-writer/) + migration
+    ai.rs         AI commands (chat stream/complete/tools/sessions/usage)
 ```
 
 规则：

@@ -1,6 +1,6 @@
 # MD Writer Engineering Standards
 
-更新时间：2026-06-11
+更新时间：2026-12-01
 
 本文件是 MD Writer 后续开发和 Code Review 的硬约束。
 
@@ -60,6 +60,9 @@
   - `app-open-paths`
   - `workspace-changed`
 - 新事件进入系统前，必须先说明为何现有命令返回或现有事件无法表达。
+- AI 流式回复不走领域事件：使用 Tauri IPC `Channel<AiStreamEvent>`
+  （命令返回通道，按请求隔离，无需全局广播），AI 命令经
+  `src/services/tauri/ai.ts` 消费。
 
 ## 6. Markdown 原则
 

@@ -47,6 +47,7 @@
 - **Desktop-native experience**: multi-window editing, persisted window state, native menus, and system printing.
 - **Structured workspaces**: Rust handles directory filtering, watcher aggregation, external change events, and save-conflict detection.
 - **Export**: WeChat-formatted and HTML export — the frontend renders export-ready content while the native layer handles printing and file writes.
+- **AI assistant (opt-in)**: a local-first AI dock with streaming Markdown replies, iterative sessions, multi-provider config (Ollama or any OpenAI-compatible endpoint), code-completion ghost text in code blocks, token usage stats with CSV export, and workspace audit suggestions — your documents and API keys stay on your machine (`~/.md-writer/`), and nothing is uploaded beyond the model endpoint you configure.
 
 ## Architecture
 
