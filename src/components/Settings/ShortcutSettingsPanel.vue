@@ -106,42 +106,6 @@ defineEmits<{
   gap: 24px;
 }
 
-.settings-section-card {
-  padding: 18px;
-  border: 1px solid var(--border-color);
-  border-radius: 22px;
-  background: var(--bg-color);
-  box-shadow: var(--shadow-sm);
-}
-
-.settings-section-card--hero {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 20px;
-  background:
-    radial-gradient(
-      circle at top right,
-      color-mix(in srgb, var(--primary-light) 85%, transparent 15%),
-      transparent 45%
-    ),
-    var(--bg-color);
-}
-
-.settings-section-heading {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 12px;
-}
-
-.settings-section-title {
-  color: var(--text-color);
-  font-size: 15px;
-  font-weight: 700;
-}
-
 .settings-warning-card {
   padding: 14px 16px;
   border-color: #facc15;

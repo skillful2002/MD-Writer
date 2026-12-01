@@ -41,6 +41,9 @@
 - Store 只存放跨组件共享状态，不承担原生能力编排。
 - 大型 UI 优先拆成 focused component；父组件保留组合职责和显式 props/emits 契约。
 - 设置页、命令面板、侧边栏、主题编辑器等多区块组件新增功能时，优先落到对应 panel/control/list 子组件。
+- 设置页通用外观（卡片 / 分组标题 / 设置项标题与说明文字）统一定义在
+  `src/assets/styles/settings.css`，面板内不要再复制一份到自己的 scoped 样式。
+  scoped 样式互不可见，复制粘贴一旦漏掉，整块面板就会失去样式。
 
 ## 4. 命令原则
 

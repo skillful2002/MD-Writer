@@ -153,6 +153,14 @@ Native Plugins / OS APIs
 - `ai.*` 命令虽然多数注册为 `editor` 作用域，但由 `useCommandDispatcher`
   以 `isAiCommand()` 提前分流到 AI 编排，不进入编辑器命令链
 
+### 设置面板样式
+
+- 设置页各面板的通用外观（卡片、分组标题、设置项标题与说明文字）统一定义在
+  `src/assets/styles/settings.css`，由 `main.ts` 全局导入
+- 面板组件只写自己特有的样式；共享类名（`settings-section-card` /
+  `settings-row` / `settings-row-title` / `settings-row-desc` 等）不要再在
+  scoped 样式里各复制一份——scoped 作用域互不可见，漏复制就会让整块面板失去样式
+
 ### Export
 
 - HTML / 微信导出由前端渲染器负责

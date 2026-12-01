@@ -613,7 +613,7 @@ function setDefaultModel(modelId: string) {
       </div>
 
       <!-- D 数据管理分区 -->
-      <section class="settings-section-card ai-data-section">
+      <section class="ai-data-section">
         <div>
           <div class="settings-section-title">数据管理</div>
           <p class="settings-section-desc">
@@ -663,10 +663,12 @@ function setDefaultModel(modelId: string) {
 </template>
 
 <style scoped>
+/* 设置项卡片 / 标题 / 说明文字的通用样式来自 assets/styles/settings.css，
+   与其他设置面板共用同一份，此处只保留 AI 面板特有的部分。 */
 .ai-settings-panel {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 24px;
 }
 
 .ai-provider-preset-row {
@@ -891,7 +893,9 @@ function setDefaultModel(modelId: string) {
 }
 
 .ai-data-section {
-  margin-top: 12px;
+  margin-top: 20px;
+  padding-top: 18px;
   width: 100%;
+  border-top: 1px solid var(--border-light);
 }
 </style>
