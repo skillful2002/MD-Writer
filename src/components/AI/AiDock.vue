@@ -1418,7 +1418,7 @@ defineExpose({ runFeature });
       title="AI 助手"
       @click="isExpanded = true"
     >
-      <span>✨ AI</span>
+      <span class="ai-dock-pill-label">✨ AI 助手</span>
       <span v-if="sessionTotalTokens !== '0'" class="ai-dock-pill-badge">{{ sessionTotalTokens }}</span>
     </button>
   </div>
@@ -1501,12 +1501,13 @@ defineExpose({ runFeature });
   align-items: center;
   gap: 6px;
   height: var(--pill-height);
-  padding: 0 14px;
+  padding: 0 18px;
   /* 右缘贴边：右侧角不圆；左上角圆角取高度的四分之一，左下角为直角。 */
   border-radius: calc(var(--pill-height) / 4) 0 0 0;
   border: 1px solid var(--border-color);
   border-right: none;
   cursor: pointer;
+  white-space: nowrap;
   font-size: 13px;
   font-weight: 600;
   background-color: var(--modal-bg);
