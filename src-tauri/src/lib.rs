@@ -365,6 +365,7 @@ pub fn run() {
             ai_cancel_chat,
             ai_check_config,
             ai_list_models,
+            ai_complete,
             ai_list_provider_presets,
             read_ai_config,
             write_ai_config,

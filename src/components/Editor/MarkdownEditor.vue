@@ -72,6 +72,8 @@ const emit = defineEmits<{ (e: 'update', data: EditorUpdatePayload): void }>();
 
 const fileStore = useFileStore();
 const settingsStore = useSettingsStore();
+// AI ghost text（步骤 18）：启用状态后续由 AI 设置控制（当前先接通链路）。
+const aiGhostEnabled = ref(false);
 const editorWrapRef = ref<HTMLElement | null>(null);
 const bubbleMenuRef = ref<InstanceType<typeof BubbleMenuComponent> | null>(null);
 const searchBarRef = ref<InstanceType<typeof SearchBar> | null>(null);
@@ -108,6 +110,29 @@ function createEditor(content: string) {
       slashMenuRef,
       slashMenuItems,
       slashMenuCommand,
+      aiGhostEnabled: () => aiGhostEnabled.value,
+      aiGhostRequest: async ({ code, offsetInBlock, language, signal }) => {
+        const { aiComplete } = await import('../../services/tauri/ai');
+        const { useAiConfigStore } = await import('../../stores/aiConfig');
+        const aiConfigStore = useAiConfigStore();
+        const provider = aiConfigStore.enabledProviders[0];
+        if (!provider || !provider.defaultModelId) {
+          throw new Error('AI 未配置');
+        }
+        signal.aborted = !aiGhostEnabled.value;
+        return aiComplete({
+          requestId: `ghost-${Date.now()}`,
+          providerId: provider.id,
+          modelId: provider.defaultModelId,
+          feature: 'codeCompletion',
+          messages: [
+            {
+              role: 'user',
+              content: `你是代码补全助手。根据以下${language || ''}代码（光标位于 offset=${offsetInBlock} 处），只输出光标处应补全的一行代码，不要解释、不要代码围栏：\n\n\`\`\`\n${code}\n\`\`\``,
+            },
+          ],
+        });
+      },
     }),
     editorProps: {
       attributes: {

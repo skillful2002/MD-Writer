@@ -18,6 +18,7 @@ import { CustomImage } from './extensions/image';
 import { MathBlock } from './extensions/math-block';
 import { MathInline } from './extensions/math-inline';
 import { MermaidBlock } from './extensions/mermaid-block';
+import { createAiGhostTextExtension } from './extensions/ai-ghost-text';
 import { Callout } from './extensions/callout';
 import { Frontmatter } from './extensions/frontmatter';
 import { MarkdownInput } from './extensions/markdown-input';
@@ -45,12 +46,21 @@ interface EditorExtensionOptions {
   slashMenuRef: Ref<SlashMenuController | null>;
   slashMenuItems: Ref<SlashCommandItem[]>;
   slashMenuCommand: Ref<(item: SlashCommandItem) => void>;
+  /** AI ghost text 补全请求（步骤 18；未启用时不注入扩展）。 */
+  aiGhostRequest?: (params: {
+    code: string;
+    offsetInBlock: number;
+    language: string;
+    signal: { aborted: boolean };
+  }) => Promise<string>;
+  /** AI ghost text 是否启用。 */
+  aiGhostEnabled?: () => boolean;
 }
 
 export function createEditorExtensions(options: EditorExtensionOptions) {
   const { slashMenuRef, slashMenuItems, slashMenuCommand } = options;
 
-  return [
+  const extensions = [
     StarterKit.configure({
       // 禁用 StarterKit 内置节点，使用自定义扩展处理 Markdown fidelity 和 IME 行为。
       codeBlock: false,
@@ -126,4 +136,16 @@ export function createEditorExtensions(options: EditorExtensionOptions) {
     SearchHighlight,
     SourceLineNumbers,
   ];
+
+  // AI ghost text 代码补全（步骤 18）：仅在显式启用时注入。
+  if (options.aiGhostRequest && options.aiGhostEnabled?.()) {
+    extensions.push(
+      createAiGhostTextExtension({
+        requestCompletion: options.aiGhostRequest,
+        isEnabled: options.aiGhostEnabled,
+      }),
+    );
+  }
+
+  return extensions;
 }

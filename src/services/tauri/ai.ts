@@ -144,6 +144,11 @@ export async function aiChat(
   });
 }
 
+/** 代码补全（非流式，一次返回补全文本；供 ghost text 使用）。 */
+export async function aiComplete(request: AiChatRequest): Promise<string> {
+  return invokeCommand<string>(TAURI_COMMANDS.aiComplete, { request });
+}
+
 /** 取消进行中的流式请求（幂等：不存在的 requestId 返回 false）。 */
 export async function aiCancelChat(requestId: string): Promise<boolean> {
   return invokeCommand<boolean>(TAURI_COMMANDS.aiCancelChat, { requestId });

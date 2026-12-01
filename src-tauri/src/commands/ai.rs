@@ -962,6 +962,152 @@ fn find_sse_frame_end(buffer: &[u8]) -> Option<usize> {
         })
 }
 
+/// `ai_complete`：代码补全（非流式，一次返回补全文本；供 ghost text 使用）。
+/// 复用 Provider 配置与高级参数，`stream: false` 一次取全量回复。
+#[tauri::command]
+pub async fn ai_complete<R: Runtime>(
+    app: AppHandle<R>,
+    request: AiChatRequest,
+) -> Result<String, AppError> {
+    if request.request_id.is_empty() {
+        return Err(AppError::validation("requestId 不能为空"));
+    }
+
+    let config = read_ai_config()?;
+    let provider = config
+        .providers
+        .iter()
+        .find(|p| p.id == request.provider_id)
+        .ok_or_else(|| {
+            AppError::validation(format!("Provider 不存在或已删除: {}", request.provider_id))
+        })?;
+    let preset = find_preset(&provider.preset_id)
+        .ok_or_else(|| AppError::Validation("未知 Provider 预设".to_string()))?;
+
+    let started = std::time::Instant::now();
+    let text = match preset.protocol {
+        crate::models::AiProviderProtocol::Ollama => {
+            complete_ollama(&app, &request, provider).await?
+        }
+        crate::models::AiProviderProtocol::OpenAiCompatible => {
+            complete_openai_compatible(&app, &request, provider).await?
+        }
+    };
+
+    record_usage_from_chat(
+        &request,
+        &AiUsage {
+            prompt_tokens: None,
+            completion_tokens: Some((text.chars().count() as u64).div_ceil(2)),
+            total_tokens: Some(
+                (text.chars().count() as u64).div_ceil(2) + 8, // prompt 粗估
+            ),
+            estimated: Some(true),
+        },
+        started.elapsed(),
+        true,
+    );
+    Ok(text)
+}
+
+/// Ollama 非流式补全：`POST /api/chat`（stream:false），取 `message.content`。
+async fn complete_ollama<R: Runtime>(
+    _app: &AppHandle<R>,
+    request: &AiChatRequest,
+    provider: &AiProviderConfig,
+) -> Result<String, AppError> {
+    let base_url = provider.base_url.trim_end_matches('/');
+    let url = format!("{base_url}/api/chat");
+    let body = serde_json::json!({
+        "model": request.model_id,
+        "messages": messages_to_json(&request.messages),
+        "stream": false,
+    });
+
+    let client = ai_http_client()?;
+    let response = client
+        .post(&url)
+        .timeout(CHAT_HTTP_TIMEOUT)
+        .json(&body)
+        .send()
+        .await
+        .map_err(|error| AppError::Network(format!("Ollama 补全请求失败: {error}")))?;
+
+    let status = response.status();
+    if !status.is_success() {
+        let detail = response.text().await.unwrap_or_default();
+        return Err(AppError::Network(format!(
+            "Ollama 补全 HTTP 错误: {status} {}",
+            detail.chars().take(200).collect::<String>()
+        )));
+    }
+
+    let value: serde_json::Value = response
+        .json()
+        .await
+        .map_err(|error| AppError::Validation(format!("Ollama 补全响应解析失败: {error}")))?;
+    Ok(value
+        .pointer("/message/content")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string())
+}
+
+/// OpenAI-compatible 非流式补全：`POST /chat/completions`（stream:false）。
+async fn complete_openai_compatible<R: Runtime>(
+    _app: &AppHandle<R>,
+    request: &AiChatRequest,
+    provider: &AiProviderConfig,
+) -> Result<String, AppError> {
+    let base_url = provider.base_url.trim_end_matches('/');
+    let url = format!("{base_url}/chat/completions");
+    let mut body = serde_json::json!({
+        "model": request.model_id,
+        "messages": messages_to_json(&request.messages),
+        "stream": false,
+    });
+    if let Some(temp) = provider.advanced.temperature {
+        body["temperature"] = serde_json::json!(temp);
+    }
+    if let Some(max_tokens) = provider.advanced.max_tokens {
+        body["max_tokens"] = serde_json::json!(max_tokens);
+    }
+
+    let client = ai_http_client()?;
+    let mut req = client.post(&url).timeout(CHAT_HTTP_TIMEOUT).json(&body);
+    if let Some(key) = provider
+        .api_key_ref
+        .as_deref()
+        .map(str::trim)
+        .filter(|k| !k.is_empty())
+    {
+        req = req.bearer_auth(key);
+    }
+    let response = req
+        .send()
+        .await
+        .map_err(|error| AppError::Network(format!("补全请求失败: {error}")))?;
+
+    let status = response.status();
+    if !status.is_success() {
+        let detail = response.text().await.unwrap_or_default();
+        return Err(AppError::Network(format!(
+            "补全 HTTP 错误: {status} {}",
+            detail.chars().take(200).collect::<String>()
+        )));
+    }
+
+    let value: serde_json::Value = response
+        .json()
+        .await
+        .map_err(|error| AppError::Validation(format!("补全响应解析失败: {error}")))?;
+    Ok(value
+        .pointer("/choices/0/message/content")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string())
+}
+
 /// `ai_cancel_chat`：取消进行中的流式请求。幂等：不存在的 requestId 返回 false。
 #[tauri::command]
 pub fn ai_cancel_chat<R: Runtime>(

@@ -369,3 +369,9 @@ html.dark .hljs {
     break-inside: avoid;
   }
 }
+
+/* ── AI ghost text 代码补全（步骤 18） ─────────────────────── */
+.ai-ghost-text {
+  opacity: 0.45;
+  pointer-events: none;
+}
