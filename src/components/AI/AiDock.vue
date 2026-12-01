@@ -7,6 +7,7 @@ import { useAiConfigStore } from '../../stores/aiConfig';
 import { useAiSession } from '../../composables/useAiSession';
 import type { AppEditorExpose } from '../../composables/useAppEditorState';
 import type { AiChatMessage } from '../../services/tauri/ai';
+import { writeText } from '../../services/tauri/clipboard';
 
 const props = defineProps<{
   editorRef: AppEditorExpose | null;
@@ -558,10 +559,11 @@ async function copyMessage(message: { id: string; content: string }) {
     return;
   }
   try {
-    await navigator.clipboard.writeText(text);
+    // Tauri 插件优先，非 Tauri 环境内部回退到 Web Clipboard API。
+    await writeText(text);
   } catch (error) {
     console.error('[AiDock] 复制失败:', error);
-    sessionError.value = '复制失败，请手动选择文本复制。';
+    sessionError.value = '复制失败，请手动选择文本复制（可直接在对话内容上拖选）。';
     return;
   }
   copiedMessageId.value = message.id;
@@ -1057,8 +1059,10 @@ defineExpose({ runFeature });
   opacity: 0.55;
 }
 
-/* 拖动中全局反馈：文本不可选、光标保持横向调整。 */
-.ai-dock--resizing {
+/* 拖动中全局反馈：文本不可选、光标保持横向调整。
+ * 需同时覆盖面板（面板自身声明了 user-select: text 以支持复制）。 */
+.ai-dock--resizing,
+.ai-dock--resizing .ai-dock-panel {
   user-select: none;
 }
 
@@ -1103,6 +1107,14 @@ defineExpose({ runFeature });
   background-color: var(--modal-bg);
   color: var(--text-color);
   box-shadow: var(--modal-shadow);
+  /* 应用根节点是 select-none（桌面应用防误选），此处恢复可选中，
+   * 让对话内容能像普通文本一样鼠标拖选并复制。 */
+  user-select: text;
+}
+
+/* 按钮标签不参与文本选择（双击按钮不应选中文字）。 */
+.ai-dock-panel button {
+  user-select: none;
 }
 
 .ai-dock-header {

@@ -442,13 +442,20 @@ export function serializeMarkdown(doc: PMNode): string {
   return serializeWithMap(doc).markdown;
 }
 
+/** 表格结构节点类型：选区落在表格内部时，片段里可能是孤立的行或单元格，
+ *  缺少外层 table，需要包回表格才能序列化。 */
+const TABLE_ROW_TYPES = new Set(['tableRow']);
+const TABLE_CELL_TYPES = new Set(['tableHeader', 'tableCell']);
+
 /** 序列化文档片段（Slice/Fragment）为 Markdown。
  *  用于选区引用（AI @ 引用、复制选区等）：doc.slice(from, to) 得到的片段
  *  按块逐个渲染，块间以空行分隔。
  *
- *  注意：选区落在段落内部时，片段里是「裸行内节点」（text 等），并不带
- *  外层 paragraph。这类内容必须包回一个临时 paragraph 再渲染，否则
- *  renderNode 无法处理行内节点、会产出空串（导致 @ 引用误判为「没有选中内容」）。
+ *  doc.slice() 得到的片段可能缺少外层容器，直接 renderNode 会产出空串
+ *  （导致 @ 引用误判为「没有选中内容」）。这里针对三种情况补齐上下文：
+ *  1. 裸行内节点（选区落在段落内部）→ 包回临时 paragraph；
+ *  2. 孤立表格行/单元格（选区落在表格内部）→ 包回临时 table；
+ *  3. 其他孤立块（如列表项）→ 按文本兜底，保证内容不丢。
  *  位置映射不参与（片段无全局文档位置）。 */
 export function serializeFragment(fragment: PMFragment): string {
   const children: PMNode[] = [];
@@ -458,7 +465,23 @@ export function serializeFragment(fragment: PMFragment): string {
 
   const state = new MarkdownSerializerState();
   let inlineBuffer: PMNode[] = [];
+  let tableBuffer: PMNode[] = [];
   let renderedBlocks = 0;
+
+  /** 渲染一个块（负责块间空行与计数）。 */
+  const renderBlock = (node: PMNode) => {
+    if (renderedBlocks > 0) {
+      state.blankLine();
+    }
+    if (TABLE_ROW_TYPES.has(node.type.name) || TABLE_CELL_TYPES.has(node.type.name)) {
+      // 孤立表格结构：由调用方先攒进 tableBuffer，不会走到这里。
+      state.write(node.textContent);
+      state.flushClose();
+    } else {
+      state.renderNode(node);
+    }
+    renderedBlocks += 1;
+  };
 
   /** 把累积的行内节点包装成段落渲染出来。 */
   const flushInline = () => {
@@ -467,34 +490,73 @@ export function serializeFragment(fragment: PMFragment): string {
     }
     const pending = inlineBuffer;
     inlineBuffer = [];
-    if (renderedBlocks > 0) {
-      state.blankLine();
-    }
     const schema = pending[0].type.schema;
     const paragraph = schema.nodes.paragraph?.create(null, pending);
     if (paragraph) {
-      state.renderNode(paragraph);
+      renderBlock(paragraph);
     } else {
       // 极端兜底：schema 无 paragraph 时按纯文本输出。
+      if (renderedBlocks > 0) state.blankLine();
       state.write(pending.map((node) => node.textContent).join(''));
       state.flushClose();
+      renderedBlocks += 1;
     }
-    renderedBlocks += 1;
+  };
+
+  /** 把累积的孤立表格行/单元格包回临时 table 渲染。 */
+  const flushTable = () => {
+    if (tableBuffer.length === 0) {
+      return;
+    }
+    const pending = tableBuffer;
+    tableBuffer = [];
+    const schema = pending[0].type.schema;
+    const tableType = schema.nodes.table;
+
+    // 单元格无法直接构成表格，需先包成行；行则直接可用。
+    const rows: PMNode[] = pending.map((node) => {
+      if (TABLE_CELL_TYPES.has(node.type.name)) {
+        const rowType = schema.nodes.tableRow;
+        return rowType ? rowType.create(null, node) : node;
+      }
+      return node;
+    });
+    const table = tableType?.create(null, rows);
+    if (table) {
+      renderBlock(table);
+      return;
+    }
+    // schema 无 table：逐行按文本输出，至少不丢内容。
+    for (const row of pending) {
+      const cells: string[] = [];
+      row.forEach((cell) => cells.push(cell.textContent.trim()));
+      if (cells.length === 0) {
+        cells.push(row.textContent.trim());
+      }
+      if (renderedBlocks > 0) state.blankLine();
+      state.write(cells.filter(Boolean).join(' | '));
+      state.flushClose();
+      renderedBlocks += 1;
+    }
   };
 
   for (const child of children) {
     if (child.isInline) {
+      flushTable();
       inlineBuffer.push(child);
       continue;
     }
-    flushInline();
-    if (renderedBlocks > 0) {
-      state.blankLine();
+    if (TABLE_ROW_TYPES.has(child.type.name) || TABLE_CELL_TYPES.has(child.type.name)) {
+      flushInline();
+      tableBuffer.push(child);
+      continue;
     }
-    state.renderNode(child);
-    renderedBlocks += 1;
+    flushInline();
+    flushTable();
+    renderBlock(child);
   }
   flushInline();
+  flushTable();
 
   state.flushClose();
   return state.output.replace(/\n*$/, '\n');

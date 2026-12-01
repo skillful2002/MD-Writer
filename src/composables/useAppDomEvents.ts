@@ -3,7 +3,7 @@ import { onMounted, onUnmounted } from 'vue';
 import type { CommandDefinition } from '../commands/registry';
 
 export interface AppDomEditorApi {
-  getEditorView?: () => { hasFocus: () => boolean } | null;
+  getEditorView?: () => { hasFocus: () => boolean; dom?: HTMLElement } | null;
   getSelectionMarkdown?: () => string;
 }
 
@@ -25,6 +25,23 @@ export interface AppDomEventsOptions {
 }
 
 export function useAppDomEvents(options: AppDomEventsOptions) {
+  /** 当前 DOM 选区是否位于编辑器内部（用于排除在 AI 面板等区域拖选后复制）。 */
+  function isSelectionInsideEditor(view: { dom?: HTMLElement }): boolean {
+    const dom = view.dom;
+    if (!dom) {
+      return false;
+    }
+    const selection = document.getSelection();
+    if (!selection || selection.rangeCount === 0) {
+      return false;
+    }
+    const { anchorNode, focusNode } = selection;
+    if (!anchorNode || !focusNode) {
+      return false;
+    }
+    return dom.contains(anchorNode) && dom.contains(focusNode);
+  }
+
   function onCopy(event: ClipboardEvent) {
     if (
       !options.editorRef.value ||
@@ -36,6 +53,10 @@ export function useAppDomEvents(options: AppDomEventsOptions) {
 
     const view = options.editorRef.value.getEditorView?.();
     if (!view || !view.hasFocus()) return;
+    // hasFocus 可能滞后；且 getSelectionMarkdown 会在失焦时回退到记忆选区，
+    // 因此必须确认实际 DOM 选区在编辑器内，才接管复制。
+    // 否则在 AI 对话面板里拖选文字复制会被错误替换成旧的编辑器选区内容。
+    if (!isSelectionInsideEditor(view)) return;
     const markdown = options.editorRef.value.getSelectionMarkdown?.() || '';
     if (!markdown) return;
     event.clipboardData?.setData('text/plain', markdown);
