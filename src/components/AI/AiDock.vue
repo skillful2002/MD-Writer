@@ -17,6 +17,11 @@ const session = useAiSession();
 
 const isExpanded = ref(false);
 const instruction = ref('');
+// Dock 宽度（px）：左缘拖动调整，右缘贴窗口右边。本地状态即可（不持久化，
+// 每次打开回到默认宽度，避免拖太窄下次打不开）。
+const dockWidth = ref(380);
+/** 左右拖动调整宽度：拖动条状态。 */
+const isResizing = ref(false);
 const streamingSessionId = ref<string | null>(null);
 const streamingMessageId = ref<string | null>(null);
 const messageAreaRef = ref<HTMLElement | null>(null);
@@ -220,6 +225,33 @@ async function acceptLatest() {
   session.acceptMessage(sessionState.id, latest.id);
 }
 
+// ── 左右拖动调整宽度（右缘贴窗口右边，向左拖变宽） ─────────────
+const DOCK_WIDTH_MIN = 300;
+const DOCK_WIDTH_MAX_RATIO = 0.9; // 不超过窗口宽度 90%
+
+function clampDockWidth(width: number): number {
+  const max = Math.round(window.innerWidth * DOCK_WIDTH_MAX_RATIO);
+  return Math.min(Math.max(Math.round(width), DOCK_WIDTH_MIN), max);
+}
+
+function onResizeStart(event: PointerEvent) {
+  event.preventDefault();
+  isResizing.value = true;
+  const startX = event.clientX;
+  const startWidth = dockWidth.value;
+  const onMove = (moveEvent: PointerEvent) => {
+    // 向左拖（clientX 变小）= 变宽
+    dockWidth.value = clampDockWidth(startWidth + (startX - moveEvent.clientX));
+  };
+  const onUp = () => {
+    isResizing.value = false;
+    window.removeEventListener('pointermove', onMove);
+    window.removeEventListener('pointerup', onUp);
+  };
+  window.addEventListener('pointermove', onMove);
+  window.addEventListener('pointerup', onUp);
+}
+
 async function scrollToBottom() {
   await nextTick();
   if (messageAreaRef.value) {
@@ -310,7 +342,14 @@ defineExpose({ runFeature });
 </script>
 
 <template>
-  <div class="ai-dock" :class="{ 'ai-dock--expanded': isExpanded }">
+  <div class="ai-dock" :class="{ 'ai-dock--expanded': isExpanded, 'ai-dock--resizing': isResizing }">
+    <!-- 展开态：左缘拖动条（宽度调整，右缘贴窗口右边） -->
+    <div
+      v-if="isExpanded"
+      class="ai-dock-resizer"
+      title="拖动调整宽度"
+      @pointerdown="onResizeStart"
+    />
     <!-- 收起态：胶囊 -->
     <button
       v-if="!isExpanded"
@@ -347,12 +386,13 @@ defineExpose({ runFeature });
           <template v-for="message in visibleMessages" :key="message.id">
             <div class="ai-msg" :class="`ai-msg--${message.role}`">
               <!-- assistant：Markdown 渲染（流式中纯文本防抖动，完成后富文本） -->
-              <!-- eslint-disable-next-line vue/no-v-html -- 内容经 ai-markdown html:false 转义，无原始 HTML -->
+              <!-- eslint-disable vue/no-v-html -- 内容经 ai-markdown html:false 转义，无原始 HTML -->
               <div
                 v-if="message.role === 'assistant' && streamingMessageId !== message.id"
                 class="ai-msg-bubble ai-msg-markdown"
                 v-html="renderAiMessageMarkdown(message.content || '')"
               />
+              <!-- eslint-enable vue/no-v-html -->
               <!-- user / 流式中：纯文本 -->
               <div v-else class="ai-msg-bubble">
                 <template v-if="message.role === 'assistant' && streamingMessageId === message.id">
@@ -451,6 +491,30 @@ defineExpose({ runFeature });
   right: 0;
   bottom: 24px; /* 状态栏 h-6 = 24px */
   z-index: 60;
+  display: flex;
+  align-items: stretch;
+}
+
+/* 左缘拖动条：垂直细条，悬停加宽高亮。 */
+.ai-dock-resizer {
+  width: 6px;
+  cursor: ew-resize;
+  border-radius: 4px 0 0 4px;
+  background-color: transparent;
+  transition: background-color 0.15s;
+  flex-shrink: 0;
+  touch-action: none;
+}
+
+.ai-dock-resizer:hover,
+.ai-dock--resizing .ai-dock-resizer {
+  background-color: var(--primary-color);
+  opacity: 0.55;
+}
+
+/* 拖动中全局反馈：文本不可选、光标保持横向调整。 */
+.ai-dock--resizing {
+  user-select: none;
 }
 
 .ai-dock-pill {
@@ -479,8 +543,8 @@ defineExpose({ runFeature });
 }
 
 .ai-dock-panel {
-  width: 380px;
-  max-width: 90vw;
+  /* 宽度由拖动条调整（inline style 绑定 dockWidth）；上限在拖动时钳制。 */
+  width: v-bind('`${dockWidth}px`');
   /* 高度随内容自适应；下限 45vh、上限 85vh（计划 80–90% 区间）。 */
   min-height: 45vh;
   max-height: 85vh;
