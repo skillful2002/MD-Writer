@@ -222,7 +222,9 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_cli::init())
-        .plugin(tauri_plugin_store::Builder::default().build())
+        // plugin-store 已废弃：全部配置迁移至 ~/.md-writer/（Rust 命令管理）。
+        // 保留依赖直至 P2 收尾验证（见 AI-INTEGRATION-v2.md 步骤 21），
+        // 此处不再注册插件。
         .plugin(
             tauri_plugin_window_state::Builder::default()
                 .with_state_flags(
