@@ -5,6 +5,7 @@ import { describeDroppedResources, sanitizeMarkdownForAi } from '../../utils/ai-
 import { useAiStore } from '../../stores/ai';
 import { useAiConfigStore } from '../../stores/aiConfig';
 import { useAiSession } from '../../composables/useAiSession';
+import { useAiModelCatalog } from '../../composables/useAiModelCatalog';
 import type { AppEditorExpose } from '../../composables/useAppEditorState';
 import type { AiChatMessage, AiMessageDto } from '../../services/tauri/ai';
 import { writeText } from '../../services/tauri/clipboard';
@@ -368,25 +369,23 @@ const dockProviders = computed(() => aiConfigStore.config.providers.filter((p) =
 /** 当前生效的 Provider（用户设为默认的那个；否则第一个可用项）。 */
 const activeProvider = computed(() => aiConfigStore.activeProvider);
 const activeProviderId = computed(() => activeProvider.value?.id ?? '');
-/** 当前 Provider 的候选模型（来自 model-cache，可由「刷新」按钮更新）。 */
-const dockModels = ref<Array<{ id: string; displayName: string }>>([]);
-const isLoadingDockModels = ref(false);
-/** 模型切换的结果提示 / 错误（与发送链路错误分开显示）。 */
-const modelSwitchMessage = ref<string | null>(null);
+/** 模型目录：先命中 model-cache 立即渲染，再后台同步远端（只在有变化时更新）。 */
+const modelCatalog = useAiModelCatalog();
+/** 模型下拉数据源（Provider 提供的全部模型，不是只有缺省模型）。 */
+const dockModels = modelCatalog.models;
+const modelSwitchMessage = modelCatalog.message;
 
-/** 读取某 Provider 的缓存模型列表（不发起网络请求）。 */
-async function loadDockModels(providerId: string) {
-  dockModels.value = [];
-  if (!providerId) {
-    return;
-  }
-  try {
-    const { aiGetCachedModels } = await import('../../services/tauri/ai');
-    dockModels.value = await aiGetCachedModels(providerId);
-  } catch {
-    // 缓存缺失视为「还没拉取过」，用户可点刷新按钮。
-  }
-}
+/** 收起 / 切 Provider 时都重新加载一遍模型目录。 */
+watch(
+  () => [isExpanded.value, activeProviderId.value] as const,
+  async ([expanded, _providerId]) => {
+    if (!expanded) {
+      return;
+    }
+    await modelCatalog.load(activeProvider.value);
+  },
+  { immediate: true },
+);
 
 /** 切换默认 Provider（写入 global.defaultProviderId 并立即落盘）。 */
 async function onDockProviderChange(event: Event) {
@@ -406,7 +405,7 @@ async function onDockProviderChange(event: Event) {
       ? `默认 Provider 已切换为「${provider.name}」`
       : `默认 Provider 已切换为「${provider.name}」，请先选择模型`,
   );
-  await loadDockModels(providerId);
+  await modelCatalog.load(provider);
 }
 
 /** 切换默认模型（写回该 Provider 的 defaultModelId 并立即落盘）。 */
@@ -425,29 +424,22 @@ async function onDockModelChange(event: Event) {
   await persistDockSwitch(`默认模型已更新为「${modelId}」，下一轮会话生效`);
 }
 
-/** 从远端重新拉取模型列表（并存缓存），必要时补上默认模型。 */
+/** ↻：强制重新同步模型列表（忽略节流，并给出可见结果）。
+ *  没有默认模型且列表非空时顺带补一个，省得用户再选一次。 */
 async function refreshDockModels() {
   const provider = activeProvider.value;
-  if (!provider || isLoadingDockModels.value) {
+  if (!provider || modelCatalog.isSyncing.value) {
     return;
   }
-  isLoadingDockModels.value = true;
-  modelSwitchMessage.value = null;
-  try {
-    const { aiListModels } = await import('../../services/tauri/ai');
-    dockModels.value = await aiListModels(provider.presetId, provider.baseUrl, provider.apiKeyRef);
-    if (!provider.defaultModelId?.trim() && dockModels.value[0]) {
-      aiConfigStore.updateProvider(provider.id, { defaultModelId: dockModels.value[0].id });
-      await persistDockSwitch(`已更新模型列表，默认模型设为「${dockModels.value[0].id}」`);
-    } else {
-      modelSwitchMessage.value = `已更新模型列表（${dockModels.value.length} 个）`;
+  await modelCatalog.load(provider, { force: true });
+  if (!provider.defaultModelId?.trim() && dockModels.value[0]) {
+    const modelId = dockModels.value[0].id;
+    aiConfigStore.updateProvider(provider.id, { defaultModelId: modelId });
+    const session = activeSession.value;
+    if (session && session.providerId === provider.id) {
+      aiStore.switchSessionProvider(session.id, provider.id, modelId);
     }
-  } catch (error) {
-    modelSwitchMessage.value = `拉取模型列表失败：${
-      error instanceof Error ? error.message : String(error)
-    }`;
-  } finally {
-    isLoadingDockModels.value = false;
+    await persistDockSwitch(`已更新模型列表，默认模型设为「${modelId}」`);
   }
 }
 
@@ -473,7 +465,6 @@ const dockModelOptions = computed(() => {
   }
   return options;
 });
-
 
 const sessionTotalTokens = computed(() => {
   const total = activeSession.value?.totalUsage.totalTokens ?? 0;
@@ -794,17 +785,6 @@ watch(
   },
 );
 
-/** 展开 Dock 或切换生效 Provider 时预载缓存模型，避免模型下拉为空。 */
-watch(
-  () => [isExpanded.value, activeProviderId.value] as const,
-  async ([expanded, providerId]) => {
-    if (expanded) {
-      await loadDockModels(providerId);
-    }
-  },
-  { immediate: true },
-);
-
 /** runFeature 的结果：成功返回启动的会话结果，失败返回具体原因。
  *  调用方据此给出准确提示，避免把所有失败都说成「未启用 Provider」。 */
 type FeatureOutcome =
@@ -1064,11 +1044,11 @@ defineExpose({ runFeature });
         <button
           class="ai-dock-switcher-refresh"
           type="button"
-          :disabled="isLoadingDockModels || aiStore.streaming || !activeProvider"
-          title="从远端重新拉取模型列表"
+          :disabled="modelCatalog.isSyncing.value || aiStore.streaming || !activeProvider"
+          title="从远端重新同步模型列表"
           @click="refreshDockModels"
         >
-          {{ isLoadingDockModels ? '…' : '↻' }}
+          {{ modelCatalog.isSyncing.value ? '…' : '↻' }}
         </button>
         <span v-if="modelSwitchMessage" class="ai-dock-switcher-hint">{{ modelSwitchMessage }}</span>
       </div>

@@ -88,7 +88,9 @@ async function fetchModels() {
   fetchModelsError.value = null;
   try {
     const { aiListModels, aiGetCachedModelsFetchedAt } = await import('../../services/tauri/ai');
+    // provider.id 作缓存键，presetId 决定协议与默认地址。
     fetchedModels.value = await aiListModels(
+      provider.id,
       provider.presetId,
       provider.baseUrl,
       provider.apiKeyRef,

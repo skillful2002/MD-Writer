@@ -201,14 +201,18 @@ export async function aiCheckConfig(): Promise<AiConfigCheckResult> {
   return invokeCommand<AiConfigCheckResult>(TAURI_COMMANDS.aiCheckConfig);
 }
 
-/** 模型发现（远程 Provider 需传 API Key，否则远端返回 401）。 */
+/** 模型发现（远程 Provider 需传 API Key，否则远端返回 401）。
+ *  `providerId` 是 Provider 实例 id（配置里的 providers[].id），
+ *  同时作为 model-cache 的缓存键；`presetId` 决定协议与默认地址。 */
 export async function aiListModels(
   providerId: string,
+  presetId?: string,
   baseUrl?: string,
   apiKey?: string,
 ): Promise<AiModelInfo[]> {
   return invokeCommand<AiModelInfo[]>(TAURI_COMMANDS.aiListModels, {
     providerId,
+    presetId,
     baseUrl,
     apiKey,
   });

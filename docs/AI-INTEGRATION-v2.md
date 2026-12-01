@@ -194,6 +194,8 @@ flowchart LR
 
 **配置期**：选预设 → 自动填充（均可改）→ 填 API Key（远程）→ 「获取模型列表」按 `baseUrl` 调 `ai_list_models`（Ollama `GET /api/tags`，OpenAI-compatible `GET /v1/models`）→ 展示列表并写 `model-cache.json` → 选定 `defaultModelId` → 失败保留旧缓存、未成功过则提示手动输入模型 ID。
 
+**缓存键约定**：`ai_list_models` 的 `providerId` 是 **Provider 实例 id**（`providers[].id`），同时作为 `model-cache.json` 的键；协议与默认地址由独立的 `presetId` 决定（缺省回退到 `providerId`，兼容旧调用）。运行时 `ai_get_cached_models` 用同一 `providerId` 读回，配置期与运行时的列表因此互通。
+
 **运行时**：切换 Provider 立即显示缓存列表，后台异步拉取更新（stale-while-revalidate）；刷新失败保留旧缓存并轻量提示，不阻塞使用。
 
 ### 7.3 数据结构
@@ -255,7 +257,7 @@ type AiStreamEvent =
 
 ### 8.2 AI Dock（同 v1.6）
 
-固定右下角、默认收起为胶囊 + token 徽标；展开宽 360–420px、高 ≤70vh、不可拖拽；标题栏下方一行「Provider / 模型」切换条（切换即写回默认配置，`↻` 重新拉取模型列表）；上下文 chip（含预估 token）；流式回复 + 过程时间线；每轮底部 `采纳此版` / `继续修改` / `对比上一版` / `放弃`；历史轮次折叠、两轮 Diff；输入区快捷命令 + 发送 + 停止；底部会话累计 token 条。
+固定右下角、默认收起为胶囊 + token 徽标；展开宽 360–420px、高 ≤70vh、不可拖拽；标题栏下方一行「Provider / 模型」切换条（切换即写回默认配置；模型下拉列出 Provider 提供的**全部**模型，先命中 `model-cache` 立即渲染、再后台同步，仅在列表变化时更新，`↻` 强制重同步）；上下文 chip（含预估 token）；流式回复 + 过程时间线；每轮底部 `采纳此版` / `继续修改` / `对比上一版` / `放弃`；历史轮次折叠、两轮 Diff；输入区快捷命令 + 发送 + 停止；底部会话累计 token 条。
 
 ### 8.3 各功能入口与结果
 

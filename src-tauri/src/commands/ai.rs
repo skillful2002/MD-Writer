@@ -1487,19 +1487,34 @@ pub fn ai_check_config() -> Result<AiConfigCheckResult, AppError> {
 /// `ai_list_models`：模型发现（配置期可传 apiKey，避免 401）。
 /// - Ollama 协议：`GET {base_url}/api/tags`（无需 Key），解析 `models[].name`
 /// - OpenAI-compatible：`GET {base_url}/models`（Bearer Key），解析 `data[].id`
-/// 成功后写 `model-cache.json`（缓存初值，供运行时 stale-while-revalidate 复用）。
+///
+/// `provider_id` 是 **Provider 实例 id**（`ai-config.json` 里 providers[].id），
+/// 同时作为缓存键——运行时按同一 id 读缓存（`ai_get_cached_models`）。
+/// `preset_id` 决定协议与默认地址，可省略（省略时把 provider_id 当预设 id，
+/// 兼容早期调用）；显式传入才能区分「两个同预设的不同 Provider」各自的缓存。
 #[tauri::command]
 pub async fn ai_list_models(
     provider_id: String,
+    preset_id: Option<String>,
     base_url: Option<String>,
     api_key: Option<String>,
 ) -> Result<Vec<AiModelInfo>, AppError> {
-    ai_list_models_with_key(provider_id, base_url, api_key).await
+    ai_list_models_with_key(provider_id, preset_id, base_url, api_key).await
+}
+
+/// 决定用哪个预设：显式 `presetId` 优先；缺省时回退到 `providerId`
+/// （兼容把预设 id 当 provider id 传的旧调用）。
+fn resolve_preset_key<'a>(provider_id: &'a str, preset_id: Option<&'a str>) -> &'a str {
+    preset_id
+        .map(str::trim)
+        .filter(|key| !key.is_empty())
+        .unwrap_or(provider_id)
 }
 
 /// 模型发现核心逻辑（带可选 Key），供命令与配置期（传入已保存的 Key）共用。
 pub async fn ai_list_models_with_key(
     provider_id: String,
+    preset_id: Option<String>,
     base_url: Option<String>,
     api_key: Option<String>,
 ) -> Result<Vec<AiModelInfo>, AppError> {
@@ -1507,8 +1522,9 @@ pub async fn ai_list_models_with_key(
         return Err(AppError::validation("providerId 不能为空"));
     }
 
-    let preset = find_preset(&provider_id)
-        .ok_or_else(|| AppError::validation(format!("未知 Provider 预设: {provider_id}")))?;
+    let preset_key = resolve_preset_key(&provider_id, preset_id.as_deref());
+    let preset = find_preset(preset_key)
+        .ok_or_else(|| AppError::validation(format!("未知 Provider 预设: {preset_key}")))?;
 
     let base_url = base_url
         .filter(|url| !url.trim().is_empty())
@@ -1528,6 +1544,7 @@ pub async fn ai_list_models_with_key(
         }
     };
 
+    // 缓存键必须是 Provider 实例 id，运行时（Dock / 设置面板）按同一键读回。
     write_model_cache(&provider_id, &models)?;
     Ok(models)
 }
@@ -1701,8 +1718,8 @@ mod tests {
     use super::{
         ai_config_path, ai_provider_presets, ai_run_tool, chat_openai_compatible,
         find_sse_frame_end, list_openai_compatible_models, list_ollama_models,
-        normalize_default_provider, validate_ai_config, validate_provider, AiActiveRequests,
-        AiModelCache, AiModelCacheEntry,
+        normalize_default_provider, resolve_preset_key, validate_ai_config, validate_provider,
+        AiActiveRequests, AiModelCache, AiModelCacheEntry,
     };
     use crate::error::AppError;
     use crate::models::{
@@ -2079,6 +2096,20 @@ mod tests {
         config.global.default_provider_id = Some("p1".to_string());
         normalize_default_provider(&mut config);
         assert_eq!(config.global.default_provider_id.as_deref(), Some("p1"));
+    }
+
+    #[test]
+    fn resolve_preset_key_prefers_explicit_preset_id() {
+        // 显式 presetId（Provider 实例 id 与预设 id 不同）→ 用预设 id。
+        assert_eq!(
+            resolve_preset_key("deepseek-1-1733000000", Some("deepseek")),
+            "deepseek"
+        );
+        // 缺省 / 空白 → 回退到 providerId（兼容旧调用）。
+        assert_eq!(resolve_preset_key("ollama", None), "ollama");
+        assert_eq!(resolve_preset_key("ollama", Some("   ")), "ollama");
+        // 首尾空白会被 trim。
+        assert_eq!(resolve_preset_key("x", Some("  ollama  ")), "ollama");
     }
 
     #[test]

@@ -158,17 +158,19 @@ describe('tauri ai service', () => {
     expect(mocks.invokeCommand).toHaveBeenCalledWith(TAURI_COMMANDS.aiCheckConfig);
   });
 
-  it('lists models through ai_list_models (with optional api key)', async () => {
+  it('lists models through ai_list_models (provider id is the cache key)', async () => {
     const models = [{ id: 'llama3', displayName: 'Llama 3' }];
     mocks.invokeCommand.mockResolvedValueOnce(models);
 
     const { aiListModels } = await import('../ai');
 
+    // providerId 是 Provider 实例 id（缓存键），presetId 决定协议与默认地址。
     await expect(
-      aiListModels('deepseek', 'https://api.deepseek.com/v1', 'sk-test'),
+      aiListModels('deepseek-1-1733', 'deepseek', 'https://api.deepseek.com/v1', 'sk-test'),
     ).resolves.toBe(models);
     expect(mocks.invokeCommand).toHaveBeenCalledWith(TAURI_COMMANDS.aiListModels, {
-      providerId: 'deepseek',
+      providerId: 'deepseek-1-1733',
+      presetId: 'deepseek',
       baseUrl: 'https://api.deepseek.com/v1',
       apiKey: 'sk-test',
     });
