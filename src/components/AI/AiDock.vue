@@ -9,6 +9,8 @@ import type { AiChatMessage } from '../../services/tauri/ai';
 
 const props = defineProps<{
   editorRef: AppEditorExpose | null;
+  /** 当前工作区根路径（ai.audit 扫描用；未打开为 null）。 */
+  workspaceRoot?: string | null;
 }>();
 
 const aiStore = useAiStore();
@@ -22,6 +24,11 @@ const instruction = ref('');
 const dockWidth = ref(380);
 /** 左右拖动调整宽度：拖动条状态。 */
 const isResizing = ref(false);
+// 工作区整理（ai.audit）状态
+const isAuditing = ref(false);
+const auditIssues = ref<Array<{ kind: string; message: string; detail?: string }>>([]);
+/** 当前工作区根路径（props 注入）。 */
+const workspaceRootPath = computed(() => props.workspaceRoot ?? null);
 const streamingSessionId = ref<string | null>(null);
 const streamingMessageId = ref<string | null>(null);
 const messageAreaRef = ref<HTMLElement | null>(null);
@@ -274,6 +281,12 @@ async function runFeature(commandId: string) {
   isExpanded.value = true;
   await ensureConfigLoaded();
 
+  // 工作区整理（ai.audit）：只读扫描 + 逐项确认清单（不走 AI 会话）。
+  if (commandId === 'ai.audit') {
+    await runWorkspaceAudit();
+    return;
+  }
+
   const selection = props.editorRef?.getSelectionMarkdown?.() ?? '';
   const document = props.editorRef?.getContent?.() ?? '';
 
@@ -335,6 +348,51 @@ async function runFeature(commandId: string) {
   streamingMessageId.value = null;
   if (result) {
     await scrollToBottom();
+  }
+}
+
+/** 工作区整理：只读扫描（ai_run_tool workspace.audit）+ 逐项确认清单。
+ *  不静默应用任何修改——问题清单展示后由用户逐项处理。 */
+async function runWorkspaceAudit() {
+  const { aiRunTool } = await import('../../services/tauri/ai');
+  try {
+    isAuditing.value = true;
+    auditIssues.value = [];
+    // 当前工作区根目录：从文件树 store 获取（App 级注入），此处经 Pinia。
+    const rootPath = workspaceRootPath.value;
+    if (!rootPath) {
+      auditIssues.value = [
+        { kind: 'info', message: '未打开工作区文件夹，无法扫描。请先打开一个文件夹。' },
+      ];
+      return;
+    }
+    const result = await aiRunTool({ tool: 'workspace.audit', args: { rootPath } });
+    const issues: Array<{ kind: string; message: string; detail?: string }> = [];
+    const payload = result.payload as {
+      duplicateStems?: Array<{ stem: string; paths: string[] }>;
+      missingImages?: Array<{ doc: string; reference: string }>;
+    } | undefined;
+    for (const dup of payload?.duplicateStems ?? []) {
+      issues.push({
+        kind: 'duplicate',
+        message: `重复文件名「${dup.stem}」存在于 ${dup.paths.length} 个位置`,
+        detail: dup.paths.join('\n'),
+      });
+    }
+    for (const miss of payload?.missingImages ?? []) {
+      issues.push({
+        kind: 'missingImage',
+        message: `缺失图片引用：${miss.reference}（引用于 ${miss.doc}）`,
+        detail: miss.doc,
+      });
+    }
+    auditIssues.value = issues.length > 0 ? issues : [{ kind: 'ok', message: '扫描完成，未发现问题。' }];
+  } catch (error) {
+    auditIssues.value = [
+      { kind: 'error', message: error instanceof Error ? error.message : String(error) },
+    ];
+  } finally {
+    isAuditing.value = false;
   }
 }
 
@@ -446,6 +504,25 @@ defineExpose({ runFeature });
           采纳此版
         </button>
         <button class="ai-dock-btn" type="button" @click="discard">放弃本轮</button>
+      </div>
+
+      <!-- 工作区整理结果清单（逐项确认，不静默应用） -->
+      <div v-if="isAuditing || auditIssues.length > 0" class="ai-audit-panel">
+        <div class="ai-audit-header">
+          <span>🧹 工作区整理{{ isAuditing ? '（扫描中…）' : `（${auditIssues.length} 项）` }}</span>
+          <button class="ai-msg-action-btn" type="button" @click="auditIssues = []">关闭</button>
+        </div>
+        <div v-for="(issue, index) in auditIssues" :key="index" class="ai-audit-item">
+          <span
+            class="ai-audit-kind"
+            :class="`ai-audit-kind--${issue.kind}`"
+          >{{ issue.kind === 'duplicate' ? '重名' : issue.kind === 'missingImage' ? '缺图' : issue.kind === 'ok' ? '✓' : issue.kind === 'info' ? 'ℹ' : '⚠' }}</span>
+          <div class="ai-audit-body">
+            <div class="ai-audit-message">{{ issue.message }}</div>
+            <div v-if="issue.detail" class="ai-audit-detail">{{ issue.detail }}</div>
+          </div>
+        </div>
+        <p class="ai-audit-note">整理建议仅作提示；修改需你在编辑器中手动完成，AI 不会静默改动文件。</p>
       </div>
 
       <div class="ai-dock-input">
@@ -870,5 +947,69 @@ defineExpose({ runFeature });
   font-size: 11px;
   opacity: 0.65;
   border-top: 1px solid var(--border-color);
+}
+
+/* 工作区整理清单 */
+.ai-audit-panel {
+  border-top: 1px solid var(--border-color);
+  max-height: 40%;
+  overflow-y: auto;
+  padding: 8px 12px;
+}
+
+.ai-audit-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+
+.ai-audit-item {
+  display: flex;
+  gap: 8px;
+  padding: 4px 0;
+  border-bottom: 1px dashed var(--border-color);
+}
+
+.ai-audit-kind {
+  flex-shrink: 0;
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--border-color);
+  height: fit-content;
+}
+
+.ai-audit-kind--duplicate {
+  border-color: #f59e0b;
+}
+
+.ai-audit-kind--missingImage {
+  border-color: #ef4444;
+}
+
+.ai-audit-kind--ok {
+  border-color: #22c55e;
+}
+
+.ai-audit-message {
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.ai-audit-detail {
+  font-size: 10px;
+  opacity: 0.6;
+  white-space: pre-wrap;
+  word-break: break-all;
+  margin-top: 2px;
+}
+
+.ai-audit-note {
+  font-size: 10px;
+  opacity: 0.55;
+  margin-top: 6px;
 }
 </style>

@@ -94,6 +94,7 @@ export function useCommandDispatcher(options: CommandDispatcherOptions) {
       case 'ai.outline':
       case 'ai.rewrite':
       case 'ai.dock':
+      case 'ai.audit':
         await options.runAiCommand(commandId);
         return true;
       case 'file.new':

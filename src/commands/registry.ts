@@ -553,6 +553,15 @@ export const COMMANDS: CommandDefinition[] = [
     group: 'ai',
     palette: true,
   },
+  {
+    id: 'ai.audit',
+    title: 'AI 整理工作区',
+    description: '扫描重复文件名与缺失图片引用，逐项确认处理',
+    icon: '🧹',
+    scope: 'app',
+    group: 'ai',
+    palette: true,
+  },
 ];
 
 export const COMMAND_LOOKUP = new Map(COMMANDS.map((command) => [command.id, command]));

@@ -512,7 +512,12 @@ onUnmounted(() => {
     <SettingsModal />
 
     <!-- AI Dock（右下角，默认收起为胶囊） -->
-    <AiDock v-if="activeViewMode === 'editor' && !isSourceMode" ref="aiDockRef" :editor-ref="editorRef" />
+    <AiDock
+      v-if="activeViewMode === 'editor' && !isSourceMode"
+      ref="aiDockRef"
+      :editor-ref="editorRef"
+      :workspace-root="rootFolder"
+    />
 
     <ShortcutsModal :visible="isShortcutsModalOpen" @close="isShortcutsModalOpen = false" />
 

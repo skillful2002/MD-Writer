@@ -73,7 +73,7 @@ describe('command registry', () => {
 });
 
 describe('ai command registry', () => {
-  const AI_COMMAND_IDS = ['ai.summarize', 'ai.translate', 'ai.outline', 'ai.rewrite', 'ai.dock'];
+  const AI_COMMAND_IDS = ['ai.summarize', 'ai.translate', 'ai.outline', 'ai.rewrite', 'ai.dock', 'ai.audit'];
 
   it('registers all ai.* commands with palette visibility', () => {
     for (const id of AI_COMMAND_IDS) {
