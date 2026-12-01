@@ -1004,7 +1004,7 @@ defineExpose({ runFeature });
           新建会话
         </button>
         <button class="ai-dock-collapse" type="button" title="收起" @click="isExpanded = false">
-          ⌄
+          <span class="ai-dock-collapse-icon">⌄</span>
         </button>
       </div>
 
@@ -1373,12 +1373,12 @@ defineExpose({ runFeature });
   white-space: nowrap;
 }
 
-/* 标题栏「新建会话」：位于标题行右侧、收起按钮之前。
-   margin-left:auto 把「新建会话 + 收起」这一组推到标题栏右端
-   （有会话文案时该文案 flex:1 已占满，这里是暂无会话时的兜底）。 */
+/* 标题栏「新建会话」：紧跟在「AI 助手」标题之后（保持原位置）。
+   有会话文案时中间的 .ai-dock-model 以 flex:1 占满剩余空间，
+   把「新建会话 + 收起」这一组推到右侧；暂无会话文案时由收起按钮自身的
+   margin-left:auto 把收起按钮推到最右。 */
 .ai-dock-header-btn {
   flex-shrink: 0;
-  margin-left: auto;
   padding: 2px 8px;
   border: 1px solid var(--border-color);
   border-radius: 6px;
@@ -1398,10 +1398,13 @@ defineExpose({ runFeature });
   cursor: not-allowed;
 }
 
-/* 收起按钮：固定在标题栏右端，与标题栏垂直居中对齐；
-   用定宽定高的方形热区而非行内 padding，保证点击区域够大且不随字号抖动。 */
+/* 收起按钮：固定在标题栏最右端，与标题栏垂直居中对齐；
+   用定宽定高的方形热区而非行内 padding，保证点击区域够大且不随字号抖动。
+   margin-left:auto 在暂无会话文案（没有 flex:1 的 .ai-dock-model）时
+   把本按钮单独推到最右；有会话文案时该文案已占满，此 margin 为 0。 */
 .ai-dock-collapse {
   flex-shrink: 0;
+  margin-left: auto;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1420,6 +1423,12 @@ defineExpose({ runFeature });
 
 .ai-dock-collapse:hover {
   background-color: var(--bg-secondary);
+}
+
+/* 箭头字形本身的视觉中心线略偏下，单独上移 2px 校准；边框/热区不动。 */
+.ai-dock-collapse-icon {
+  display: inline-block;
+  transform: translateY(-2px);
 }
 
 /* 默认 Provider / 模型切换条：标题栏下方一行。两个下拉各占一半可用宽度
