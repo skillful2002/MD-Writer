@@ -1373,9 +1373,12 @@ defineExpose({ runFeature });
   white-space: nowrap;
 }
 
-/* 标题栏「新建会话」：位于标题行右侧、收起按钮之前。 */
+/* 标题栏「新建会话」：位于标题行右侧、收起按钮之前。
+   margin-left:auto 把「新建会话 + 收起」这一组推到标题栏右端
+   （有会话文案时该文案 flex:1 已占满，这里是暂无会话时的兜底）。 */
 .ai-dock-header-btn {
   flex-shrink: 0;
+  margin-left: auto;
   padding: 2px 8px;
   border: 1px solid var(--border-color);
   border-radius: 6px;
@@ -1395,13 +1398,28 @@ defineExpose({ runFeature });
   cursor: not-allowed;
 }
 
+/* 收起按钮：固定在标题栏右端，与标题栏垂直居中对齐；
+   用定宽定高的方形热区而非行内 padding，保证点击区域够大且不随字号抖动。 */
 .ai-dock-collapse {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
   border: none;
-  cursor: pointer;
-  font-size: 14px;
-  padding: 2px 8px;
+  border-radius: 6px;
   background-color: transparent;
   color: var(--text-color);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color 0.15s;
+}
+
+.ai-dock-collapse:hover {
+  background-color: var(--bg-secondary);
 }
 
 /* 默认 Provider / 模型切换条：标题栏下方一行。两个下拉各占一半可用宽度
