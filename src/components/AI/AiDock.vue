@@ -6,7 +6,7 @@ import { useAiStore } from '../../stores/ai';
 import { useAiConfigStore } from '../../stores/aiConfig';
 import { useAiSession } from '../../composables/useAiSession';
 import type { AppEditorExpose } from '../../composables/useAppEditorState';
-import type { AiChatMessage } from '../../services/tauri/ai';
+import type { AiChatMessage, AiMessageDto } from '../../services/tauri/ai';
 import { writeText } from '../../services/tauri/clipboard';
 
 const props = defineProps<{
@@ -281,6 +281,47 @@ function previousAssistantContent(messageId: string): string | null {
 
 function toggleDiff(messageId: string) {
   diffMessageId.value = diffMessageId.value === messageId ? null : messageId;
+}
+
+/** 是否处于「请求已发出、还没收到第一个字符」的等待态。
+ *  此时 assistant 消息内容为空，若直接渲染气泡就是一个空白框，
+ *  因此单独显示等待文案与呼吸点动画。 */
+function isAwaitingFirstToken(message: AiMessageDto): boolean {
+  return isLiveAssistantMessage(message) && !(message.content ?? '').trim();
+}
+
+/** 这条 assistant 消息是否是本次请求进行中的那条。
+ *  注意 streamingMessageId 要等第一个增量才拿到，请求刚发出时它还是 null，
+ *  所以再补一个兜底：请求进行中且这是活跃会话的最后一条消息，也算进行中，
+ *  否则首个 token 之前这条消息会被当成已完成，渲染成一个空白气泡。 */
+function isLiveAssistantMessage(message: AiMessageDto): boolean {
+  if (message.role !== 'assistant' || message.status !== 'streaming') {
+    return false;
+  }
+  if (streamingMessageId.value === message.id) {
+    return true;
+  }
+  if (!aiStore.streaming) {
+    return false;
+  }
+  const session = activeSession.value;
+  const lastMessage = session?.messages[session.messages.length - 1];
+  return lastMessage?.id === message.id;
+}
+
+/** 是否已经开始收到内容（决定显示光标还是等待态）。 */
+function isStreamingMessage(message: AiMessageDto): boolean {
+  return message.role === 'assistant' && streamingMessageId.value === message.id;
+}
+
+/** 是否走 Markdown 富文本气泡：已结束且有内容。
+ *  进行中的消息走纯文本防抖动；等待中/空回复走占位分支，都不渲染空白气泡。 */
+function shouldRenderMarkdown(message: AiMessageDto): boolean {
+  return (
+    message.role === 'assistant' &&
+    !isLiveAssistantMessage(message) &&
+    (message.content ?? '').trim() !== ''
+  );
 }
 
 /** 行级 Diff：按行对齐新旧文本，标 remove/add/same。 */
@@ -874,19 +915,42 @@ defineExpose({ runFeature });
           </button>
           <template v-for="message in visibleMessages" :key="message.id">
             <div class="ai-msg" :class="`ai-msg--${message.role}`">
-              <!-- assistant：Markdown 渲染（流式中纯文本防抖动，完成后富文本） -->
+              <!-- assistant：Markdown 渲染（流式中纯文本防抖动，完成后富文本）
+                   等待首个 token / 结束后仍为空的消息都不走这里，交下面分支处理，
+                   避免渲染出一个空白气泡。 -->
               <!-- eslint-disable vue/no-v-html -- 内容经 ai-markdown html:false 转义，无原始 HTML -->
               <div
-                v-if="message.role === 'assistant' && streamingMessageId !== message.id"
+                v-if="shouldRenderMarkdown(message)"
                 class="ai-msg-bubble ai-msg-markdown"
                 v-html="renderAiMessageMarkdown(message.content || '')"
               />
               <!-- eslint-enable vue/no-v-html -->
-              <!-- user / 流式中：纯文本 -->
+              <!-- user / 流式中 / 等待中：纯文本 -->
               <div v-else class="ai-msg-bubble">
-                <template v-if="message.role === 'assistant' && streamingMessageId === message.id">
+                <!-- 等待首个 token：显示占位文案 + 呼吸点，避免空白气泡 -->
+                <span
+                  v-if="isAwaitingFirstToken(message)"
+                  class="ai-waiting"
+                  role="status"
+                  aria-live="polite"
+                >
+                  <span class="ai-waiting-text">正在等待 AI 回复</span>
+                  <span class="ai-waiting-dots" aria-hidden="true">
+                    <span class="ai-waiting-dot"></span>
+                    <span class="ai-waiting-dot"></span>
+                    <span class="ai-waiting-dot"></span>
+                  </span>
+                </span>
+                <template v-else-if="isStreamingMessage(message)">
                   {{ message.content }}<span class="ai-cursor">▍</span>
                 </template>
+                <!-- 已结束却没有内容（例如中途取消）：不留空白气泡，给一句说明 -->
+                <span
+                  v-else-if="message.role === 'assistant' && !(message.content ?? '').trim()"
+                  class="ai-msg-placeholder"
+                >
+                  本轮没有返回内容
+                </span>
                 <template v-else>{{ message.content }}</template>
                 <span v-if="message.usage?.totalTokens" class="ai-msg-tokens">
                   {{ message.usage.estimated ? '~' : '' }}{{ message.usage.totalTokens }} tokens
@@ -916,8 +980,9 @@ defineExpose({ runFeature });
                   {{ line.text }}
                 </div>
               </div>
-              <!-- 每条消息的底部操作：用户消息仅复制；assistant 消息复制 + 插入。 -->
-              <div class="ai-msg-toolbar">
+              <!-- 每条消息的底部操作：用户消息仅复制；assistant 消息复制 + 插入。
+                   等待回复时没有内容可复制，先不显示，避免空操作。 -->
+              <div v-if="!isAwaitingFirstToken(message)" class="ai-msg-toolbar">
                 <button
                   class="ai-msg-tool"
                   type="button"
@@ -1454,6 +1519,77 @@ defineExpose({ runFeature });
 
 @keyframes ai-blink {
   50% { opacity: 0; }
+}
+
+/* 等待首个 token 的占位：文案 + 三点依次呼吸，提示「正在请求」而不是卡住。
+   优先用透明度做动画，避免布局抖动。 */
+.ai-waiting {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  opacity: 0.72;
+}
+
+.ai-waiting-text {
+  animation: ai-waiting-breathe 1.6s ease-in-out infinite;
+}
+
+.ai-waiting-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  transform: translateY(-1px);
+}
+
+.ai-waiting-dot {
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background-color: currentColor;
+  animation: ai-waiting-dot 1.2s ease-in-out infinite;
+}
+
+.ai-waiting-dot:nth-child(2) {
+  animation-delay: 0.15s;
+}
+
+.ai-waiting-dot:nth-child(3) {
+  animation-delay: 0.3s;
+}
+
+@keyframes ai-waiting-breathe {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@keyframes ai-waiting-dot {
+  0%,
+  60%,
+  100% {
+    opacity: 0.25;
+    transform: translateY(0);
+  }
+  30% {
+    opacity: 1;
+    transform: translateY(-2px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ai-waiting-text,
+  .ai-waiting-dot {
+    animation: none;
+  }
+  .ai-waiting-dot {
+    opacity: 0.6;
+  }
+}
+
+/* 已结束但内容为空的消息占位（如中途取消），避免留下空白气泡。 */
+.ai-msg-placeholder {
+  opacity: 0.6;
+  font-style: italic;
 }
 
 .ai-dock-input {
