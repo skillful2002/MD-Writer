@@ -353,16 +353,6 @@ function diffLines(
   return result;
 }
 
-const sessionModelLabel = computed(() => {
-  const session = activeSession.value;
-  if (!session) {
-    return '';
-  }
-  const providerName =
-    aiConfigStore.providerById(session.providerId)?.name ?? session.providerId;
-  return `${providerName} · ${session.modelId || '（未选模型）'}`;
-});
-
 // ── 会话界面的默认 Provider / 模型切换 ─────────────────────
 /** 可选 Provider：已启用的那些（未启用不会出现在会话里）。 */
 const dockProviders = computed(() => aiConfigStore.config.providers.filter((p) => p.enabled));
@@ -993,7 +983,6 @@ defineExpose({ runFeature });
     <div v-else class="ai-dock-panel">
       <div class="ai-dock-header">
         <span class="ai-dock-title">✨ AI 助手</span>
-        <span v-if="activeSession" class="ai-dock-model">{{ sessionModelLabel }}</span>
         <button
           class="ai-dock-header-btn"
           type="button"
@@ -1004,7 +993,9 @@ defineExpose({ runFeature });
           新建会话
         </button>
         <button class="ai-dock-collapse" type="button" title="收起" @click="isExpanded = false">
-          <span class="ai-dock-collapse-icon">⌄</span>
+          <svg class="ai-dock-collapse-icon" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M3.5 6 L8 10.5 L12.5 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
         </button>
       </div>
 
@@ -1364,19 +1355,8 @@ defineExpose({ runFeature });
   font-weight: 700;
 }
 
-.ai-dock-model {
-  font-size: 11px;
-  opacity: 0.7;
-  flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* 标题栏「新建会话」：紧跟在「AI 助手」标题之后（保持原位置）。
-   有会话文案时中间的 .ai-dock-model 以 flex:1 占满剩余空间，
-   把「新建会话 + 收起」这一组推到右侧；暂无会话文案时由收起按钮自身的
-   margin-left:auto 把收起按钮推到最右。 */
+/* 标题栏「新建会话」：紧跟在「AI 助手」标题之后（左对齐）。
+   收起按钮自身的 margin-left:auto 把它推到标题栏最右端。 */
 .ai-dock-header-btn {
   flex-shrink: 0;
   padding: 2px 8px;
@@ -1399,9 +1379,7 @@ defineExpose({ runFeature });
 }
 
 /* 收起按钮：固定在标题栏最右端，与标题栏垂直居中对齐；
-   用定宽定高的方形热区而非行内 padding，保证点击区域够大且不随字号抖动。
-   margin-left:auto 在暂无会话文案（没有 flex:1 的 .ai-dock-model）时
-   把本按钮单独推到最右；有会话文案时该文案已占满，此 margin 为 0。 */
+   用定宽定高的方形热区 + inline-flex 居中，margin-left:auto 推到最右。 */
 .ai-dock-collapse {
   flex-shrink: 0;
   margin-left: auto;
@@ -1415,8 +1393,6 @@ defineExpose({ runFeature });
   border-radius: 6px;
   background-color: transparent;
   color: var(--text-color);
-  font-size: 18px;
-  line-height: 1;
   cursor: pointer;
   transition: background-color 0.15s;
 }
@@ -1425,10 +1401,11 @@ defineExpose({ runFeature });
   background-color: var(--bg-secondary);
 }
 
-/* 箭头字形本身的视觉中心线略偏下，单独上移 2px 校准；边框/热区不动。 */
+/* 向下箭头改用 SVG：几何中心与按钮热区严格对齐，不再受字体基线影响。 */
 .ai-dock-collapse-icon {
-  display: inline-block;
-  transform: translateY(-2px);
+  width: 16px;
+  height: 16px;
+  display: block;
 }
 
 /* 默认 Provider / 模型切换条：标题栏下方一行。两个下拉各占一半可用宽度
