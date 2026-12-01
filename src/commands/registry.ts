@@ -536,6 +536,15 @@ export const COMMANDS: CommandDefinition[] = [
     palette: true,
   },
   {
+    id: 'ai.understand',
+    title: 'AI 理解选区',
+    description: '解释选中内容的含义、关键概念与逻辑结构',
+    icon: '💡',
+    scope: 'editor',
+    group: 'ai',
+    palette: true,
+  },
+  {
     id: 'ai.rewrite',
     title: 'AI 改写选区',
     description: '润色、扩写、改语气等选区改写（支持迭代）',

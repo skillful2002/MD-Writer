@@ -51,12 +51,15 @@ const triggerSelectedIndex = ref(0);
 const inputFieldRef = ref<HTMLTextAreaElement | null>(null);
 /** 弹窗条目：/ 命令列表。 */
 const slashItems = [
+  { id: 'ai.understand', title: '理解选区', icon: '💡', desc: '解释选中内容的含义、概念与逻辑' },
   { id: 'ai.rewrite', title: '润色选区', icon: '✍️', desc: '润色、扩写、改语气（支持迭代）' },
   { id: 'ai.translate', title: '翻译选区', icon: '🌐', desc: '中英互译，保持 Markdown 结构' },
   { id: 'ai.summarize', title: '总结全文', icon: '✨', desc: '生成全文摘要与要点' },
   { id: 'ai.outline', title: '生成大纲', icon: '📋', desc: '标题层级大纲与结构建议' },
   { id: 'ai.audit', title: '整理工作区', icon: '🧹', desc: '扫描重复文件名与缺失图片' },
 ];
+/** 仅作用于选区的命令：没有选中内容时给出「请先选中」提示。 */
+const SELECTION_COMMANDS = new Set(['ai.understand', 'ai.rewrite', 'ai.translate']);
 /** @ 引用候选（当前为空数组时提示无选区）。 */
 const filteredSlashItems = computed(() => {
   const q = triggerQuery.value.toLowerCase();
@@ -428,7 +431,10 @@ async function submit() {
     aiStore.setActiveSession(null);
     isExpanded.value = true;
     await ensureConfigLoaded();
-    const outcome = await runFeatureDetailed(commandId, effectiveText);
+    // 只有用户在命令后追加了文字时才覆盖默认指令；否则传 undefined，
+    // 让 runFeatureDetailed 使用该功能内置的详细指令（否则会把「理解选区」
+    // 这类菜单标题当成指令发给模型，效果大打折扣）。
+    const outcome = await runFeatureDetailed(commandId, body || undefined);
     if (!outcome.ok) {
       instruction.value = text;
       autoResizeInput();
@@ -671,6 +677,15 @@ async function runFeatureDetailed(
       instruction: '请总结这篇文档的核心内容，列出 3-5 个要点，用 Markdown 列表输出。',
       context: documentContext,
     },
+    'ai.understand': {
+      feature: 'understand',
+      title: '理解选区',
+      instruction:
+        '请解释我选中的内容：说明它在讲什么、关键概念与术语的含义、整体逻辑结构。'
+        + '如果包含代码，请说明它的作用与执行流程；如果有隐含前提或需要注意的坑，也一并指出。'
+        + '用 Markdown 小标题组织，保持简洁准确。',
+      context: selection.trim() ? buildSelectionContext() : [],
+    },
     'ai.translate': {
       feature: 'translate',
       title: '选区翻译',
@@ -703,7 +718,7 @@ async function runFeatureDetailed(
     return { ok: false, reason: 'noProvider' };
   }
   // 选区类功能必须有选区，否则给出「请先选中」而不是误导性的 Provider 提示。
-  if (commandId === 'ai.translate' || commandId === 'ai.rewrite') {
+  if (SELECTION_COMMANDS.has(commandId)) {
     if (!selection.trim()) {
       return { ok: false, reason: 'noSelection' };
     }

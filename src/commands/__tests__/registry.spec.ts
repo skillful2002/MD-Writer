@@ -73,7 +73,7 @@ describe('command registry', () => {
 });
 
 describe('ai command registry', () => {
-  const AI_COMMAND_IDS = ['ai.summarize', 'ai.translate', 'ai.outline', 'ai.rewrite', 'ai.dock', 'ai.audit'];
+  const AI_COMMAND_IDS = ['ai.summarize', 'ai.translate', 'ai.outline', 'ai.rewrite', 'ai.understand', 'ai.dock', 'ai.audit'];
 
   it('registers all ai.* commands with palette visibility', () => {
     for (const id of AI_COMMAND_IDS) {
@@ -85,7 +85,7 @@ describe('ai command registry', () => {
   });
 
   it('keeps selection-scoped ai commands in editor scope', () => {
-    for (const id of ['ai.translate', 'ai.rewrite', 'ai.outline', 'ai.summarize']) {
+    for (const id of ['ai.translate', 'ai.rewrite', 'ai.understand', 'ai.outline', 'ai.summarize']) {
       expect(getCommand(id)?.scope).toBe('editor');
     }
     expect(getCommand('ai.dock')?.scope).toBe('app');

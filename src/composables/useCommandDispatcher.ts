@@ -93,6 +93,7 @@ export function useCommandDispatcher(options: CommandDispatcherOptions) {
       case 'ai.translate':
       case 'ai.outline':
       case 'ai.rewrite':
+      case 'ai.understand':
       case 'ai.dock':
       case 'ai.audit':
         await options.runAiCommand(commandId);
