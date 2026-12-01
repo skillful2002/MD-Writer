@@ -293,7 +293,12 @@ pub struct AiProviderConfig {
 /// AI 全局参数（`ai-config.json` 的 global 段）。
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", default)]
-pub struct AiGlobalConfig {    pub auto_trigger: bool,
+pub struct AiGlobalConfig {
+    /// AI 功能总开关。关闭时悬浮菜单 / AI 助手等所有 AI 入口禁用。
+    /// 缺省为 true：旧配置文件无此字段时保持既有可用性，实际仍受
+    /// 「Provider 已启用且配置了默认模型」约束。
+    pub enabled: bool,
+    pub auto_trigger: bool,
     pub history_rounds: u32,
     pub session_retention_days: u32,
     pub per_request_token_budget: u32,
@@ -304,6 +309,7 @@ pub struct AiGlobalConfig {    pub auto_trigger: bool,
 impl Default for AiGlobalConfig {
     fn default() -> Self {
         Self {
+            enabled: true,
             auto_trigger: false,
             history_rounds: 10,
             session_retention_days: 30,

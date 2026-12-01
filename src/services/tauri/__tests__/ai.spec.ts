@@ -185,6 +185,7 @@ describe('tauri ai config service', () => {
   const makeConfig = () => ({
     configVersion: 1,
     global: {
+      enabled: true,
       autoTrigger: false,
       historyRounds: 10,
       sessionRetentionDays: 30,

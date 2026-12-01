@@ -4,6 +4,38 @@ export interface BubbleMenuActionData {
   href?: string;
 }
 
+/** 悬浮菜单「AI 解析」下拉中的一条 AI 命令。
+ *  均为选区类功能：选中文字后才可用；命令 id 来自 `src/commands/registry.ts`。 */
+export interface BubbleMenuAiCommand {
+  id: string;
+  title: string;
+  icon: string;
+  description: string;
+}
+
+/** 悬浮菜单 AI 下拉的命令清单（主入口「AI 解析」+ 同级选区命令）。
+ *  放在此处而不是组件模板里，便于测试与后续增删命令。 */
+export const BUBBLE_MENU_AI_COMMANDS: BubbleMenuAiCommand[] = [
+  {
+    id: 'ai.understand',
+    title: 'AI 解析',
+    icon: '🔍',
+    description: '说明选段在讲什么、关键概念与整体逻辑结构',
+  },
+  {
+    id: 'ai.rewrite',
+    title: '润色改写',
+    icon: '✍️',
+    description: '润色、扩写、改语气，保持原意与 Markdown 格式',
+  },
+  {
+    id: 'ai.translate',
+    title: '翻译选区',
+    icon: '🌐',
+    description: '中英互译，保持 Markdown 结构与术语一致',
+  },
+];
+
 /**
  * 把当前选区转换为一个围栏代码块。
  *

@@ -2031,6 +2031,7 @@ mod tests {
         // 旧版本/手编配置缺字段时应能解析（default 兜底）。
         let legacy = r#"{"configVersion":1,"global":{},"providers":[{"id":"p1","presetId":"ollama","name":"n","baseUrl":"http://localhost:11434","enabled":true,"advanced":{}}]}"#;
         let parsed: AiConfigFile = serde_json::from_str(legacy).unwrap();
+        assert!(parsed.global.enabled, "旧配置缺 enabled 字段时应默认启用");
         assert_eq!(parsed.global.history_rounds, 10);
         assert_eq!(parsed.global.session_retention_days, 30);
     }

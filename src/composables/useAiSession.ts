@@ -27,16 +27,19 @@ export function useAiSession() {
     }
   }
 
-  /** 选择启用的 Provider（优先 enabled 列表第一个）。
-   *  返回 null 表示无可用的已启用 Provider。 */
+  /** 选择可用的 Provider（优先 readyProviders 第一个：已启用且配置了默认模型）。
+   *  返回 null 表示 AI 不可用（总开关关闭、无已启用 Provider 或未选默认模型）。 */
   function resolveProvider(): { providerId: string; modelId: string } | null {
-    const provider = aiConfigStore.enabledProviders[0];
+    if (aiConfigStore.config.global?.enabled === false) {
+      return null;
+    }
+    const provider = aiConfigStore.readyProviders[0];
     if (!provider) {
       return null;
     }
     return {
       providerId: provider.id,
-      modelId: provider.defaultModelId ?? '',
+      modelId: provider.defaultModelId?.trim() ?? '',
     };
   }
 

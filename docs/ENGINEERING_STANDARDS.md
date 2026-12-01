@@ -63,6 +63,12 @@
 - AI 流式回复不走领域事件：使用 Tauri IPC `Channel<AiStreamEvent>`
   （命令返回通道，按请求隔离，无需全局广播），AI 命令经
   `src/services/tauri/ai.ts` 消费。
+- AI 入口的可用性只有一处判定：`aiConfig` store 的 `isAiUsable`
+  （总开关 `global.enabled` + 已启用且配置默认模型的 Provider）。
+  悬浮菜单、命令面板与 Dock 必须复用它，禁止各自用
+  `enabledProviders.length` 之类的近似条件，否则会出现入口可点但发起失败。
+- AI 命令（`group === 'ai'`）一律不进编辑器命令链，由
+  `useCommandDispatcher` 用 `isAiCommand()` 提前分流到 App 级 AI 编排。
 
 ## 6. Markdown 原则
 

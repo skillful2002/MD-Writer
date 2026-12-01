@@ -9,7 +9,12 @@
       <EditorContent v-if="editor" :editor="editor" />
     </div>
 
-    <BubbleMenuComponent ref="bubbleMenuRef" :editor="editor" :on-action="onBubbleMenuAction" />
+    <BubbleMenuComponent
+      ref="bubbleMenuRef"
+      :editor="editor"
+      :on-action="onBubbleMenuAction"
+      :on-ai-action="onBubbleMenuAiAction"
+    />
     <SlashMenu ref="slashMenuRef" :items="slashMenuItems" :command="slashMenuCommand" />
     <SearchBar
       ref="searchBarRef"
@@ -68,7 +73,11 @@ type EditorUpdatePayload = {
 };
 
 const props = defineProps<{ initialContent?: string; initialLine?: number | null }>();
-const emit = defineEmits<{ (e: 'update', data: EditorUpdatePayload): void }>();
+const emit = defineEmits<{
+  (e: 'update', data: EditorUpdatePayload): void;
+  /** 悬浮菜单触发的 AI 命令（id 来自 command registry），由 App 转发给 AI Dock。 */
+  (e: 'ai-command', commandId: string): void;
+}>();
 
 const fileStore = useFileStore();
 const settingsStore = useSettingsStore();
@@ -117,8 +126,12 @@ function createEditor(content: string) {
         const { aiComplete } = await import('../../services/tauri/ai');
         const { useAiConfigStore } = await import('../../stores/aiConfig');
         const aiConfigStore = useAiConfigStore();
-        const provider = aiConfigStore.enabledProviders[0];
-        if (!provider || !provider.defaultModelId) {
+        // 与悬浮菜单同一判定：总开关 + 已启用且配置了默认模型的 Provider。
+        if (!aiConfigStore.isAiUsable) {
+          throw new Error('AI 未启用或未配置模型');
+        }
+        const provider = aiConfigStore.readyProviders[0];
+        if (!provider?.defaultModelId) {
           throw new Error('AI 未配置');
         }
         signal.aborted = !aiGhostEnabled.value;
@@ -301,6 +314,12 @@ function updateBubbleMenu(ed: TiptapEditor) {
 
 function onBubbleMenuAction(type: string, data?: BubbleMenuActionData) {
   runBubbleMenuAction(editor.value, type, data);
+}
+
+/** 悬浮菜单「AI 解析」下拉：把命令 id 交给 App 级编排。
+ *  不在此处直接调 AI 服务——AI 会话编排与 Dock 展开属于 App 组合职责。 */
+function onBubbleMenuAiAction(commandId: string) {
+  emit('ai-command', commandId);
 }
 
 // ── 容器点击 ──────────────────────────────────────────────────

@@ -1,6 +1,6 @@
 import type { Ref } from 'vue';
 import type { CommandSource } from '../commands/registry';
-import { getCommand } from '../commands/registry';
+import { getCommand, isAiCommand } from '../commands/registry';
 import { openUrl } from '../services/tauri/opener';
 import { revealStartupOpenLog } from '../services/tauri/window';
 
@@ -40,6 +40,9 @@ export interface CommandDispatcherOptions {
   openRecentFileByIndex: (index: number) => void | Promise<void>;
   clearRecentFolders: () => void | Promise<void>;
   runAiCommand: (commandId: string) => void | Promise<void>;
+  /** AI 功能是否可用（总开关 + Provider/模型就绪）。返回 false 时 AI 命令不执行，
+   *  与悬浮菜单的禁用判定保持一致，避免快捷键绕过禁用态。 */
+  isAiAvailable?: () => boolean;
 }
 
 export function useCommandDispatcher(options: CommandDispatcherOptions) {
@@ -80,6 +83,18 @@ export function useCommandDispatcher(options: CommandDispatcherOptions) {
       return false;
     }
 
+    // ── AI 功能命令：由 App 级 AI 编排处理（展开 Dock / 发起会话）──
+    // 必须先于 editor 作用域分支判断：ai.* 多数命令注册为 editor 作用域，
+    // 但它们不是编辑器命令链上的动作，交给 executeEditorCommand 只会返回 false。
+    if (isAiCommand(commandId)) {
+      // AI 未启用 / 未配置 Provider+模型时直接拒绝，与悬浮菜单禁用态一致。
+      if (options.isAiAvailable && !options.isAiAvailable()) {
+        return false;
+      }
+      await options.runAiCommand(commandId);
+      return true;
+    }
+
     if (command.scope === 'editor') {
       if (source === 'shortcut' && !canRunEditorShortcut()) {
         return false;
@@ -88,16 +103,6 @@ export function useCommandDispatcher(options: CommandDispatcherOptions) {
     }
 
     switch (commandId) {
-      // ── AI 功能命令：委托 App 级 AI 编排（Dock 展开或直接触发功能） ──
-      case 'ai.summarize':
-      case 'ai.translate':
-      case 'ai.outline':
-      case 'ai.rewrite':
-      case 'ai.understand':
-      case 'ai.dock':
-      case 'ai.audit':
-        await options.runAiCommand(commandId);
-        return true;
       case 'file.new':
         await options.handleNew();
         return true;

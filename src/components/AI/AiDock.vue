@@ -480,7 +480,8 @@ async function submit() {
       // 未发起会话（无已启用 Provider）：恢复输入并给出可见提示，避免「点了没反应」。
       instruction.value = text;
       autoResizeInput();
-      sessionError.value = '未发起会话：请先在设置中启用至少一个 AI Provider 并配置模型。';
+      sessionError.value =
+        '未发起会话：请先在设置中启用 AI 功能，并配置至少一个 Provider 与默认模型。';
       return;
     }
     await scrollToBottom();
@@ -643,9 +644,10 @@ type FeatureOutcome =
   | { ok: true; result: unknown }
   | { ok: false; reason: 'noProvider' | 'noSelection' | 'emptyDocument' | 'unknownCommand' | 'locked' };
 
-/** 是否存在可用的已启用 Provider（用于区分「未配置」与其它失败）。 */
+/** 是否存在可用的 AI 能力：总开关打开 + 已启用且配置了默认模型的 Provider。
+ *  （用于区分「未配置」与其它失败；与悬浮菜单/命令面板的禁用判定一致。） */
 function hasEnabledProvider(): boolean {
-  return aiConfigStore.enabledProviders.length > 0;
+  return aiConfigStore.isAiUsable;
 }
 
 /** 命令面板触发的 AI 功能入口（ai.summarize / ai.translate / ai.outline /
@@ -767,7 +769,7 @@ function featureFailureMessage(reason: string): string {
       return '当前有请求正在进行，请稍候或先停止。';
     case 'noProvider':
     default:
-      return '未发起会话：请先在设置中启用至少一个 AI Provider 并配置模型。';
+      return '未发起会话：请先在设置中启用 AI 功能，并配置至少一个 Provider 与默认模型。';
   }
 }
 
@@ -1040,7 +1042,8 @@ defineExpose({ runFeature });
 
       <div class="ai-dock-footer">
         <span>会话累计 {{ sessionTotalTokens }} tokens</span>
-        <span v-if="!aiConfigStore.enabledProviders.length">（尚未启用任何 AI Provider）</span>
+        <span v-if="!aiConfigStore.config.global.enabled">（AI 功能已在设置中关闭）</span>
+        <span v-else-if="!aiConfigStore.isAiUsable">（尚未启用 Provider 或未选择默认模型）</span>
       </div>
     </div>
   </div>

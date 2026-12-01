@@ -30,6 +30,40 @@
       <button class="bubble-menu-heading-btn" @click="exec('h2')">H2</button>
       <button class="bubble-menu-heading-btn" @click="exec('h3')">H3</button>
       <button class="bubble-menu-heading-btn" @click="exec('h4')">H4</button>
+      <!-- AI 命令下拉：未启用 AI 或未配置模型时整组禁用 -->
+      <div class="bubble-menu-divider"></div>
+      <div ref="aiMenuRef" class="bubble-menu-ai">
+        <button
+          class="bubble-menu-btn bubble-menu-ai-trigger"
+          :class="{ 'bubble-menu-btn--active': aiMenuOpen }"
+          :disabled="!aiAvailable"
+          :title="aiAvailable ? 'AI 解析选中内容' : aiUnavailableReason || 'AI 不可用'"
+          :aria-expanded="aiMenuOpen"
+          aria-haspopup="menu"
+          @click="toggleAiMenu"
+        >
+          <span class="bubble-menu-ai-label">AI</span>
+          <span class="bubble-menu-ai-caret" aria-hidden="true">▾</span>
+        </button>
+        <div v-if="aiMenuOpen" class="bubble-menu-ai-dropdown" role="menu">
+          <button
+            v-for="item in aiCommands"
+            :key="item.id"
+            class="bubble-menu-ai-item"
+            role="menuitem"
+            type="button"
+            :title="item.description"
+            @click="runAiCommand(item.id)"
+          >
+            <span class="bubble-menu-ai-item-icon">{{ item.icon }}</span>
+            <span class="bubble-menu-ai-item-text">
+              <span class="bubble-menu-ai-item-title">{{ item.title }}</span>
+              <span class="bubble-menu-ai-item-desc">{{ item.description }}</span>
+            </span>
+          </button>
+          <p v-if="!hasSelection" class="bubble-menu-ai-hint">请先选中文本再使用 AI 命令</p>
+        </div>
+      </div>
     </div>
 
     <!-- 表格工具条（光标位于表格内时显示） -->
@@ -68,9 +102,13 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, nextTick } from 'vue';
+import { computed, ref, reactive, nextTick, onBeforeUnmount, onMounted } from 'vue';
 import type { Editor as TiptapEditor } from '@tiptap/vue-3';
-import { canRunTableCommand } from '../tiptap/editor-commands';
+import {
+  BUBBLE_MENU_AI_COMMANDS,
+  canRunTableCommand,
+} from '../tiptap/editor-commands';
+import { useAiConfigStore } from '../../../stores/aiConfig';
 
 type BubbleMenuActionData = {
   href?: string;
@@ -87,6 +125,8 @@ type ActiveMarks = {
 const props = defineProps<{
   editor: TiptapEditor | null;
   onAction: (type: string, data?: BubbleMenuActionData) => void;
+  /** 触发 AI 功能（由上层转发到 App 级 AI 编排）。 */
+  onAiAction?: (commandId: string) => void;
 }>();
 
 const visible = ref(false);
@@ -98,6 +138,58 @@ const activeMarks = reactive({
   code: false,
   codeBlock: false,
   link: false,
+});
+
+// ── AI 命令下拉 ──────────────────────────────────────────────
+const aiConfigStore = useAiConfigStore();
+const aiMenuOpen = ref(false);
+const aiMenuRef = ref<HTMLElement | null>(null);
+const aiCommands = BUBBLE_MENU_AI_COMMANDS;
+
+/** AI 是否可用：总开关打开 + 存在「已启用且配置了默认模型」的 Provider。
+ *  不可用时整组 AI 入口禁用，并给出可读原因。 */
+const aiAvailable = computed(() => aiConfigStore.isAiUsable);
+const aiUnavailableReason = computed(() => aiConfigStore.aiUnavailableReason);
+
+/** 当前是否有实际选中的文本（AI 命令为选区类功能）。
+ *  编辑器 state 不是响应式的，故在 update() 时同步到本地 ref，
+ *  不在此处直接读 props.editor.state（否则下拉里的提示会停留在旧值）。 */
+const hasSelection = ref(false);
+
+function toggleAiMenu() {
+  if (!aiAvailable.value) return;
+  aiMenuOpen.value = !aiMenuOpen.value;
+}
+
+function closeAiMenu() {
+  aiMenuOpen.value = false;
+}
+
+function runAiCommand(commandId: string) {
+  closeAiMenu();
+  if (!aiAvailable.value) return;
+  props.onAiAction?.(commandId);
+}
+
+/** 点击下拉外部区域时收起（工具条本身在 @mousedown.prevent 下，不会失焦）。 */
+function onDocumentClick(event: MouseEvent) {
+  if (!aiMenuOpen.value) return;
+  const target = event.target as Node | null;
+  if (aiMenuRef.value && target && !aiMenuRef.value.contains(target)) {
+    closeAiMenu();
+  }
+}
+
+onMounted(() => {
+  document.addEventListener('click', onDocumentClick, true);
+  // AI 配置可能尚未加载（例如启动后直接选中文字）：加载一次以使禁用判定准确。
+  if (!aiConfigStore.isLoaded) {
+    void aiConfigStore.load();
+  }
+});
+
+onBeforeUnmount(() => {
+  document.removeEventListener('click', onDocumentClick, true);
 });
 
 // 表格命令可用性判断（依赖光标位于单元格内）
@@ -157,6 +249,15 @@ defineExpose({
     pos.top = top;
     inTable.value = inTableFlag;
     Object.assign(activeMarks, marks);
+
+    // 同步「是否有选中文本」：AI 命令是选区类功能，下拉里据此提示。
+    const selection = props.editor?.state.selection;
+    hasSelection.value = Boolean(selection && !selection.empty && selection.from < selection.to);
+
+    // 工具条隐藏或 AI 变为不可用时收起下拉，避免残留浮层。
+    if (!show || !aiAvailable.value) {
+      closeAiMenu();
+    }
 
     // 如果已有链接，填充 URL
     if (linkHref) {
@@ -247,6 +348,93 @@ defineExpose({
   height: 16px;
   width: 1px;
   background-color: var(--border-color);
+}
+
+/* ── AI 命令下拉 ── */
+.bubble-menu-ai {
+  position: relative;
+}
+
+.bubble-menu-ai-trigger {
+  width: auto;
+  gap: 2px;
+  padding: 0 8px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.bubble-menu-ai-trigger:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.bubble-menu-ai-caret {
+  font-size: 9px;
+  line-height: 1;
+}
+
+.bubble-menu-ai-dropdown {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  min-width: 232px;
+  padding: 4px;
+  background-color: var(--popover-bg);
+  border: 1px solid var(--popover-border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--popover-shadow);
+}
+
+.bubble-menu-ai-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 8px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background-color: transparent;
+  color: var(--text-color);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.15s;
+}
+
+.bubble-menu-ai-item:hover {
+  background-color: var(--hover-bg);
+}
+
+.bubble-menu-ai-item-icon {
+  flex-shrink: 0;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.bubble-menu-ai-item-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.bubble-menu-ai-item-title {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.bubble-menu-ai-item-desc {
+  font-size: 11px;
+  opacity: 0.66;
+  line-height: 1.35;
+}
+
+.bubble-menu-ai-hint {
+  margin: 2px 8px 4px;
+  font-size: 11px;
+  opacity: 0.6;
 }
 
 .bubble-menu-heading-btn {

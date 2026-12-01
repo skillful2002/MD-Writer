@@ -26,6 +26,7 @@ import SettingsModal from './components/Settings/SettingsModal.vue';
 import SidebarOutlinePanel from './components/Editor/SidebarOutlinePanel.vue';
 import { useFileStore } from './stores/file';
 import { useAiUsageBadge } from './composables/useAiUsage';
+import { useAiConfigStore } from './stores/aiConfig';
 import { useSettingsStore } from './stores/settings';
 import { useRecentFoldersStore } from './stores/recentFolders';
 import { useRecentFilesStore } from './stores/recentFiles';
@@ -39,6 +40,7 @@ const AiDock = defineAsyncComponent(() => import('./components/AI/AiDock.vue'));
 
 const fileStore = useFileStore();
 const settingsStore = useSettingsStore();
+const aiConfigStore = useAiConfigStore();
 const recentFoldersStore = useRecentFoldersStore();
 const recentFilesStore = useRecentFilesStore();
 const { settings, isLoaded } = storeToRefs(settingsStore);
@@ -101,8 +103,17 @@ const { autoSaveStatus, externalFileWarning } = documentSession;
 const aiDockRef = ref<InstanceType<NonNullable<typeof AiDock>> | null>(null);
 
 /** AI 功能命令的 App 级编排：转发给 AiDock（展开面板并触发对应功能）。 */
-function runAiCommand(commandId: string) {
-  void aiDockRef.value?.runFeature?.(commandId);
+async function runAiCommand(commandId: string) {
+  // AiDock 是异步组件，首次渲染期间 ref 可能尚未就绪：等一帧再转发。
+  if (!aiDockRef.value) {
+    await nextTick();
+  }
+  await aiDockRef.value?.runFeature?.(commandId);
+}
+
+/** 悬浮菜单 AI 下拉触发的命令：与命令面板走同一条 registry → Dock 链路。 */
+function handleEditorAiCommand(commandId: string) {
+  void executeCommand(commandId, 'ui');
 }
 
 // AI 用量徽标（步骤 17）：加载今日 token，会话变化时自动刷新。
@@ -317,6 +328,9 @@ const { executeCommand } = useCommandDispatcher({
   openRecentFileByIndex,
   clearRecentFolders,
   runAiCommand,
+  // 配置尚未加载时放行：交给 AI Dock 自己 await load 后给出准确提示，
+  // 避免启动瞬间的误拦截（加载完成后即以 isAiUsable 为准）。
+  isAiAvailable: () => !aiConfigStore.isLoaded || aiConfigStore.isAiUsable,
 });
 
 useAppDomEvents({
@@ -450,6 +464,7 @@ onUnmounted(() => {
           :initial-content="fileStore.currentFile.content"
           :initial-line="pendingCursorLine"
           @update="handleEditorUpdate"
+          @ai-command="handleEditorAiCommand"
         />
 
         <ImagePreviewView

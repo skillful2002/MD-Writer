@@ -106,6 +106,8 @@ export interface AiProviderConfig {
 
 /** AI 全局参数（ai-config.json 的 global 段）。 */
 export interface AiGlobalConfig {
+  /** AI 功能总开关（关闭后所有 AI 入口禁用）。 */
+  enabled: boolean;
   autoTrigger: boolean;
   historyRounds: number;
   sessionRetentionDays: number;

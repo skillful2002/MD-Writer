@@ -432,6 +432,25 @@ function setDefaultModel(modelId: string) {
 
       <div class="settings-row">
         <div>
+          <label class="settings-row-title">启用 AI 功能</label>
+          <p class="settings-row-desc">
+            总开关。关闭后编辑器悬浮菜单与命令面板中的 AI 命令全部禁用；
+            仍可在此配置 Provider，方便下次开启后直接使用
+          </p>
+        </div>
+        <SettingsSwitch
+          :model-value="aiConfigStore.config.global.enabled"
+          label="启用 AI 功能"
+          @update:model-value="(value: boolean) => aiConfigStore.updateGlobal({ enabled: value })"
+        />
+      </div>
+
+      <div v-if="aiConfigStore.config.global.enabled && !aiConfigStore.isAiUsable" class="ai-empty-hint">
+        还没有可用的模型：请在上方启用一个 Provider 并选择默认模型，否则 AI 命令仍保持禁用。
+      </div>
+
+      <div class="settings-row">
+        <div>
           <label class="settings-row-title">自动触发</label>
           <p class="settings-row-desc">开启后满足条件时自动发起 AI 建议（当前版本仅预留）</p>
         </div>

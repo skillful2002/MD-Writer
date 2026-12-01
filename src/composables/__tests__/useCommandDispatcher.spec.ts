@@ -180,4 +180,79 @@ describe('useCommandDispatcher', () => {
     expect(spies.showAbout).toHaveBeenCalled();
     expect(spies.handleQuit).toHaveBeenCalled();
   });
+
+  it('rejects AI commands when AI is unavailable', async () => {
+    const runAiCommand = vi.fn();
+    const dispatcher = useCommandDispatcher({
+      editorRef: ref({ executeCommand: vi.fn(), hasFocus: () => true }),
+      activeViewMode: ref<'editor' | 'image'>('editor'),
+      isSourceMode: ref(false),
+      handleNew: vi.fn(),
+      handleOpen: vi.fn(),
+      handleOpenFolder: vi.fn(),
+      handleSave: vi.fn(),
+      handleSaveAs: vi.fn(),
+      handleOpenNewWindow: vi.fn(),
+      exportHtml: vi.fn(),
+      exportPdf: vi.fn(),
+      copyToWechat: vi.fn(),
+      toggleSidebar: vi.fn(),
+      toggleOutline: vi.fn(),
+      toggleSourceMode: vi.fn(),
+      openSettings: vi.fn(),
+      openCommandPalette: vi.fn(),
+      openShortcuts: vi.fn(),
+      toggleFocusMode: vi.fn(),
+      showAbout: vi.fn(),
+      toggleFullscreen: vi.fn(),
+      handleQuit: vi.fn(),
+      handleCloseFolder: vi.fn(),
+      openRecentByIndex: vi.fn(),
+      openRecentFileByIndex: vi.fn(),
+      clearRecentFolders: vi.fn(),
+      runAiCommand,
+      isAiAvailable: () => false,
+    });
+
+    // 禁用态下即使通过快捷键/菜单触发也不得发起 AI 会话。
+    await expect(dispatcher.executeCommand('ai.understand', 'shortcut')).resolves.toBe(false);
+    expect(runAiCommand).not.toHaveBeenCalled();
+  });
+
+  it('runs AI commands when AI is available', async () => {
+    const runAiCommand = vi.fn();
+    const dispatcher = useCommandDispatcher({
+      editorRef: ref({ executeCommand: vi.fn(), hasFocus: () => true }),
+      activeViewMode: ref<'editor' | 'image'>('editor'),
+      isSourceMode: ref(false),
+      handleNew: vi.fn(),
+      handleOpen: vi.fn(),
+      handleOpenFolder: vi.fn(),
+      handleSave: vi.fn(),
+      handleSaveAs: vi.fn(),
+      handleOpenNewWindow: vi.fn(),
+      exportHtml: vi.fn(),
+      exportPdf: vi.fn(),
+      copyToWechat: vi.fn(),
+      toggleSidebar: vi.fn(),
+      toggleOutline: vi.fn(),
+      toggleSourceMode: vi.fn(),
+      openSettings: vi.fn(),
+      openCommandPalette: vi.fn(),
+      openShortcuts: vi.fn(),
+      toggleFocusMode: vi.fn(),
+      showAbout: vi.fn(),
+      toggleFullscreen: vi.fn(),
+      handleQuit: vi.fn(),
+      handleCloseFolder: vi.fn(),
+      openRecentByIndex: vi.fn(),
+      openRecentFileByIndex: vi.fn(),
+      clearRecentFolders: vi.fn(),
+      runAiCommand,
+      isAiAvailable: () => true,
+    });
+
+    await expect(dispatcher.executeCommand('ai.understand', 'menu')).resolves.toBe(true);
+    expect(runAiCommand).toHaveBeenCalledWith('ai.understand');
+  });
 });

@@ -575,6 +575,16 @@ export const COMMANDS: CommandDefinition[] = [
 
 export const COMMAND_LOOKUP = new Map(COMMANDS.map((command) => [command.id, command]));
 
+/** AI 功能命令集合：这些命令由 App 级 AI 编排处理（展开 Dock / 发起会话），
+ *  不走编辑器命令链，即使 scope 为 editor 也不能交给 `executeEditorCommand`。 */
+export const AI_COMMAND_IDS: ReadonlySet<string> = new Set(
+  COMMANDS.filter((command) => command.group === 'ai').map((command) => command.id),
+);
+
+export function isAiCommand(commandId: string): boolean {
+  return AI_COMMAND_IDS.has(commandId);
+}
+
 export const WINDOW_TITLEBAR_MENUS: Array<{
   id: string;
   label: string;

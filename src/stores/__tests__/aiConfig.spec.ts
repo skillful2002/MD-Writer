@@ -171,3 +171,112 @@ describe('aiConfig store', () => {
     expect(store.config.global.sessionRetentionDays).toBe(30);
   });
 });
+
+describe('aiConfig availability gating', () => {
+  function seedProvider(
+    store: ReturnType<typeof import('../aiConfig')['useAiConfigStore']>,
+    patch: Record<string, unknown>,
+  ) {
+    store.presets = PRESETS;
+    store.addProviderFromPreset('ollama', 'p1');
+    store.updateProvider('p1', patch as never);
+  }
+
+  /** 构造一个可用的 Provider（缺省即「已启用 + 有默认模型」）。 */
+  function provider(patch: Record<string, unknown> = {}) {
+    return {
+      id: 'p1',
+      presetId: 'ollama',
+      name: 'Ollama',
+      baseUrl: 'http://localhost:11434',
+      enabled: true,
+      defaultModelId: 'llama3',
+      advanced: {},
+      ...patch,
+    };
+  }
+
+  it('is usable only when the master switch is on and a model is configured', async () => {
+    const { useAiConfigStore } = await import('../aiConfig');
+    const store = useAiConfigStore();
+
+    // 默认（无 Provider）不可用。
+    expect(store.isAiUsable).toBe(false);
+
+    // 已启用但没选默认模型：仍不可用（否则发起会话会拿空 modelId）。
+    seedProvider(store, { enabled: true });
+    expect(store.readyProviders).toHaveLength(0);
+    expect(store.isAiUsable).toBe(false);
+    expect(store.aiUnavailableReason).toContain('默认模型');
+
+    // 选了默认模型 → 可用。
+    store.updateProvider('p1', { defaultModelId: 'llama3' });
+    expect(store.isAiUsable).toBe(true);
+    expect(store.aiUnavailableReason).toBeNull();
+  });
+
+  it('disables AI when the global switch is off even with a ready provider', async () => {
+    const { useAiConfigStore } = await import('../aiConfig');
+    const store = useAiConfigStore();
+    seedProvider(store, { enabled: true, defaultModelId: 'llama3' });
+    expect(store.isAiUsable).toBe(true);
+
+    store.updateGlobal({ enabled: false });
+
+    expect(store.isAiUsable).toBe(false);
+    expect(store.aiUnavailableReason).toContain('设置');
+    // Provider 配置本身保留，重新开启即可用。
+    expect(store.readyProviders).toHaveLength(1);
+    store.updateGlobal({ enabled: true });
+    expect(store.isAiUsable).toBe(true);
+  });
+
+  it('treats a blank model id as not configured', async () => {
+    const { useAiConfigStore } = await import('../aiConfig');
+    const store = useAiConfigStore();
+    seedProvider(store, { enabled: true, defaultModelId: '   ' });
+
+    expect(store.isAiUsable).toBe(false);
+  });
+
+  it('treats an old config without global.enabled as enabled', async () => {
+    // 回归：升级前写下的 ai-config.json 没有 enabled 字段，
+    // 若不补齐会被当成「已关闭」，AI 入口整片禁用。
+    const legacy = {
+      configVersion: 1,
+      global: {
+        autoTrigger: false,
+        historyRounds: 10,
+        sessionRetentionDays: 30,
+        perRequestTokenBudget: 8192,
+        dailyWarningTokenBudget: 200000,
+        monthlyWarningTokenBudget: 2000000,
+      },
+      providers: [provider({ enabled: true, defaultModelId: 'qwen3' })],
+    } as unknown as AiConfigFile;
+    mocks.readAiConfig.mockResolvedValueOnce(legacy);
+
+    const { useAiConfigStore } = await import('../aiConfig');
+    const store = useAiConfigStore();
+    await store.load();
+
+    // load 归一化后应补成 true，且入口可用。
+    expect(store.config.global.enabled).toBe(true);
+    expect(store.isAiUsable).toBe(true);
+    expect(store.aiUnavailableReason).toBeNull();
+  });
+
+  it('keeps explicitly disabled configs disabled after load', async () => {
+    const config = emptyConfig();
+    config.global = { ...config.global, enabled: false };
+    config.providers = [provider({ enabled: true, defaultModelId: 'llama3' })];
+    mocks.readAiConfig.mockResolvedValueOnce(config);
+
+    const { useAiConfigStore } = await import('../aiConfig');
+    const store = useAiConfigStore();
+    await store.load();
+
+    expect(store.isAiUsable).toBe(false);
+    expect(store.aiUnavailableReason).toContain('设置');
+  });
+});

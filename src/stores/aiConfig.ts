@@ -24,6 +24,22 @@ function errorToText(error: unknown): string {
   return normalized.message;
 }
 
+/** 补齐配置缺失字段。
+ *  旧版本 ai-config.json 没有 `global.enabled`（Rust 结构也是后加的），
+ *  读回来是 undefined。若直接参与布尔判定会被当作「已关闭」，
+ *  导致升级后 AI 入口凭空禁用。这里与 Rust 端 `#[serde(default)]`
+ *  + `AiGlobalConfig::default()` 保持一致：缺失视为启用。 */
+function normalizeConfig(config: AiConfigFile): AiConfigFile {
+  return {
+    ...config,
+    global: {
+      ...DEFAULT_AI_GLOBAL_CONFIG,
+      ...config.global,
+      enabled: config.global?.enabled !== false,
+    },
+  };
+}
+
 /** AI 配置 store：跨组件共享 Provider 配置与预设。
  *  持久化走 Rust 命令（~/.md-writer/ai-config.json），本 store 不做写盘节流。 */
 export const useAiConfigStore = defineStore('aiConfig', {
@@ -42,6 +58,28 @@ export const useAiConfigStore = defineStore('aiConfig', {
   getters: {
     enabledProviders: (state): AiProviderConfig[] =>
       state.config.providers.filter((provider) => provider.enabled),
+    /** 已启用且配置了缺省模型的 Provider（可直接发起会话的那些）。 */
+    readyProviders: (state): AiProviderConfig[] =>
+      state.config.providers.filter(
+        (provider) => provider.enabled && Boolean(provider.defaultModelId?.trim()),
+      ),
+    /** AI 功能当前是否可用：总开关打开 + 存在可用的 Provider。
+     *  悬浮菜单等入口据此决定禁用，避免「点了没反应」。
+     *  注意用 `!== false` 而不是直接取布尔值：旧配置缺该字段时为 undefined，
+     *  语义是「未关闭」而不是「已关闭」。 */
+    isAiUsable(): boolean {
+      return this.config.global?.enabled !== false && this.readyProviders.length > 0;
+    },
+    /** 不可用原因（可用时返回 null），供入口显示悬停提示。 */
+    aiUnavailableReason(): string | null {
+      if (this.config.global?.enabled === false) {
+        return 'AI 功能已在设置中关闭，请前往「设置 → AI」启用';
+      }
+      if (this.readyProviders.length === 0) {
+        return 'AI 未配置：请在「设置 → AI」启用 Provider 并选择默认模型';
+      }
+      return null;
+    },
     providerById: (state) => (id: string): AiProviderConfig | undefined =>
       state.config.providers.find((provider) => provider.id === id),
     presetById: (state) => (presetId: string): AiProviderPreset | undefined =>
@@ -55,7 +93,7 @@ export const useAiConfigStore = defineStore('aiConfig', {
           readAiConfig(),
           aiListProviderPresets(),
         ]);
-        this.config = config;
+        this.config = normalizeConfig(config);
         this.presets = presets;
         this.lastError = null;
       } catch (error) {

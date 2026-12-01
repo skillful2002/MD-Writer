@@ -139,6 +139,19 @@ Native Plugins / OS APIs
 - AI 域配置独立存储：`~/.md-writer/ai-config.json`（Provider/预设/全局参数）、
   `ai-usage.json`（token 统计）、`model-cache.json`（模型列表缓存）、
   `sessions/`（持久化会话）——均由 Rust 命令管理，前端不直接写盘
+- AI 可用性由 `aiConfig` store 统一判定（`isAiUsable`）：`global.enabled`
+  总开关打开 **且** 存在「已启用并配置了默认模型」的 Provider。
+  悬浮菜单、命令面板与 AI Dock 共用该判定，未满足时 AI 入口禁用而非报错
+
+### 编辑器悬浮菜单（BubbleMenu）
+
+- 选中文本后弹出，普通格式命令直接走 `runBubbleMenuAction`
+- 末尾的「AI」下拉列出选区类 AI 命令（清单在
+  `tiptap/editor-commands.ts` 的 `BUBBLE_MENU_AI_COMMANDS`），
+  点击后 `MarkdownEditor` 只 emit `ai-command`，由 `App.vue`
+  经 `executeCommand(id, 'ui')` 转发到 AI 编排——编辑器不直接调 AI 服务
+- `ai.*` 命令虽然多数注册为 `editor` 作用域，但由 `useCommandDispatcher`
+  以 `isAiCommand()` 提前分流到 AI 编排，不进入编辑器命令链
 
 ### Export
 
