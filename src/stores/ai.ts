@@ -35,10 +35,13 @@ export const useAiStore = defineStore('ai', {
       providerId: string;
       modelId: string;
       sourceContext: AiChatMessage[];
+      /** 创建会话时当前编辑文件所在文件夹（按文件夹过滤历史用）。 */
+      folderPath?: string | null;
     }): AiSessionDto {
       const now = Date.now();
       const session: AiSessionDto = {
         ...params,
+        folderPath: params.folderPath ?? null,
         sourceContext: [...params.sourceContext],
         messages: [],
         status: 'active',
@@ -184,9 +187,13 @@ export const useAiStore = defineStore('ai', {
       this.requestId = requestId;
     },
 
-    /** 已持久化会话载入内存（应用启动恢复）。 */
+    /** 已持久化会话载入内存（应用启动恢复 / 历史会话详情加载）。
+     *  已存在同 id 会话时整体替换，确保从磁盘读到的是最新内容。 */
     loadSessionIntoMemory(session: AiSessionDto) {
-      if (!this.sessions.some((s) => s.id === session.id)) {
+      const index = this.sessions.findIndex((s) => s.id === session.id);
+      if (index >= 0) {
+        this.sessions[index] = session;
+      } else {
         this.sessions.push(session);
       }
     },

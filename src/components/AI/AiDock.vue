@@ -5,7 +5,10 @@ import { describeDroppedResources, sanitizeMarkdownForAi } from '../../utils/ai-
 import { useAiStore } from '../../stores/ai';
 import { useAiConfigStore } from '../../stores/aiConfig';
 import { useAiSession } from '../../composables/useAiSession';
+import { useAiSessionHistory } from '../../composables/useAiSessionHistory';
 import { useAiModelCatalog } from '../../composables/useAiModelCatalog';
+import { folderOfFile } from '../../composables/useAiSessionHistory';
+import { extractQuotedContent } from '../../utils/ai-session-meta';
 import type { AppEditorExpose } from '../../composables/useAppEditorState';
 import type { AiChatMessage, AiMessageDto } from '../../services/tauri/ai';
 import { writeText } from '../../services/tauri/clipboard';
@@ -14,11 +17,25 @@ const props = defineProps<{
   editorRef: AppEditorExpose | null;
   /** 当前工作区根路径（ai.audit 扫描用；未打开为 null）。 */
   workspaceRoot?: string | null;
+  /** 当前编辑文件路径（会话按所在文件夹归档 / 过滤用）。 */
+  currentFilePath?: string | null;
 }>();
 
 const aiStore = useAiStore();
 const aiConfigStore = useAiConfigStore();
 const session = useAiSession();
+/** 当前编辑文件所在文件夹（归一化后）；会话创建时写入，历史记录按此过滤。 */
+const currentFolderPath = computed(() => folderOfFile(props.currentFilePath));
+/** 历史会话：从磁盘读取摘要，仅展示当前文件夹的会话。 */
+const {
+  folderSessions: historySessions,
+  currentFolder: historyFolder,
+  loading: historyLoading,
+  error: historyError,
+  load: loadHistory,
+  clear: clearHistory,
+  openSession: openHistoryById,
+} = useAiSessionHistory(() => props.currentFilePath ?? null);
 
 const isExpanded = ref(false);
 const instruction = ref('');
@@ -237,6 +254,52 @@ const frozenPanelHeight = ref<number | null>(null);
 // 历史折叠与版本对比状态
 const showAllHistory = ref(false);
 const diffMessageId = ref<string | null>(null);
+/** 会话历史抽屉是否显示（标题栏历史按钮切换）。 */
+const showHistoryPanel = ref(false);
+
+/** 打开/关闭历史抽屉；打开时从磁盘重新拉取当前文件夹的会话摘要。 */
+function toggleHistoryPanel() {
+  showHistoryPanel.value = !showHistoryPanel.value;
+  if (showHistoryPanel.value) {
+    void loadHistory();
+  }
+}
+
+/** 文件夹路径的最后一段，用于抽屉标题展示。 */
+const currentFolderLabel = computed(() => {
+  const folder = historyFolder.value;
+  if (!folder) {
+    return '未打开本地文件';
+  }
+  const parts = folder.split('/').filter(Boolean);
+  return parts.length ? parts[parts.length - 1] : folder;
+});
+
+/** 会话历史列表的更新时间格式化（本地时间）。 */
+function formatSessionTime(ms: number): string {
+  if (!ms) {
+    return '';
+  }
+  const date = new Date(ms);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+/** 选中一条历史会话：加载详情并在会话窗口继续对话。 */
+async function openHistorySession(sessionId: string) {
+  if (aiStore.streaming) {
+    sessionError.value = '请等待当前回复结束后再切换会话。';
+    return;
+  }
+  const ok = await openHistoryById(sessionId);
+  if (ok) {
+    showHistoryPanel.value = false;
+    showAllHistory.value = false;
+    diffMessageId.value = null;
+    sessionError.value = null;
+    await scrollToBottom();
+  }
+}
 /** 思考内容默认折叠；记录用户手动展开过的消息 id 集合。 */
 const expandedReasoningIds = ref<Set<string>>(new Set());
 
@@ -250,6 +313,32 @@ function toggleReasoning(messageId: string) {
   else next.add(messageId);
   expandedReasoningIds.value = next; // 替换引用以触发响应式更新
 }
+
+/** 当前编辑文件所在文件夹变化时，清空 Dock 中的会话记录与上下文：
+ *  活跃会话、历史缓存、折叠/对比状态、草稿输入一并重置。
+ *  磁盘上的会话文件不删除——新文件夹的历史会在打开抽屉时重新加载。 */
+watch(
+  currentFolderPath,
+  (folder, previousFolder) => {
+    if (folder === previousFolder) {
+      return;
+    }
+    clearHistory();
+    aiStore.setActiveSession(null);
+    showHistoryPanel.value = false;
+    showAllHistory.value = false;
+    diffMessageId.value = null;
+    expandedReasoningIds.value = new Set();
+    sessionError.value = null;
+    frozenPanelHeight.value = null;
+    instruction.value = '';
+    triggerMode.value = null;
+    triggerQuery.value = '';
+    referencedSelection.value = '';
+    autoResizeInput();
+  },
+);
+
 /** 刚复制过的消息 id（短暂显示「已复制」）。 */
 const copiedMessageId = ref<string | null>(null);
 let copyResetTimer: ReturnType<typeof setTimeout> | null = null;
@@ -257,6 +346,43 @@ let copyResetTimer: ReturnType<typeof setTimeout> | null = null;
 const RECENT_VISIBLE_COUNT = 12;
 
 const activeSession = computed(() => aiStore.activeSession);
+
+/** 当前会话引用的选区/文档内容（在会话详情顶部展示）。 */
+const activeQuotedContent = computed(() =>
+  extractQuotedContent(activeSession.value?.sourceContext),
+);
+/** 选区块是否展开（默认折叠为单行预览）。 */
+const quotedContentExpanded = ref(false);
+watch(activeSession, () => {
+  quotedContentExpanded.value = false;
+});
+
+/** 历史列表首项「当前会话」：由内存中的活跃会话构造，即使尚未落盘也能显示。 */
+const currentSessionItem = computed(() => {
+  const s = activeSession.value;
+  if (!s) {
+    return null;
+  }
+  const preview = extractQuotedContent(s.sourceContext).replace(/\s+/g, ' ').trim().slice(0, 80);
+  return {
+    id: s.id,
+    title: s.title || s.feature,
+    selectionPreview: preview,
+    updatedAtMs: s.updatedAtMs,
+    status: s.status,
+  };
+});
+
+/** 历史列表中除当前会话外的其它会话（避免同一会话重复出现）。 */
+const otherHistorySessions = computed(() =>
+  historySessions.value.filter((item) => item.id !== activeSession.value?.id),
+);
+
+/** 点击「当前会话」：关闭抽屉回到会话窗口，输入框聚焦以继续对话。 */
+function backToCurrentSession() {
+  showHistoryPanel.value = false;
+  void nextTick(() => inputFieldRef.value?.focus());
+}
 
 /** 被折叠的早期消息（showAllHistory=false 时不可见）。 */
 const hiddenOldMessages = computed(() => {
@@ -695,6 +821,7 @@ async function submit() {
       title: '选区改写',
       sourceContext: contextMessages,
       instruction: effectiveText,
+      folderPath: currentFolderPath.value,
       onDelta: (_delta, sessionId, messageId) => {
         frozenPanelHeight.value = null; // 新内容开始输出，恢复高度自适应
         streamingSessionId.value = sessionId;
@@ -756,6 +883,7 @@ function startNewSession() {
   sessionError.value = null;
   showAllHistory.value = false;
   diffMessageId.value = null;
+  showHistoryPanel.value = false;
 }
 
 /** 采纳某条 assistant 回复：把该轮内容插入编辑器（有选区则替换，无选区光标处插入），
@@ -841,6 +969,49 @@ function onResizeStart(event: PointerEvent) {
   window.addEventListener('pointermove', onMove);
   window.addEventListener('pointerup', onUp);
 }
+
+// ── 上下拖动调整高度（顶缘向下/向上拖；上限与前最大高度 85vh 一致） ──
+const DOCK_HEIGHT_MIN_RATIO = 0.45; // 与 .ai-dock-panel 的 min-height 一致
+const DOCK_HEIGHT_MAX_RATIO = 0.85; // 与 .ai-dock-panel 的 max-height 一致
+/** 用户手动设定的高度（null = 随内容自适应，下限 45vh / 上限 85vh）。 */
+const dockHeight = ref<number | null>(null);
+
+function clampDockHeight(height: number): number {
+  const min = Math.round(window.innerHeight * DOCK_HEIGHT_MIN_RATIO);
+  const max = Math.round(window.innerHeight * DOCK_HEIGHT_MAX_RATIO);
+  return Math.min(Math.max(Math.round(height), min), max);
+}
+
+function onHeightResizeStart(event: PointerEvent) {
+  event.preventDefault();
+  isResizing.value = true;
+  const startY = event.clientY;
+  // 当前实际高度作为起点（自适应态时读 DOM 实测值）。
+  const startHeight = panelRef.value?.getBoundingClientRect().height
+    ?? Math.round(window.innerHeight * DOCK_HEIGHT_MIN_RATIO);
+  const onMove = (moveEvent: PointerEvent) => {
+    // 向上拖（clientY 变小）= 变高
+    dockHeight.value = clampDockHeight(startHeight + (startY - moveEvent.clientY));
+  };
+  const onUp = () => {
+    isResizing.value = false;
+    window.removeEventListener('pointermove', onMove);
+    window.removeEventListener('pointerup', onUp);
+  };
+  window.addEventListener('pointermove', onMove);
+  window.addEventListener('pointerup', onUp);
+}
+
+/** 双击顶缘：清除手动高度，恢复随内容自适应。 */
+function resetDockHeight() {
+  dockHeight.value = null;
+}
+
+/** 面板高度样式：手动高度优先，其次「新建会话冻结高度」，否则自适应。 */
+const panelHeightStyle = computed(() => {
+  const height = dockHeight.value ?? frozenPanelHeight.value;
+  return height !== null ? { height: `${height}px` } : undefined;
+});
 
 async function scrollToBottom() {
   await nextTick();
@@ -971,6 +1142,7 @@ async function runFeatureDetailed(
     title: spec.title,
     sourceContext: spec.context,
     instruction: instructionOverride?.trim() || spec.instruction,
+    folderPath: currentFolderPath.value,
     onDelta: (_delta, sessionId, messageId) => {
       streamingSessionId.value = sessionId;
       streamingMessageId.value = messageId;
@@ -1071,8 +1243,15 @@ defineExpose({ runFeature });
         <div
           ref="panelRef"
           class="ai-dock-panel"
-          :style="frozenPanelHeight !== null ? { height: `${frozenPanelHeight}px` } : undefined"
+          :style="panelHeightStyle"
         >
+          <!-- 顶缘拖动条：上下拖动调整高度（上限 85vh），双击恢复自适应。 -->
+          <div
+            class="ai-dock-height-resizer"
+            title="拖动调整高度（双击恢复自适应）"
+            @pointerdown="onHeightResizeStart"
+            @dblclick="resetDockHeight"
+          />
           <div class="ai-dock-header">
             <span class="ai-dock-title">✨ AI 助手</span>
             <button
@@ -1084,6 +1263,20 @@ defineExpose({ runFeature });
             >
               新建会话
             </button>
+            <!-- 会话历史按钮：位于收起按钮左边，点击展开/收起历史抽屉。 -->
+            <button
+              class="ai-dock-header-icon ai-history-trigger"
+              type="button"
+              :class="{ 'ai-history-trigger--active': showHistoryPanel }"
+              :title="`会话历史（当前文件夹：${currentFolderLabel}）`"
+              :aria-expanded="showHistoryPanel"
+              @click="toggleHistoryPanel"
+            >
+              <svg class="ai-dock-header-icon-svg" viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M8 1.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13Z" fill="none" stroke="currentColor" stroke-width="1.3" />
+                <path d="M8 4.5V8l2.5 1.8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </button>
             <button class="ai-dock-collapse" type="button" title="收起" @click="isExpanded = false">
               <svg class="ai-dock-collapse-icon" viewBox="0 0 16 16" aria-hidden="true">
                 <path d="M3.5 6 L8 10.5 L12.5 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
@@ -1091,320 +1284,407 @@ defineExpose({ runFeature });
             </button>
           </div>
 
-          <div ref="messageAreaRef" class="ai-dock-messages">
-            <template v-if="activeSession">
-              <!-- 历史轮次折叠：超出 recentVisibleRounds 的早期消息折叠为一行 -->
-              <button
-                v-if="hiddenOldMessages.length > 0"
-                class="ai-history-toggle"
-                type="button"
-                @click="showAllHistory = !showAllHistory"
-              >
-                {{ showAllHistory ? '收起历史' : `展开更早的 ${hiddenOldMessages.length} 条消息` }}
-              </button>
-              <template v-for="message in visibleMessages" :key="message.id">
-                <div class="ai-msg" :class="`ai-msg--${message.role}`">
-                  <!-- 思考型模型的推理过程：放在正式回复气泡上方，默认折叠为一行；收到思考内容时等待文案已隐藏。 -->
-                  <div
-                    v-if="hasReasoning(message)"
-                    class="ai-reasoning"
-                    :class="{ 'ai-reasoning--expanded': isReasoningExpanded(message.id) }"
+          <!-- 内容区：历史视图与会话视图互斥；两者都作为普通 flex 子元素参与高度，
+               面板随内容增高（上限 85vh），内容超出上限时各自内部滚动。 -->
+          <div class="ai-dock-content">
+            <!-- 会话历史抽屉：只显示当前编辑文件所在文件夹的历史会话。 -->
+            <div v-if="showHistoryPanel" class="ai-history-panel">
+              <div class="ai-history-header">
+                <span class="ai-history-title">会话历史</span>
+                <span class="ai-history-folder" :title="historyFolder">
+                  📁 {{ currentFolderLabel }}
+                </span>
+                <button class="ai-history-close" type="button" title="关闭历史" @click="showHistoryPanel = false">✕</button>
+              </div>
+              <div class="ai-history-list">
+                <div v-if="historyLoading" class="ai-history-empty">加载中…</div>
+                <div v-else-if="historyError" class="ai-history-empty ai-history-error">
+                  加载失败：{{ historyError }}
+                </div>
+                <div v-else-if="!historyFolder" class="ai-history-empty">
+                  当前没有打开的本地文件，无法确定文件夹。
+                </div>
+                <div
+                  v-else-if="!currentSessionItem && otherHistorySessions.length === 0"
+                  class="ai-history-empty"
+                >
+                  当前文件夹暂无 AI 会话历史。
+                </div>
+                <template v-else>
+                  <!-- 第一条固定为当前会话：标注「当前」，点击回到会话继续对话。 -->
+                  <button
+                    v-if="currentSessionItem"
+                    type="button"
+                    class="ai-history-item ai-history-item--current"
+                    @click="backToCurrentSession"
                   >
+                    <span class="ai-history-item-top">
+                      <span class="ai-history-item-title">{{ currentSessionItem.title }}</span>
+                      <span class="ai-history-current-badge">当前</span>
+                    </span>
+                    <span v-if="currentSessionItem.selectionPreview" class="ai-history-item-selection">
+                      📎 {{ currentSessionItem.selectionPreview }}
+                    </span>
+                    <span class="ai-history-item-meta">
+                      {{ formatSessionTime(currentSessionItem.updatedAtMs) }}
+                      <span>点击回到当前会话继续对话</span>
+                    </span>
+                  </button>
+                  <button
+                    v-for="item in otherHistorySessions"
+                    :key="item.id"
+                    class="ai-history-item"
+                    :class="{ 'ai-history-item--active': item.id === activeSession?.id }"
+                    type="button"
+                    @click="openHistorySession(item.id)"
+                  >
+                    <span class="ai-history-item-title">{{ item.title || item.feature }}</span>
+                    <span v-if="item.selectionPreview" class="ai-history-item-selection">
+                      📎 {{ item.selectionPreview }}
+                    </span>
+                    <span class="ai-history-item-meta">
+                      {{ formatSessionTime(item.updatedAtMs) }}
+                      <span v-if="item.status === 'accepted'" class="ai-history-item-status">已采纳</span>
+                    </span>
+                  </button>
+                </template>
+              </div>
+              <p class="ai-history-note">选中历史会话后可在下方输入框继续对话；历史按当前文件所在文件夹显示。</p>
+            </div>
+
+            <template v-else>
+              <div ref="messageAreaRef" class="ai-dock-messages">
+                <template v-if="activeSession">
+                  <!-- 会话引用的选区/文档内容：默认折叠为单行，点击展开全文 -->
+                  <div v-if="activeQuotedContent" class="ai-quoted">
                     <button
-                      class="ai-reasoning-toggle"
+                      class="ai-quoted-toggle"
                       type="button"
-                      @click="toggleReasoning(message.id)"
+                      :aria-expanded="quotedContentExpanded"
+                      @click="quotedContentExpanded = !quotedContentExpanded"
                     >
-                      <span class="ai-reasoning-caret">{{ isReasoningExpanded(message.id) ? '▾' : '▸' }}</span>
-                      <span class="ai-reasoning-label">💭 思考过程</span>
-                      <span v-if="!isReasoningExpanded(message.id)" class="ai-reasoning-preview">
-                        {{ message.reasoning!.replace(/\s+/g, ' ').slice(0, 40) }}
+                      <span class="ai-quoted-caret">{{ quotedContentExpanded ? '▾' : '▸' }}</span>
+                      <span class="ai-quoted-label">📎 引用内容</span>
+                      <span v-if="!quotedContentExpanded" class="ai-quoted-preview">
+                        {{ activeQuotedContent.replace(/\s+/g, ' ').slice(0, 60) }}
                       </span>
                     </button>
-                    <div v-if="isReasoningExpanded(message.id)" class="ai-reasoning-body">
-                      {{ message.reasoning }}
-                    </div>
+                    <pre v-if="quotedContentExpanded" class="ai-quoted-body">{{ activeQuotedContent }}</pre>
                   </div>
-                  <!-- assistant：Markdown 渲染（流式中纯文本防抖动，完成后富文本）
+                  <!-- 历史轮次折叠：超出 recentVisibleRounds 的早期消息折叠为一行 -->
+                  <button
+                    v-if="hiddenOldMessages.length > 0"
+                    class="ai-history-toggle"
+                    type="button"
+                    @click="showAllHistory = !showAllHistory"
+                  >
+                    {{ showAllHistory ? '收起历史' : `展开更早的 ${hiddenOldMessages.length} 条消息` }}
+                  </button>
+                  <template v-for="message in visibleMessages" :key="message.id">
+                    <div class="ai-msg" :class="`ai-msg--${message.role}`">
+                      <!-- 思考型模型的推理过程：放在正式回复气泡上方，默认折叠为一行；收到思考内容时等待文案已隐藏。 -->
+                      <div
+                        v-if="hasReasoning(message)"
+                        class="ai-reasoning"
+                        :class="{ 'ai-reasoning--expanded': isReasoningExpanded(message.id) }"
+                      >
+                        <button
+                          class="ai-reasoning-toggle"
+                          type="button"
+                          @click="toggleReasoning(message.id)"
+                        >
+                          <span class="ai-reasoning-caret">{{ isReasoningExpanded(message.id) ? '▾' : '▸' }}</span>
+                          <span class="ai-reasoning-label">💭 思考过程</span>
+                          <span v-if="!isReasoningExpanded(message.id)" class="ai-reasoning-preview">
+                            {{ message.reasoning!.replace(/\s+/g, ' ').slice(0, 40) }}
+                          </span>
+                        </button>
+                        <div v-if="isReasoningExpanded(message.id)" class="ai-reasoning-body">
+                          {{ message.reasoning }}
+                        </div>
+                      </div>
+                      <!-- assistant：Markdown 渲染（流式中纯文本防抖动，完成后富文本）
                    等待首个 token / 结束后仍为空的消息都不走这里，交下面分支处理，
                    避免渲染出一个空白气泡。 -->
-                  <!-- eslint-disable vue/no-v-html -- 内容经 ai-markdown html:false 转义，无原始 HTML -->
-                  <div
-                    v-if="shouldRenderMarkdown(message)"
-                    class="ai-msg-bubble ai-msg-markdown"
-                    v-html="renderAiMessageMarkdown(message.content || '')"
-                  />
-                  <!-- eslint-enable vue/no-v-html -->
-                  <!-- user / 流式中 / 等待中：纯文本；只有思考内容时不出空白气泡 -->
-                  <div v-else-if="!isReasoningOnly(message)" class="ai-msg-bubble">
-                    <!-- 等待首个 token：显示占位文案 + 呼吸点，避免空白气泡 -->
-                    <span
-                      v-if="isAwaitingFirstToken(message)"
-                      class="ai-waiting"
-                      role="status"
-                      aria-live="polite"
-                    >
-                      <span class="ai-waiting-text">正在等待 AI 回复</span>
-                      <span class="ai-waiting-dots" aria-hidden="true">
-                        <span class="ai-waiting-dot"></span>
-                        <span class="ai-waiting-dot"></span>
-                        <span class="ai-waiting-dot"></span>
-                      </span>
-                    </span>
-                    <template v-else-if="isStreamingMessage(message)">
-                      {{ message.content }}<span class="ai-cursor">▍</span>
-                    </template>
-                    <!-- 已结束却没有内容（例如中途取消）：不留空白气泡，给一句说明 -->
-                    <span
-                      v-else-if="message.role === 'assistant' && !(message.content ?? '').trim()"
-                      class="ai-msg-placeholder"
-                    >
-                      本轮没有返回内容
-                    </span>
-                    <template v-else>{{ message.content }}</template>
-                    <span v-if="message.usage?.totalTokens" class="ai-msg-tokens">
-                      {{ message.usage.estimated ? '~' : '' }}{{ message.usage.totalTokens }} tokens
-                    </span>
-                    <!-- assistant 轮操作行：对比上一版 -->
-                    <span
-                      v-if="message.role === 'assistant' && previousAssistantContent(message.id)"
-                      class="ai-msg-actions"
-                    >
-                      <button
-                        class="ai-msg-action-btn"
-                        type="button"
-                        @click="toggleDiff(message.id)"
-                      >
-                        {{ diffMessageId === message.id ? '收起对比' : '对比上一版' }}
-                      </button>
-                    </span>
-                  </div>
-                  <!-- 行内 Diff 视图（行级 + - 标记） -->
-                  <div v-if="diffMessageId === message.id" class="ai-diff">
-                    <div
-                      v-for="(line, index) in diffLines(previousAssistantContent(message.id) ?? '', message.content)"
-                      :key="index"
-                      class="ai-diff-line"
-                      :class="`ai-diff-line--${line.type}`"
-                    >
-                      {{ line.text }}
-                    </div>
-                  </div>
-                  <!-- 每条消息的底部操作：用户消息仅复制；assistant 消息复制 + 插入。
+                      <!-- eslint-disable vue/no-v-html -- 内容经 ai-markdown html:false 转义，无原始 HTML -->
+                      <div
+                        v-if="shouldRenderMarkdown(message)"
+                        class="ai-msg-bubble ai-msg-markdown"
+                        v-html="renderAiMessageMarkdown(message.content || '')"
+                      />
+                      <!-- eslint-enable vue/no-v-html -->
+                      <!-- user / 流式中 / 等待中：纯文本；只有思考内容时不出空白气泡 -->
+                      <div v-else-if="!isReasoningOnly(message)" class="ai-msg-bubble">
+                        <!-- 等待首个 token：显示占位文案 + 呼吸点，避免空白气泡 -->
+                        <span
+                          v-if="isAwaitingFirstToken(message)"
+                          class="ai-waiting"
+                          role="status"
+                          aria-live="polite"
+                        >
+                          <span class="ai-waiting-text">正在等待 AI 回复</span>
+                          <span class="ai-waiting-dots" aria-hidden="true">
+                            <span class="ai-waiting-dot"></span>
+                            <span class="ai-waiting-dot"></span>
+                            <span class="ai-waiting-dot"></span>
+                          </span>
+                        </span>
+                        <template v-else-if="isStreamingMessage(message)">
+                          {{ message.content }}<span class="ai-cursor">▍</span>
+                        </template>
+                        <!-- 已结束却没有内容（例如中途取消）：不留空白气泡，给一句说明 -->
+                        <span
+                          v-else-if="message.role === 'assistant' && !(message.content ?? '').trim()"
+                          class="ai-msg-placeholder"
+                        >
+                          本轮没有返回内容
+                        </span>
+                        <template v-else>{{ message.content }}</template>
+                        <span v-if="message.usage?.totalTokens" class="ai-msg-tokens">
+                          {{ message.usage.estimated ? '~' : '' }}{{ message.usage.totalTokens }} tokens
+                        </span>
+                        <!-- assistant 轮操作行：对比上一版 -->
+                        <span
+                          v-if="message.role === 'assistant' && previousAssistantContent(message.id)"
+                          class="ai-msg-actions"
+                        >
+                          <button
+                            class="ai-msg-action-btn"
+                            type="button"
+                            @click="toggleDiff(message.id)"
+                          >
+                            {{ diffMessageId === message.id ? '收起对比' : '对比上一版' }}
+                          </button>
+                        </span>
+                      </div>
+                      <!-- 行内 Diff 视图（行级 + - 标记） -->
+                      <div v-if="diffMessageId === message.id" class="ai-diff">
+                        <div
+                          v-for="(line, index) in diffLines(previousAssistantContent(message.id) ?? '', message.content)"
+                          :key="index"
+                          class="ai-diff-line"
+                          :class="`ai-diff-line--${line.type}`"
+                        >
+                          {{ line.text }}
+                        </div>
+                      </div>
+                      <!-- 每条消息的底部操作：用户消息仅复制；assistant 消息复制 + 插入。
                    等待回复时没有内容可复制，先不显示，避免空操作。 -->
-                  <div v-if="!isAwaitingFirstToken(message)" class="ai-msg-toolbar">
-                    <button
-                      class="ai-msg-tool"
-                      type="button"
-                      :title="copiedMessageId === message.id ? '已复制' : '复制内容'"
-                      @click="copyMessage(message)"
-                    >
-                      {{ copiedMessageId === message.id ? '✓ 已复制' : '⧉ 复制' }}
-                    </button>
-                    <button
-                      v-if="message.role === 'assistant' && message.status === 'done'"
-                      class="ai-msg-tool ai-msg-tool--insert"
-                      type="button"
-                      title="把这条回复插入编辑器（有选区则替换选区）"
-                      @click="insertMessage(message)"
-                    >
-                      ⤵ 插入
-                    </button>
+                      <div v-if="!isAwaitingFirstToken(message)" class="ai-msg-toolbar">
+                        <button
+                          class="ai-msg-tool"
+                          type="button"
+                          :title="copiedMessageId === message.id ? '已复制' : '复制内容'"
+                          @click="copyMessage(message)"
+                        >
+                          {{ copiedMessageId === message.id ? '✓ 已复制' : '⧉ 复制' }}
+                        </button>
+                        <button
+                          v-if="message.role === 'assistant' && message.status === 'done'"
+                          class="ai-msg-tool ai-msg-tool--insert"
+                          type="button"
+                          title="把这条回复插入编辑器（有选区则替换选区）"
+                          @click="insertMessage(message)"
+                        >
+                          ⤵ 插入
+                        </button>
+                      </div>
+                    </div>
+                  </template>
+                </template>
+                <div v-else class="ai-dock-empty">
+                  <p>选中内容后输入指令（如「润色」「改正式」），</p>
+                  <p>或直接提问开始会话。结果可继续修改，满意后插入。</p>
+                </div>
+                <div v-if="sessionError" class="ai-session-error">⚠ {{ sessionError }}</div>
+              </div>
+
+              <!-- 工作区整理结果清单（逐项确认，不静默应用） -->
+              <div v-if="isAuditing || auditIssues.length > 0" class="ai-audit-panel">
+                <div class="ai-audit-header">
+                  <span>🧹 工作区整理{{ isAuditing ? '（扫描中…）' : `（${auditIssues.length} 项）` }}</span>
+                  <button class="ai-msg-action-btn" type="button" @click="auditIssues = []">关闭</button>
+                </div>
+                <div v-for="(issue, index) in auditIssues" :key="index" class="ai-audit-item">
+                  <span
+                    class="ai-audit-kind"
+                    :class="`ai-audit-kind--${issue.kind}`"
+                  >{{ issue.kind === 'duplicate' ? '重名' : issue.kind === 'missingImage' ? '缺图' : issue.kind === 'ok' ? '✓' : issue.kind === 'info' ? 'ℹ' : '⚠' }}</span>
+                  <div class="ai-audit-body">
+                    <div class="ai-audit-message">{{ issue.message }}</div>
+                    <div v-if="issue.detail" class="ai-audit-detail">{{ issue.detail }}</div>
                   </div>
                 </div>
-              </template>
-            </template>
-            <div v-else class="ai-dock-empty">
-              <p>选中内容后输入指令（如「润色」「改正式」），</p>
-              <p>或直接提问开始会话。结果可继续修改，满意后插入。</p>
-            </div>
-            <div v-if="sessionError" class="ai-session-error">⚠ {{ sessionError }}</div>
-          </div>
-
-          <!-- 工作区整理结果清单（逐项确认，不静默应用） -->
-          <div v-if="isAuditing || auditIssues.length > 0" class="ai-audit-panel">
-            <div class="ai-audit-header">
-              <span>🧹 工作区整理{{ isAuditing ? '（扫描中…）' : `（${auditIssues.length} 项）` }}</span>
-              <button class="ai-msg-action-btn" type="button" @click="auditIssues = []">关闭</button>
-            </div>
-            <div v-for="(issue, index) in auditIssues" :key="index" class="ai-audit-item">
-              <span
-                class="ai-audit-kind"
-                :class="`ai-audit-kind--${issue.kind}`"
-              >{{ issue.kind === 'duplicate' ? '重名' : issue.kind === 'missingImage' ? '缺图' : issue.kind === 'ok' ? '✓' : issue.kind === 'info' ? 'ℹ' : '⚠' }}</span>
-              <div class="ai-audit-body">
-                <div class="ai-audit-message">{{ issue.message }}</div>
-                <div v-if="issue.detail" class="ai-audit-detail">{{ issue.detail }}</div>
+                <p class="ai-audit-note">整理建议仅作提示；修改需你在编辑器中手动完成，AI 不会静默改动文件。</p>
               </div>
-            </div>
-            <p class="ai-audit-note">整理建议仅作提示；修改需你在编辑器中手动完成，AI 不会静默改动文件。</p>
-          </div>
 
-          <div class="ai-dock-input">
-            <div class="ai-input-wrap">
-              <!-- / 命令弹窗 -->
-              <div v-if="triggerMode === 'slash'" class="ai-trigger-pop">
-                <div
-                  v-for="(item, index) in filteredSlashItems"
-                  :key="item.id"
-                  class="ai-trigger-item"
-                  :class="{ 'ai-trigger-item--active': index === triggerSelectedIndex }"
-                  @mouseenter="triggerSelectedIndex = index"
-                  @mousedown.prevent="applySlashItem(item)"
-                >
-                  <span class="ai-trigger-icon">{{ item.icon }}</span>
-                  <div class="ai-trigger-text">
-                    <div class="ai-trigger-title">{{ item.title }}</div>
-                    <div class="ai-trigger-desc">{{ item.desc }}</div>
-                  </div>
-                </div>
-                <div v-if="filteredSlashItems.length === 0" class="ai-trigger-empty">
-                  没有匹配的命令
-                </div>
-              </div>
-              <!-- @ 引用弹窗 -->
-              <div v-else-if="triggerMode === 'ref'" class="ai-trigger-pop">
-                <div
-                  class="ai-trigger-item"
-                  :class="{
-                    'ai-trigger-item--active': triggerSelectedIndex === 0,
-                    'ai-trigger-item--disabled': !hasSelection,
-                  }"
-                  @mouseenter="triggerSelectedIndex = 0"
-                  @mousedown.prevent="applyRef"
-                >
-                  <span class="ai-trigger-icon">📎</span>
-                  <div class="ai-trigger-text">
-                    <div class="ai-trigger-title">引用编辑器选区</div>
-                    <div class="ai-trigger-desc">
-                      {{
-                        hasSelection
-                          ? `已选中 ${selectionSnapshot.length} 字，回车插入引用`
-                          : '编辑器中没有选中内容'
-                      }}
+              <div class="ai-dock-input">
+                <div class="ai-input-wrap">
+                  <!-- / 命令弹窗 -->
+                  <div v-if="triggerMode === 'slash'" class="ai-trigger-pop">
+                    <div
+                      v-for="(item, index) in filteredSlashItems"
+                      :key="item.id"
+                      class="ai-trigger-item"
+                      :class="{ 'ai-trigger-item--active': index === triggerSelectedIndex }"
+                      @mouseenter="triggerSelectedIndex = index"
+                      @mousedown.prevent="applySlashItem(item)"
+                    >
+                      <span class="ai-trigger-icon">{{ item.icon }}</span>
+                      <div class="ai-trigger-text">
+                        <div class="ai-trigger-title">{{ item.title }}</div>
+                        <div class="ai-trigger-desc">{{ item.desc }}</div>
+                      </div>
+                    </div>
+                    <div v-if="filteredSlashItems.length === 0" class="ai-trigger-empty">
+                      没有匹配的命令
                     </div>
                   </div>
+                  <!-- @ 引用弹窗 -->
+                  <div v-else-if="triggerMode === 'ref'" class="ai-trigger-pop">
+                    <div
+                      class="ai-trigger-item"
+                      :class="{
+                        'ai-trigger-item--active': triggerSelectedIndex === 0,
+                        'ai-trigger-item--disabled': !hasSelection,
+                      }"
+                      @mouseenter="triggerSelectedIndex = 0"
+                      @mousedown.prevent="applyRef"
+                    >
+                      <span class="ai-trigger-icon">📎</span>
+                      <div class="ai-trigger-text">
+                        <div class="ai-trigger-title">引用编辑器选区</div>
+                        <div class="ai-trigger-desc">
+                          {{
+                            hasSelection
+                              ? `已选中 ${selectionSnapshot.length} 字，回车插入引用`
+                              : '编辑器中没有选中内容'
+                          }}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                  <textarea
+                    ref="inputFieldRef"
+                    v-model="instruction"
+                    class="ai-dock-input-field"
+                    rows="1"
+                    placeholder="输入指令；/ 选命令，@ 引用选区，Shift+Enter 换行"
+                    @input="onInputChange"
+                    @keydown="onInputKeydown"
+                  />
                 </div>
-              </div>
-              <textarea
-                ref="inputFieldRef"
-                v-model="instruction"
-                class="ai-dock-input-field"
-                rows="1"
-                placeholder="输入指令；/ 选命令，@ 引用选区，Shift+Enter 换行"
-                @input="onInputChange"
-                @keydown="onInputKeydown"
-              />
-            </div>
-            <button
-              v-if="aiStore.streaming"
-              class="ai-dock-btn ai-dock-btn--stop"
-              type="button"
-              @click="stop"
-            >
-              停止
-            </button>
-            <button
-              v-else
-              class="ai-dock-btn ai-dock-btn--primary"
-              type="button"
-              :disabled="!instruction.trim()"
-              @click="submit"
-            >
-              发送
-            </button>
-          </div>
-
-          <!-- Token 汇总行：左侧为累计 tokens 与状态提示，右侧为切换提示。 -->
-          <div class="ai-dock-footer">
-            <span class="ai-dock-footer-left">
-              <span>会话累计 {{ sessionTotalTokens }} tokens</span>
-              <span v-if="!aiConfigStore.config.global.enabled">（AI 功能已在设置中关闭）</span>
-              <span v-else-if="!aiConfigStore.isAiUsable">（尚未启用 Provider 或未选择默认模型）</span>
-            </span>
-            <span class="ai-dock-footer-right">
-              <span v-if="modelSwitchMessage" class="ai-dock-switcher-hint">{{ modelSwitchMessage }}</span>
-            </span>
-          </div>
-
-          <!-- 默认 Provider / 模型切换条：放在窗口最下面。会话界面直接切换默认项，
-           切换后立即落盘；对之后的新会话（及当前会话的后续轮次）生效。 -->
-          <div class="ai-dock-switcher">
-            <label class="ai-dock-switcher-field">
-              <span class="ai-dock-switcher-label">Provider</span>
-              <select
-                class="ai-dock-select"
-                :value="activeProviderId"
-                :disabled="aiStore.streaming || dockProviders.length === 0"
-                title="切换会话默认 Provider"
-                @change="onDockProviderChange"
-              >
-                <option v-if="dockProviders.length === 0" value="">未启用任何 Provider</option>
-                <option v-for="provider in dockProviders" :key="provider.id" :value="provider.id">
-                  {{ provider.name }}{{ aiConfigStore.isDefaultProvider(provider.id) ? '（默认）' : '' }}
-                </option>
-              </select>
-            </label>
-            <div class="ai-dock-switcher-field">
-              <span class="ai-dock-switcher-label">模型</span>
-              <div ref="modelDropdownRef" class="ai-model-dropdown">
                 <button
-                  class="ai-dock-select ai-model-dropdown-trigger"
+                  v-if="aiStore.streaming"
+                  class="ai-dock-btn ai-dock-btn--stop"
                   type="button"
-                  :disabled="aiStore.streaming || !activeProvider || dockModelOptions.length === 0"
-                  title="更新默认模型（下一轮会话生效）"
-                  @click="toggleModelDropdown"
+                  @click="stop"
                 >
-                  <span class="ai-model-dropdown-value">{{ currentModelLabel }}</span>
-                  <span class="ai-model-dropdown-caret" aria-hidden="true">▾</span>
+                  停止
                 </button>
-                <!-- 向上弹出：Teleport 到 body 并用 fixed 定位，列表完整展开在
-                 触发按钮上方，不被面板 overflow:hidden 裁切。 -->
-                <Teleport to="body">
-                  <div
-                    v-if="isModelDropdownOpen"
-                    class="ai-model-dropdown-menu"
-                    :style="modelDropdownStyle"
-                  >
-                    <button
-                      v-for="option in dockModelOptions"
-                      :key="option.id"
-                      class="ai-model-dropdown-item"
-                      :class="{ 'ai-model-dropdown-item--active': option.id === currentModelId }"
-                      type="button"
-                      @click="chooseModel(option.id)"
-                    >
-                      <span class="ai-model-dropdown-item-check">{{ option.id === currentModelId ? '✓' : '' }}</span>
-                      <span class="ai-model-dropdown-item-label">{{ option.label }}</span>
-                    </button>
-                    <div v-if="dockModelOptions.length === 0" class="ai-model-dropdown-empty">
-                      暂无可用模型
-                    </div>
-                  </div>
-                </Teleport>
+                <button
+                  v-else
+                  class="ai-dock-btn ai-dock-btn--primary"
+                  type="button"
+                  :disabled="!instruction.trim()"
+                  @click="submit"
+                >
+                  发送
+                </button>
               </div>
-            </div>
-            <!-- 刷新按钮紧跟在模型列表之后。 -->
-            <button
-              class="ai-dock-switcher-refresh"
-              type="button"
-              :disabled="modelCatalog.isSyncing.value || aiStore.streaming || !activeProvider"
-              title="从远端重新同步模型列表"
-              @click="refreshDockModels"
-            >
-              {{ modelCatalog.isSyncing.value ? '…' : '↻' }}
-            </button>
-            <!-- 底部收起按钮：位于刷新按钮右侧。 -->
-            <button
-              class="ai-dock-switcher-collapse"
-              type="button"
-              title="收起"
-              @click="isExpanded = false"
-            >
-              <svg class="ai-dock-collapse-icon" viewBox="0 0 16 16" aria-hidden="true">
-                <path d="M3.5 6 L8 10.5 L12.5 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
-              </svg>
-            </button>
+
+              <!-- Token 汇总行：左侧为累计 tokens 与状态提示，右侧为切换提示。 -->
+              <div class="ai-dock-footer">
+                <span class="ai-dock-footer-left">
+                  <span>会话累计 {{ sessionTotalTokens }} tokens</span>
+                  <span v-if="!aiConfigStore.config.global.enabled">（AI 功能已在设置中关闭）</span>
+                  <span v-else-if="!aiConfigStore.isAiUsable">（尚未启用 Provider 或未选择默认模型）</span>
+                </span>
+                <span class="ai-dock-footer-right">
+                  <span v-if="modelSwitchMessage" class="ai-dock-switcher-hint">{{ modelSwitchMessage }}</span>
+                </span>
+              </div>
+
+              <!-- 默认 Provider / 模型切换条：放在窗口最下面。会话界面直接切换默认项，
+           切换后立即落盘；对之后的新会话（及当前会话的后续轮次）生效。 -->
+              <div class="ai-dock-switcher">
+                <label class="ai-dock-switcher-field">
+                  <span class="ai-dock-switcher-label">Provider</span>
+                  <select
+                    class="ai-dock-select"
+                    :value="activeProviderId"
+                    :disabled="aiStore.streaming || dockProviders.length === 0"
+                    title="切换会话默认 Provider"
+                    @change="onDockProviderChange"
+                  >
+                    <option v-if="dockProviders.length === 0" value="">未启用任何 Provider</option>
+                    <option v-for="provider in dockProviders" :key="provider.id" :value="provider.id">
+                      {{ provider.name }}{{ aiConfigStore.isDefaultProvider(provider.id) ? '（默认）' : '' }}
+                    </option>
+                  </select>
+                </label>
+                <div class="ai-dock-switcher-field">
+                  <span class="ai-dock-switcher-label">模型</span>
+                  <div ref="modelDropdownRef" class="ai-model-dropdown">
+                    <button
+                      class="ai-dock-select ai-model-dropdown-trigger"
+                      type="button"
+                      :disabled="aiStore.streaming || !activeProvider || dockModelOptions.length === 0"
+                      title="更新默认模型（下一轮会话生效）"
+                      @click="toggleModelDropdown"
+                    >
+                      <span class="ai-model-dropdown-value">{{ currentModelLabel }}</span>
+                      <span class="ai-model-dropdown-caret" aria-hidden="true">▾</span>
+                    </button>
+                    <!-- 向上弹出：Teleport 到 body 并用 fixed 定位，列表完整展开在
+                 触发按钮上方，不被面板 overflow:hidden 裁切。 -->
+                    <Teleport to="body">
+                      <div
+                        v-if="isModelDropdownOpen"
+                        class="ai-model-dropdown-menu"
+                        :style="modelDropdownStyle"
+                      >
+                        <button
+                          v-for="option in dockModelOptions"
+                          :key="option.id"
+                          class="ai-model-dropdown-item"
+                          :class="{ 'ai-model-dropdown-item--active': option.id === currentModelId }"
+                          type="button"
+                          @click="chooseModel(option.id)"
+                        >
+                          <span class="ai-model-dropdown-item-check">{{ option.id === currentModelId ? '✓' : '' }}</span>
+                          <span class="ai-model-dropdown-item-label">{{ option.label }}</span>
+                        </button>
+                        <div v-if="dockModelOptions.length === 0" class="ai-model-dropdown-empty">
+                          暂无可用模型
+                        </div>
+                      </div>
+                    </Teleport>
+                  </div>
+                </div>
+                <!-- 刷新按钮紧跟在模型列表之后。 -->
+                <button
+                  class="ai-dock-switcher-refresh"
+                  type="button"
+                  :disabled="modelCatalog.isSyncing.value || aiStore.streaming || !activeProvider"
+                  title="从远端重新同步模型列表"
+                  @click="refreshDockModels"
+                >
+                  {{ modelCatalog.isSyncing.value ? '…' : '↻' }}
+                </button>
+                <!-- 底部收起按钮：位于刷新按钮右侧。 -->
+                <button
+                  class="ai-dock-switcher-collapse"
+                  type="button"
+                  title="收起"
+                  @click="isExpanded = false"
+                >
+                  <svg class="ai-dock-collapse-icon" viewBox="0 0 16 16" aria-hidden="true">
+                    <path d="M3.5 6 L8 10.5 L12.5 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+                  </svg>
+                </button>
+              </div>
+            </template>
           </div>
         </div>
       </div>
@@ -1484,6 +1764,22 @@ defineExpose({ runFeature });
 
 .ai-dock-resizer:hover,
 .ai-dock--resizing .ai-dock-resizer {
+  background-color: var(--primary-color);
+  opacity: 0.55;
+}
+
+/* 顶缘拖动条：水平细条，向上拖变高（上限 85vh），双击恢复自适应。 */
+.ai-dock-height-resizer {
+  height: 6px;
+  flex-shrink: 0;
+  cursor: ns-resize;
+  background-color: transparent;
+  transition: background-color 0.15s;
+  touch-action: none;
+}
+
+.ai-dock-height-resizer:hover,
+.ai-dock--resizing .ai-dock-height-resizer {
   background-color: var(--primary-color);
   opacity: 0.55;
 }
@@ -1583,6 +1879,195 @@ defineExpose({ runFeature });
 .ai-dock-header-btn:disabled {
   opacity: 0.45;
   cursor: not-allowed;
+}
+
+/* 标题栏图标按钮（会话历史）：与收起按钮同款方形热区，位于收起按钮左侧。 */
+.ai-dock-header-icon {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background-color: transparent;
+  color: var(--text-color);
+  cursor: pointer;
+  transition: background-color 0.15s;
+}
+
+.ai-dock-header-icon:hover,
+.ai-history-trigger--active {
+  background-color: var(--bg-secondary);
+}
+
+.ai-dock-header-icon-svg {
+  width: 16px;
+  height: 16px;
+  display: block;
+}
+
+/* 内容区：历史视图与会话视图互斥，均为普通 flex 子元素；
+   面板高度随内容自适应（min 45vh / max 85vh），超出上限时由内部列表滚动。 */
+.ai-dock-content {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* 会话历史抽屉：作为内容区唯一可见子项参与高度计算，随会话条数增高，
+   到面板 max-height 上限后由 .ai-history-list 内部滚动。 */
+.ai-history-panel {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--border-color);
+  padding: 8px 12px;
+  background-color: var(--modal-bg);
+}
+
+.ai-history-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.ai-history-title {
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.ai-history-folder {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 11px;
+  opacity: 0.7;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ai-history-close {
+  flex-shrink: 0;
+  padding: 0 4px;
+  border: none;
+  background-color: transparent;
+  color: var(--text-color);
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.ai-history-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ai-history-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  padding: 5px 8px;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  background-color: transparent;
+  color: var(--text-color);
+  text-align: left;
+  cursor: pointer;
+}
+
+.ai-history-item:hover {
+  background-color: var(--modal-bg);
+}
+
+.ai-history-item--active {
+  border-color: var(--primary-color);
+}
+
+.ai-history-item--current {
+  border-color: var(--primary-color);
+  background-color: var(--bg-secondary);
+}
+
+.ai-history-item-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+}
+
+.ai-history-current-badge {
+  flex-shrink: 0;
+  padding: 0 6px;
+  border-radius: 999px;
+  background-color: var(--primary-color);
+  color: #ffffff;
+  font-size: 10px;
+  line-height: 1.6;
+}
+
+.ai-history-item-title {
+  font-size: 12px;
+  font-weight: 600;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ai-history-item-selection {
+  display: block;
+  width: 100%;
+  font-size: 10px;
+  opacity: 0.7;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ai-history-item-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10px;
+  opacity: 0.65;
+}
+
+.ai-history-item-status {
+  padding: 0 4px;
+  border-radius: 999px;
+  border: 1px solid var(--primary-color);
+}
+
+.ai-history-empty {
+  padding: 10px 4px;
+  font-size: 11px;
+  opacity: 0.65;
+  text-align: center;
+}
+
+.ai-history-error {
+  color: #d03050;
+  opacity: 1;
+}
+
+.ai-history-note {
+  margin: 6px 0 0;
+  font-size: 10px;
+  opacity: 0.55;
+  line-height: 1.4;
 }
 
 /* 收起按钮：固定在标题栏最右端，与标题栏垂直居中对齐；
@@ -1812,6 +2297,64 @@ defineExpose({ runFeature });
   flex-direction: column;
   gap: 8px;
   /* min-height 由面板 45vh 下限保证，这里不另设。 */
+}
+
+/* 会话引用的选区/文档内容：默认折叠为一行，展开后显示原文。 */
+.ai-quoted {
+  border: 1px dashed var(--border-color);
+  border-radius: 8px;
+  overflow: hidden;
+  margin-bottom: 4px;
+}
+
+.ai-quoted-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 5px 8px;
+  border: none;
+  background-color: transparent;
+  color: var(--muted-color);
+  font-size: 11px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ai-quoted-toggle:hover {
+  color: var(--text-color);
+}
+
+.ai-quoted-caret {
+  flex-shrink: 0;
+  font-size: 10px;
+}
+
+.ai-quoted-label {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.ai-quoted-preview {
+  flex: 1 1 auto;
+  min-width: 0;
+  opacity: 0.7;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ai-quoted-body {
+  margin: 0;
+  padding: 6px 10px 8px;
+  font-family: var(--mk-font-family, var(--font-text)), monospace;
+  font-size: 11px;
+  line-height: var(--mk-line-height, 1.5);
+  color: var(--muted-color);
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 200px;
+  overflow-y: auto;
 }
 
 .ai-history-toggle {

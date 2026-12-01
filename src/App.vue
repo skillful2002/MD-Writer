@@ -532,6 +532,7 @@ onUnmounted(() => {
       ref="aiDockRef"
       :editor-ref="editorRef"
       :workspace-root="rootFolder"
+      :current-file-path="fileStore.currentFile.path"
     />
 
     <ShortcutsModal :visible="isShortcutsModalOpen" @close="isShortcutsModalOpen = false" />

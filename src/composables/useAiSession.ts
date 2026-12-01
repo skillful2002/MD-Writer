@@ -1,5 +1,6 @@
 import { useAiStore } from '../stores/ai';
 import { useAiConfigStore } from '../stores/aiConfig';
+import { buildSessionTitle, extractQuotedContent } from '../utils/ai-session-meta';
 import {
   aiCancelChat,
   aiChat,
@@ -114,6 +115,8 @@ export function useAiSession() {
     title: string;
     sourceContext: AiChatMessage[];
     instruction: string;
+    /** 创建时当前编辑文件所在文件夹（历史记录按文件夹过滤用）。 */
+    folderPath?: string | null;
     onDelta?: (delta: string, sessionId: string, messageId: string) => void;
   }): Promise<{ sessionId: string; status: 'completed' | 'cancelled' | 'error' } | null> {
     const provider = resolveProvider();
@@ -128,13 +131,20 @@ export function useAiSession() {
     const requestId = generateAiId('req');
     const sessionIdVar = sessionId;
 
+    // 标题依据会话内容生成：优先选区主题，其次用户指令，最后功能名。
+    const title = buildSessionTitle(
+      extractQuotedContent(params.sourceContext),
+      params.instruction,
+      params.title,
+    );
     aiStore.createSession({
       id: sessionId,
       feature: params.feature,
-      title: params.title,
+      title,
       providerId: provider.providerId,
       modelId: provider.modelId,
       sourceContext: params.sourceContext,
+      folderPath: params.folderPath ?? null,
     });
 
     const userMessage = {

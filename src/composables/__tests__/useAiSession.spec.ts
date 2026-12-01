@@ -136,6 +136,57 @@ describe('useAiSession', () => {
     expect(mocks.aiSaveSession).toHaveBeenCalled();
   });
 
+  it('records the current file folder on the created session', async () => {
+    const { useAiSession } = await import('../useAiSession');
+    const { aiStore } = await setupStores();
+    const session = useAiSession();
+
+    mocks.aiChat.mockImplementationOnce(async (request) => ({
+      requestId: request.requestId,
+      status: 'completed',
+    }));
+
+    await session.startSession({
+      feature: 'chat',
+      title: '文件夹会话',
+      sourceContext: [],
+      instruction: '问题',
+      folderPath: '/Users/a/notes',
+    });
+
+    expect(aiStore.sessions[0].folderPath).toBe('/Users/a/notes');
+    const allCalls = mocks.aiSaveSession.mock.calls;
+    const persisted = allCalls[allCalls.length - 1]?.[0] as AiSessionDto;
+    expect(persisted.folderPath).toBe('/Users/a/notes');
+  });
+
+  it('generates a descriptive title from the quoted selection and persists it', async () => {
+    const { useAiSession } = await import('../useAiSession');
+    const { aiStore } = await setupStores();
+    const session = useAiSession();
+
+    mocks.aiChat.mockImplementationOnce(async (request) => ({
+      requestId: request.requestId,
+      status: 'completed',
+    }));
+
+    await session.startSession({
+      feature: 'selectionRewrite',
+      title: '选区改写',
+      sourceContext: [
+        { role: 'user', content: '以下是我引用的选区内容：\n\nfunction foo() { return 1; }' },
+      ],
+      instruction: '润色',
+    });
+
+    const title = aiStore.sessions[0].title;
+    expect(title).toContain('选区改写');
+    expect(title).toContain('function foo()');
+    const allCalls = mocks.aiSaveSession.mock.calls;
+    const persisted = allCalls[allCalls.length - 1]?.[0] as AiSessionDto;
+    expect(persisted.title).toBe(title);
+  });
+
   it('accumulates reasoning deltas into the assistant message and persists them', async () => {
     const { useAiSession } = await import('../useAiSession');
     const { aiStore } = await setupStores();

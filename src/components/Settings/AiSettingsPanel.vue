@@ -774,7 +774,7 @@ async function onToggleAiEnabled(value: boolean) {
           </button>
           <span v-if="cleanupMessage" class="ai-fetched-at">{{ cleanupMessage }}</span>
         </div>
-        <p class="ai-empty-hint">清理前请确认：被清理会话无法恢复。ai-usage.json 不受影响。</p>
+        <p class="ai-empty-hint">清理前请确认：被清理会话无法恢复。Token使用统计不受影响。</p>
       </section>
     </section>
   </div>

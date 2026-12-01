@@ -281,6 +281,38 @@ pub fn ai_load_session(session_id: String) -> Result<crate::models::AiSessionDto
         .map_err(|error| AppError::Validation(format!("会话文件结构无效: {error}")))
 }
 
+/// 从会话 sourceContext 中提取被引用（选区/文档）正文，作为历史列表预览。
+/// 上下文以自然语言前缀持久化，兼容新旧会话，无需改数据结构。
+fn quoted_content_preview(source_context: &[crate::models::AiChatMessage]) -> Option<String> {
+    const MARKERS: &[&str] = &[
+        "以下是我引用的选区内容：",
+        "以下是我选中的内容：",
+        "文档全文：",
+    ];
+    for message in source_context {
+        if message.role != "user" {
+            continue;
+        }
+        for marker in MARKERS {
+            if message.content.starts_with(marker) {
+                let body = message.content[marker.len()..].trim();
+                if body.is_empty() {
+                    return None;
+                }
+                // 单行预览：压平空白并截断到 80 字符。
+                let flat = body.split_whitespace().collect::<Vec<_>>().join(" ");
+                let preview: String = flat.chars().take(80).collect();
+                return Some(if flat.chars().count() > 80 {
+                    format!("{preview}…")
+                } else {
+                    preview
+                });
+            }
+        }
+    }
+    None
+}
+
 /// Tauri 命令：列出全部会话摘要（按 updatedAt 降序）。
 #[tauri::command]
 pub fn ai_list_sessions() -> Result<Vec<crate::models::AiSessionSummary>, AppError> {
@@ -306,6 +338,8 @@ pub fn ai_list_sessions() -> Result<Vec<crate::models::AiSessionSummary>, AppErr
                 id: session.id,
                 feature: session.feature,
                 title: session.title,
+                folder_path: session.folder_path,
+                selection_preview: quoted_content_preview(&session.source_context),
                 status: session.status,
                 updated_at_ms: session.updated_at_ms,
             });
@@ -1751,7 +1785,7 @@ mod tests {
     use super::{
         ai_config_path, ai_provider_presets, ai_run_tool, chat_openai_compatible,
         find_sse_frame_end, list_openai_compatible_models, list_ollama_models,
-        normalize_default_provider, resolve_preset_key, validate_ai_config, validate_provider,
+        normalize_default_provider, quoted_content_preview, resolve_preset_key, validate_ai_config, validate_provider,
         AiActiveRequests, AiModelCache, AiModelCacheEntry,
     };
     use crate::error::AppError;
@@ -2299,6 +2333,7 @@ mod tests {
             id: "s1".to_string(),
             feature: "selectionRewrite".to_string(),
             title: "选区改写".to_string(),
+            folder_path: Some("/docs/notes".to_string()),
             provider_id: "p1".to_string(),
             model_id: "llama3".to_string(),
             source_context: vec![crate::models::AiChatMessage {
@@ -2332,6 +2367,7 @@ mod tests {
         assert!(serialized.contains("\"totalUsage\""));
         assert!(serialized.contains("\"createdAtMs\":1000"));
         assert!(serialized.contains("\"contextSummary\""));
+        assert!(serialized.contains("\"folderPath\":\"/docs/notes\""));
         let parsed: crate::models::AiSessionDto = serde_json::from_str(&serialized).unwrap();
         assert_eq!(parsed, session);
     }
@@ -2713,5 +2749,26 @@ mod tests {
             return;
         }
         assert!(matches!(error.unwrap_err(), AppError::Cancelled(_)));
+    }
+
+    #[test]
+    fn quoted_content_preview_extracts_selection() {
+        let context = vec![AiChatMessage {
+            role: "user".to_string(),
+            content: "以下是我引用的选区内容：\n\nfunc main() { println!(\"hi\"); }".to_string(),
+        }];
+        let preview = quoted_content_preview(&context).unwrap();
+        assert!(preview.contains("func main()"));
+        // 多行压平为单行预览。
+        assert!(!preview.contains('\n'));
+    }
+
+    #[test]
+    fn quoted_content_preview_ignores_non_quote_messages() {
+        let context = vec![
+            AiChatMessage { role: "user".to_string(), content: "请润色".to_string() },
+            AiChatMessage { role: "assistant".to_string(), content: "以下是我选中的内容：好的".to_string() },
+        ];
+        assert!(quoted_content_preview(&context).is_none());
     }
 }
