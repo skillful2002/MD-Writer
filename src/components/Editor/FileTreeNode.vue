@@ -55,7 +55,7 @@ function handleDragEnd() {
 
 <template>
   <div
-    class="flex items-center py-1 pr-2 text-sm cursor-pointer transition-colors"
+    class="file-tree-node flex items-center py-1 pr-2 cursor-pointer transition-colors"
     :class="rowClasses"
     :style="rowStyle"
     :draggable="node.is_image"
@@ -83,6 +83,17 @@ function handleDragEnd() {
       />
       <template v-else>{{ icon }}</template>
     </span>
-    <span class="truncate text-sm">{{ node.name }}</span>
+    <span class="truncate">{{ node.name }}</span>
   </div>
 </template>
+
+<style scoped>
+/* 排版与阅读：目录树节点使用全局字体 / 字号 / 行高；
+   变量缺失时回退到原 Tailwind text-sm 对应的 14px / 1.5。*/
+.file-tree-node {
+  font-family: var(--mk-font-family, var(--font-text)), system-ui, -apple-system,
+    'PingFang SC', 'Microsoft YaHei', sans-serif;
+  font-size: var(--mk-font-size, 14px);
+  line-height: var(--mk-line-height, 1.5);
+}
+</style>

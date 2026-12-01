@@ -8,6 +8,7 @@ import {
   type AppSettingsContainer,
 } from '../services/tauri/config';
 import { PANEL_WIDTH_LIMITS } from '../composables/usePanelResize';
+import { applyTypographyVars } from '../utils/typography';
 
 export interface Settings {
   /** Current app theme ID */
@@ -203,6 +204,11 @@ export const useSettingsStore = defineStore('settings', {
         : DEFAULT_SETTINGS.activeThemeId;
     },
 
+    /** 把「排版与阅读」设置写成全局 CSS 变量，供编辑器/目录树/大纲/AI Dock 共用。 */
+    applyTypography() {
+      applyTypographyVars(this.settings);
+    },
+
     applyCurrentTheme(themeId: ThemeId) {
       const resolvedThemeId = this.ensureThemeId(themeId);
       if (resolvedThemeId !== this.settings.activeThemeId) {
@@ -273,6 +279,7 @@ export const useSettingsStore = defineStore('settings', {
             void this.saveSettingsToStore(newSettings);
             this.updateAllThemes();
             this.applyCurrentTheme(newSettings.activeThemeId);
+            this.applyTypography();
           },
           { deep: true },
         );
@@ -327,6 +334,7 @@ export const useSettingsStore = defineStore('settings', {
     initTheme() {
       this.updateAllThemes();
       this.applyCurrentTheme(this.settings.activeThemeId);
+      this.applyTypography();
     },
 
     initFocusMode() {

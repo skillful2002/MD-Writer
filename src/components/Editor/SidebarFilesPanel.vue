@@ -28,7 +28,7 @@ const emit = defineEmits<{
 </script>
 
 <template>
-  <div class="flex-1 flex flex-col overflow-hidden">
+  <div class="sidebar-files-panel flex-1 flex flex-col overflow-hidden">
     <div v-if="!rootFolder" class="flex-1 overflow-y-auto p-3">
       <template v-if="recentFolders.length || recentFiles.length">
         <button
@@ -42,7 +42,7 @@ const emit = defineEmits<{
           <button
             v-for="folder in recentFolders"
             :key="folder.path"
-            class="w-full flex items-center text-left px-2 py-1.5 rounded-md text-sm text-gray-600 hover:bg-blue-50 hover:text-blue-600 dark:text-[var(--muted-color)] dark:hover:bg-[var(--active-bg)] dark:hover:text-[var(--text-color)] transition-colors"
+            class="sidebar-tree-item w-full flex items-center text-left px-2 py-1.5 rounded-md text-gray-600 hover:bg-blue-50 hover:text-blue-600 dark:text-[var(--muted-color)] dark:hover:bg-[var(--active-bg)] dark:hover:text-[var(--text-color)] transition-colors"
             :title="folder.path"
             @click="emit('open-recent', folder.path)"
           >
@@ -56,7 +56,7 @@ const emit = defineEmits<{
           <button
             v-for="file in recentFiles"
             :key="file.path"
-            class="w-full flex items-center text-left px-2 py-1.5 rounded-md text-sm text-gray-600 hover:bg-blue-50 hover:text-blue-600 dark:text-[var(--muted-color)] dark:hover:bg-[var(--active-bg)] dark:hover:text-[var(--text-color)] transition-colors"
+            class="sidebar-tree-item w-full flex items-center text-left px-2 py-1.5 rounded-md text-gray-600 hover:bg-blue-50 hover:text-blue-600 dark:text-[var(--muted-color)] dark:hover:bg-[var(--active-bg)] dark:hover:text-[var(--text-color)] transition-colors"
             :title="file.path"
             @click="emit('open-recent-file', file.path)"
           >
@@ -157,6 +157,21 @@ const emit = defineEmits<{
 </template>
 
 <style scoped>
+/* 排版与阅读：目录树面板整体继承全局字体 / 字号 / 行高；变量缺失时回退原值。 */
+.sidebar-files-panel {
+  font-family: var(--mk-font-family, var(--font-text)), system-ui, -apple-system,
+    'PingFang SC', 'Microsoft YaHei', sans-serif;
+  font-size: var(--mk-font-size, 14px);
+  line-height: var(--mk-line-height, 1.5);
+}
+
+.sidebar-tree-item {
+  font-family: var(--mk-font-family, var(--font-text)), system-ui, -apple-system,
+    'PingFang SC', 'Microsoft YaHei', sans-serif;
+  font-size: var(--mk-font-size, 14px);
+  line-height: var(--mk-line-height, 1.5);
+}
+
 .sidebar-search-clear {
   color: var(--muted-color);
 }

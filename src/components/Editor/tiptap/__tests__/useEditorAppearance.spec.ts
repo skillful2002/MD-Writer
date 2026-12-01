@@ -1,55 +1,42 @@
 // @vitest-environment happy-dom
 import { describe, it, expect, beforeEach } from 'vitest';
-import { createApp, defineComponent, h, ref, nextTick, type Ref } from 'vue';
 import { createPinia, setActivePinia } from 'pinia';
 
 import { useSettingsStore } from '../../../../stores/settings';
-import { useEditorAppearance } from '../useEditorAppearance';
+import { applyTypographyVars } from '../../../../utils/typography';
 
-describe('useEditorAppearance typography vars', () => {
+describe('排版与阅读 typography vars', () => {
   beforeEach(() => {
     setActivePinia(createPinia());
+    document.documentElement.removeAttribute('style');
   });
 
-  it('injects --mk-font-* into editor wrap and reacts to settings changes', async () => {
+  it('applyTypographyVars writes --mk-font-* to :root and reacts to new values', () => {
+    applyTypographyVars({ fontFamily: 'Inter', fontSize: 18, lineHeight: 1.8 });
+
+    const root = document.documentElement;
+    expect(root.style.getPropertyValue('--mk-font-family')).toBe('Inter');
+    expect(root.style.getPropertyValue('--mk-font-size')).toBe('18px');
+    expect(root.style.getPropertyValue('--mk-line-height')).toBe('1.8');
+
+    // 再次调用（设置变更）实时覆盖
+    applyTypographyVars({ fontFamily: 'Menlo', fontSize: 22, lineHeight: 2.0 });
+    expect(root.style.getPropertyValue('--mk-font-family')).toBe('Menlo');
+    expect(root.style.getPropertyValue('--mk-font-size')).toBe('22px');
+    expect(root.style.getPropertyValue('--mk-line-height')).toBe('2');
+  });
+
+  it('settings store init/applyTypography writes the current settings globally', () => {
     const settingsStore = useSettingsStore();
-    settingsStore.settings.fontFamily = 'Inter';
-    settingsStore.settings.fontSize = 18;
-    settingsStore.settings.lineHeight = 1.8;
+    settingsStore.settings.fontFamily = 'Georgia';
+    settingsStore.settings.fontSize = 20;
+    settingsStore.settings.lineHeight = 1.9;
 
-    let capturedRef: Ref<HTMLElement | null> | null = null;
-    const Comp = defineComponent({
-      setup() {
-        const editorWrapRef = ref<HTMLElement | null>(null);
-        capturedRef = editorWrapRef;
-        useEditorAppearance(editorWrapRef);
-        return () =>
-          h('div', { ref: editorWrapRef, class: 'mk-editor' }, [h('div', { class: 'tiptap-editor' })]);
-      },
-    });
+    settingsStore.applyTypography();
 
-    const root = document.createElement('div');
-    document.body.appendChild(root);
-    const app = createApp(Comp);
-    app.mount(root);
-    await nextTick();
-
-    const wrap = capturedRef!.value as HTMLElement;
-    expect(wrap).toBeTruthy();
-    expect(wrap.style.getPropertyValue('--mk-font-family')).toBe('Inter');
-    expect(wrap.style.getPropertyValue('--mk-font-size')).toBe('18px');
-    expect(wrap.style.getPropertyValue('--mk-line-height')).toBe('1.8');
-
-    // 改变设置，验证 watch 实时生效
-    settingsStore.settings.fontFamily = 'Menlo';
-    settingsStore.settings.fontSize = 22;
-    settingsStore.settings.lineHeight = 2.0;
-    await nextTick();
-
-    expect(wrap.style.getPropertyValue('--mk-font-family')).toBe('Menlo');
-    expect(wrap.style.getPropertyValue('--mk-font-size')).toBe('22px');
-    expect(wrap.style.getPropertyValue('--mk-line-height')).toBe('2');
-
-    app.unmount();
+    const root = document.documentElement;
+    expect(root.style.getPropertyValue('--mk-font-family')).toBe('Georgia');
+    expect(root.style.getPropertyValue('--mk-font-size')).toBe('20px');
+    expect(root.style.getPropertyValue('--mk-line-height')).toBe('1.9');
   });
 });

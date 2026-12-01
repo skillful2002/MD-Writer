@@ -1587,8 +1587,8 @@ defineExpose({ runFeature });
   padding: 8px;
   border-radius: 8px;
   border: 1px solid var(--border-color);
-  font-size: 12px;
-  line-height: 1.5;
+  font-size: calc(var(--mk-font-size, 13px) * 0.92);
+  line-height: var(--mk-line-height, 1.5);
   max-height: 200px;
   overflow-y: auto;
   white-space: pre-wrap;
@@ -1647,8 +1647,11 @@ defineExpose({ runFeature });
   max-width: 85%;
   padding: 7px 10px;
   border-radius: 10px;
-  font-size: 13px;
-  line-height: 1.5;
+  /* 排版与阅读：消息正文使用全局字体 / 字号 / 行高，缺失时回退原值。 */
+  font-family: var(--mk-font-family, var(--font-text)), system-ui, -apple-system,
+    'PingFang SC', 'Microsoft YaHei', sans-serif;
+  font-size: var(--mk-font-size, 13px);
+  line-height: var(--mk-line-height, 1.5);
   white-space: pre-wrap;
   word-break: break-word;
   border: 1px solid var(--border-color);
@@ -1673,7 +1676,7 @@ defineExpose({ runFeature });
 .ai-msg-markdown :deep(h2),
 .ai-msg-markdown :deep(h3),
 .ai-msg-markdown :deep(h4) {
-  font-size: 14px;
+  font-size: calc(var(--mk-font-size, 13px) * 1.08);
   font-weight: 700;
   margin: 8px 0 4px;
 }
@@ -1696,8 +1699,8 @@ defineExpose({ runFeature });
   border-radius: 8px;
   overflow-x: auto;
   background-color: var(--bg-secondary);
-  font-size: 12px;
-  line-height: 1.45;
+  font-size: calc(var(--mk-font-size, 13px) * 0.92);
+  line-height: var(--mk-line-height, 1.45);
 }
 
 .ai-msg-markdown :deep(pre code) {
@@ -1709,7 +1712,7 @@ defineExpose({ runFeature });
 .ai-msg-markdown :deep(code) {
   padding: 1px 4px;
   border-radius: 4px;
-  font-size: 12px;
+  font-size: calc(var(--mk-font-size, 13px) * 0.92);
   background-color: var(--bg-secondary);
 }
 
@@ -1720,7 +1723,7 @@ defineExpose({ runFeature });
 .ai-msg-markdown :deep(table) {
   border-collapse: collapse;
   margin: 6px 0;
-  font-size: 12px;
+  font-size: calc(var(--mk-font-size, 13px) * 0.92);
   max-width: 100%;
   display: block;
   overflow-x: auto;
@@ -1934,9 +1937,11 @@ defineExpose({ runFeature });
   padding: 7px 10px;
   border-radius: 8px;
   border: 1px solid var(--border-color);
-  font-family: inherit;
-  font-size: 13px;
-  line-height: 1.5;
+  /* 排版与阅读：输入框同样跟随全局字体设置；缺失时回退原值。 */
+  font-family: var(--mk-font-family, var(--font-text)), system-ui, -apple-system,
+    'PingFang SC', 'Microsoft YaHei', sans-serif;
+  font-size: var(--mk-font-size, 13px);
+  line-height: var(--mk-line-height, 1.5);
   min-height: 34px;
   max-height: 132px;
   resize: none;

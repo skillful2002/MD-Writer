@@ -1,7 +1,7 @@
 import { onBeforeUnmount, onMounted, watch } from 'vue';
-import type { Ref } from 'vue';
 
 import { useSettingsStore } from '../../../stores/settings';
+import { applyTypographyVars } from '../../../utils/typography';
 
 const customCssId = 'markdown-ed-custom-editor-css';
 const hljsDarkCssId = 'hljs-dark-theme';
@@ -32,41 +32,17 @@ function syncHljsTheme() {
   }
 }
 
-function applyTypographyVars(wrap: HTMLElement | null, settings: {
-  fontSize: number;
-  fontFamily: string;
-  lineHeight: number;
-}) {
-  if (!wrap) return;
-  wrap.style.setProperty('--mk-font-size', `${settings.fontSize}px`);
-  wrap.style.setProperty('--mk-font-family', settings.fontFamily);
-  wrap.style.setProperty('--mk-line-height', String(settings.lineHeight));
-}
-
-export function useEditorAppearance(editorWrapRef?: Ref<HTMLElement | null>) {
+export function useEditorAppearance() {
   const settingsStore = useSettingsStore();
   const themeObserver = new MutationObserver(syncHljsTheme);
 
-  // 排版与阅读：字体大小 / 字体 / 行高 实时写入编辑器根 DOM 的 CSS 变量，
-  // editor.css 的 .tiptap-editor 引用这些变量（缺失时回退原默认值）。
-  watch(
-    () => [
-      settingsStore.settings.fontSize,
-      settingsStore.settings.fontFamily,
-      settingsStore.settings.lineHeight,
-    ],
-    () => {
-      applyTypographyVars(editorWrapRef?.value ?? null, settingsStore.settings);
-    },
-    { immediate: true },
-  );
-
+  // 排版与阅读的全局 CSS 变量现在由 settings store 统一维护（见 applyTypography），
+  // 这里只需在挂载时补写一次，避免设置先于 store watcher 生效时遗漏。
   watch(() => settingsStore.settings.customEditorCSS, injectCustomCSS, { immediate: true });
 
   onMounted(() => {
     syncHljsTheme();
-    // 初次挂载后立即写入一次，确保 onMounted 后才拿到 DOM 时不漏掉
-    applyTypographyVars(editorWrapRef?.value ?? null, settingsStore.settings);
+    applyTypographyVars(settingsStore.settings);
     themeObserver.observe(document.documentElement, {
       attributes: true,
       attributeFilter: ['class'],

@@ -172,7 +172,7 @@ watch(() => settingsStore.settings.outlineExpanded, applyDefault);
           v-for="item in visibleItems"
           :key="item.pos"
           :style="{ paddingLeft: `${(item.level - 1) * 12 + 8}px` }"
-          class="group flex items-center py-1 pl-2 pr-2 rounded-md text-sm text-gray-600 hover:bg-blue-50 hover:text-blue-600 dark:text-[var(--muted-color)] dark:hover:bg-[var(--active-bg)] dark:hover:text-[var(--text-color)] cursor-pointer transition-colors"
+          class="outline-item group flex items-center py-1 pl-2 pr-2 rounded-md text-gray-600 hover:bg-blue-50 hover:text-blue-600 dark:text-[var(--muted-color)] dark:hover:bg-[var(--active-bg)] dark:hover:text-[var(--text-color)] cursor-pointer transition-colors"
           @click="emit('scroll-to', item.pos)"
         >
           <span v-if="hasChildrenSet.has(item.pos)" class="mr-0.5 inline-flex w-3 shrink-0 justify-center text-[0.65rem] leading-none text-gray-400 select-none hover:text-gray-600" @click.stop="toggle(item.pos)">{{ collapsed.has(item.pos) ? '▸' : '▾' }}</span>
@@ -185,6 +185,14 @@ watch(() => settingsStore.settings.outlineExpanded, applyDefault);
 </template>
 
 <style scoped>
+/* 排版与阅读：大纲条目使用全局字体 / 字号 / 行高；变量缺失时回退原 Tailwind text-sm。 */
+.outline-item {
+  font-family: var(--mk-font-family, var(--font-text)), system-ui, -apple-system,
+    'PingFang SC', 'Microsoft YaHei', sans-serif;
+  font-size: var(--mk-font-size, 14px);
+  line-height: var(--mk-line-height, 1.5);
+}
+
 .outline-header-btn {
   display: inline-flex;
   width: 24px;
