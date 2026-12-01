@@ -90,6 +90,7 @@ describe('useAiSessionHistory', () => {
       createdAtMs: 1,
       updatedAtMs: 200,
       folderPath: '/Users/a/notes',
+      documentPath: '/Users/a/notes/demo.md',
     };
     historyMocks.aiLoadSession.mockResolvedValue(detail);
 

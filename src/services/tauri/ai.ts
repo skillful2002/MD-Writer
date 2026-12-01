@@ -253,6 +253,8 @@ export interface AiSessionDto {
   title: string;
   /** 创建会话时当前编辑文件所在文件夹；旧会话或新建文档可能为 null。 */
   folderPath?: string | null;
+  /** 创建会话时正在编辑的文档完整路径。 */
+  documentPath?: string | null;
   providerId: string;
   modelId: string;
   sourceContext: AiChatMessage[];
@@ -274,6 +276,8 @@ export interface AiSessionSummary {
   folderPath?: string | null;
   /** 会话引用的选区/文档内容预览（历史列表展示用）。 */
   selectionPreview?: string | null;
+  /** 会话所在文档完整路径（历史列表展示用）。 */
+  documentPath?: string | null;
   status: string;
   updatedAtMs: number;
 }

@@ -37,11 +37,14 @@ export const useAiStore = defineStore('ai', {
       sourceContext: AiChatMessage[];
       /** 创建会话时当前编辑文件所在文件夹（按文件夹过滤历史用）。 */
       folderPath?: string | null;
+      /** 创建会话时正在编辑的文档完整路径。 */
+      documentPath?: string | null;
     }): AiSessionDto {
       const now = Date.now();
       const session: AiSessionDto = {
         ...params,
         folderPath: params.folderPath ?? null,
+        documentPath: params.documentPath ?? null,
         sourceContext: [...params.sourceContext],
         messages: [],
         status: 'active',

@@ -340,6 +340,7 @@ pub fn ai_list_sessions() -> Result<Vec<crate::models::AiSessionSummary>, AppErr
                 title: session.title,
                 folder_path: session.folder_path,
                 selection_preview: quoted_content_preview(&session.source_context),
+                document_path: session.document_path,
                 status: session.status,
                 updated_at_ms: session.updated_at_ms,
             });
@@ -2334,6 +2335,7 @@ mod tests {
             feature: "selectionRewrite".to_string(),
             title: "选区改写".to_string(),
             folder_path: Some("/docs/notes".to_string()),
+            document_path: Some("/docs/notes/demo.md".to_string()),
             provider_id: "p1".to_string(),
             model_id: "llama3".to_string(),
             source_context: vec![crate::models::AiChatMessage {
@@ -2368,6 +2370,7 @@ mod tests {
         assert!(serialized.contains("\"createdAtMs\":1000"));
         assert!(serialized.contains("\"contextSummary\""));
         assert!(serialized.contains("\"folderPath\":\"/docs/notes\""));
+        assert!(serialized.contains("\"documentPath\":\"/docs/notes/demo.md\""));
         let parsed: crate::models::AiSessionDto = serde_json::from_str(&serialized).unwrap();
         assert_eq!(parsed, session);
     }

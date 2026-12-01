@@ -117,6 +117,8 @@ export function useAiSession() {
     instruction: string;
     /** 创建时当前编辑文件所在文件夹（历史记录按文件夹过滤用）。 */
     folderPath?: string | null;
+    /** 创建时正在编辑的文档完整路径（历史列表展示用）。 */
+    documentPath?: string | null;
     onDelta?: (delta: string, sessionId: string, messageId: string) => void;
   }): Promise<{ sessionId: string; status: 'completed' | 'cancelled' | 'error' } | null> {
     const provider = resolveProvider();
@@ -145,6 +147,7 @@ export function useAiSession() {
       modelId: provider.modelId,
       sourceContext: params.sourceContext,
       folderPath: params.folderPath ?? null,
+      documentPath: params.documentPath ?? null,
     });
 
     const userMessage = {

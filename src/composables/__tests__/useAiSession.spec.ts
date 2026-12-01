@@ -136,7 +136,7 @@ describe('useAiSession', () => {
     expect(mocks.aiSaveSession).toHaveBeenCalled();
   });
 
-  it('records the current file folder on the created session', async () => {
+  it('records the current file folder and document path on the created session', async () => {
     const { useAiSession } = await import('../useAiSession');
     const { aiStore } = await setupStores();
     const session = useAiSession();
@@ -152,12 +152,15 @@ describe('useAiSession', () => {
       sourceContext: [],
       instruction: '问题',
       folderPath: '/Users/a/notes',
+      documentPath: '/Users/a/notes/demo.md',
     });
 
     expect(aiStore.sessions[0].folderPath).toBe('/Users/a/notes');
+    expect(aiStore.sessions[0].documentPath).toBe('/Users/a/notes/demo.md');
     const allCalls = mocks.aiSaveSession.mock.calls;
     const persisted = allCalls[allCalls.length - 1]?.[0] as AiSessionDto;
     expect(persisted.folderPath).toBe('/Users/a/notes');
+    expect(persisted.documentPath).toBe('/Users/a/notes/demo.md');
   });
 
   it('generates a descriptive title from the quoted selection and persists it', async () => {

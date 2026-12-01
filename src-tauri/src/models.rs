@@ -385,6 +385,9 @@ pub struct AiSessionDto {
     /// None 表示旧会话或没有打开文件时创建的会话。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folder_path: Option<String>,
+    /// 创建会话时正在编辑的文档完整路径（历史列表展示用）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub document_path: Option<String>,
     pub provider_id: String,
     pub model_id: String,
     /// 初始上下文（功能触发时的选区/文档内容快照，迭代轮不覆盖）。
@@ -415,6 +418,9 @@ pub struct AiSessionSummary {
     /// 会话引用的选区/文档内容预览（供历史列表展示）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub selection_preview: Option<String>,
+    /// 会话所在文档完整路径（历史列表展示用）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub document_path: Option<String>,
     pub status: String,
     pub updated_at_ms: u64,
 }

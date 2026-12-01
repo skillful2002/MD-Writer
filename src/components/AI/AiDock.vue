@@ -9,6 +9,7 @@ import { useAiSessionHistory } from '../../composables/useAiSessionHistory';
 import { useAiModelCatalog } from '../../composables/useAiModelCatalog';
 import { folderOfFile } from '../../composables/useAiSessionHistory';
 import { extractQuotedContent } from '../../utils/ai-session-meta';
+import { basename } from '../../utils/path';
 import type { AppEditorExpose } from '../../composables/useAppEditorState';
 import type { AiChatMessage, AiMessageDto } from '../../services/tauri/ai';
 import { writeText } from '../../services/tauri/clipboard';
@@ -357,6 +358,11 @@ watch(activeSession, () => {
   quotedContentExpanded.value = false;
 });
 
+/** 从会话记录的 documentPath 取文档文件名；无路径返回空串。 */
+function documentLabel(path: string | null | undefined): string {
+  return path ? basename(path) : '';
+}
+
 /** 历史列表首项「当前会话」：由内存中的活跃会话构造，即使尚未落盘也能显示。 */
 const currentSessionItem = computed(() => {
   const s = activeSession.value;
@@ -368,6 +374,7 @@ const currentSessionItem = computed(() => {
     id: s.id,
     title: s.title || s.feature,
     selectionPreview: preview,
+    documentPath: s.documentPath ?? null,
     updatedAtMs: s.updatedAtMs,
     status: s.status,
   };
@@ -822,6 +829,7 @@ async function submit() {
       sourceContext: contextMessages,
       instruction: effectiveText,
       folderPath: currentFolderPath.value,
+      documentPath: props.currentFilePath ?? null,
       onDelta: (_delta, sessionId, messageId) => {
         frozenPanelHeight.value = null; // 新内容开始输出，恢复高度自适应
         streamingSessionId.value = sessionId;
@@ -1143,6 +1151,7 @@ async function runFeatureDetailed(
     sourceContext: spec.context,
     instruction: instructionOverride?.trim() || spec.instruction,
     folderPath: currentFolderPath.value,
+    documentPath: props.currentFilePath ?? null,
     onDelta: (_delta, sessionId, messageId) => {
       streamingSessionId.value = sessionId;
       streamingMessageId.value = messageId;
@@ -1322,6 +1331,9 @@ defineExpose({ runFeature });
                       <span class="ai-history-item-title">{{ currentSessionItem.title }}</span>
                       <span class="ai-history-current-badge">当前</span>
                     </span>
+                    <span v-if="documentLabel(currentSessionItem.documentPath)" class="ai-history-item-doc" :title="currentSessionItem.documentPath ?? undefined">
+                      📄 {{ documentLabel(currentSessionItem.documentPath) }}
+                    </span>
                     <span v-if="currentSessionItem.selectionPreview" class="ai-history-item-selection">
                       📎 {{ currentSessionItem.selectionPreview }}
                     </span>
@@ -1339,6 +1351,9 @@ defineExpose({ runFeature });
                     @click="openHistorySession(item.id)"
                   >
                     <span class="ai-history-item-title">{{ item.title || item.feature }}</span>
+                    <span v-if="documentLabel(item.documentPath)" class="ai-history-item-doc" :title="item.documentPath ?? undefined">
+                      📄 {{ documentLabel(item.documentPath) }}
+                    </span>
                     <span v-if="item.selectionPreview" class="ai-history-item-selection">
                       📎 {{ item.selectionPreview }}
                     </span>
@@ -2022,6 +2037,16 @@ defineExpose({ runFeature });
   font-size: 12px;
   font-weight: 600;
   max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ai-history-item-doc {
+  display: block;
+  width: 100%;
+  font-size: 10px;
+  color: var(--primary-color);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
