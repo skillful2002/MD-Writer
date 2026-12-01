@@ -21,7 +21,7 @@ vi.mock('../../services/tauri/ai', async (importOriginal) => {
     aiListProviderPresets: vi.fn().mockResolvedValue([]),
     readAiConfig: vi.fn().mockResolvedValue({
       configVersion: 1,
-      global: { ...DEFAULT_AI_GLOBAL_CONFIG },
+      global: { ...DEFAULT_AI_GLOBAL_CONFIG, enabled: true },
       providers: [
         {
           id: 'p1',
@@ -50,7 +50,7 @@ mocks.aiSaveSession.mockImplementation(async (session: AiSessionDto) => {
 function makeConfig(): AiConfigFile {
   return {
     configVersion: 1,
-    global: { ...DEFAULT_AI_GLOBAL_CONFIG },
+    global: { ...DEFAULT_AI_GLOBAL_CONFIG, enabled: true },
     providers: [
       {
         id: 'p1',
@@ -136,8 +136,39 @@ describe('useAiSession', () => {
     expect(mocks.aiSaveSession).toHaveBeenCalled();
   });
 
-  it('discards stale request events from previous requestId', async () => {
+  it('resolves the provider designated as default', async () => {
     const { useAiSession } = await import('../useAiSession');
+    const { configStore } = await setupStores();
+    configStore.presets = [];
+    // 追加第二个可用 Provider，并把默认指向它。
+    configStore.config.providers.push({
+      id: 'p2',
+      presetId: 'ollama',
+      name: 'Ollama 2',
+      baseUrl: 'http://localhost:11434',
+      enabled: true,
+      defaultModelId: 'qwen3',
+      advanced: {},
+    });
+    configStore.setDefaultProvider('p2');
+
+    const session = useAiSession();
+
+    expect(session.resolveProvider()).toEqual({ providerId: 'p2', modelId: 'qwen3' });
+  });
+
+  it('returns null when the default provider is not usable', async () => {
+    const { useAiSession } = await import('../useAiSession');
+    const { configStore } = await setupStores();
+    // 总开关关闭：即便有默认 Provider 也不可用。
+    configStore.updateGlobal({ enabled: false });
+
+    const session = useAiSession();
+
+    expect(session.resolveProvider()).toBeNull();
+  });
+
+  it('discards stale request events from previous requestId', async () => {    const { useAiSession } = await import('../useAiSession');
     const { aiStore } = await setupStores();
     const session = useAiSession();
 

@@ -200,10 +200,22 @@ pub fn read_ai_config() -> Result<AiConfigFile, AppError> {
     Ok(config)
 }
 
+/// 归一化「默认 Provider」标记：指向不存在的 Provider 时清空，
+/// 让前端回到「第一个可用 Provider」的回退规则，避免配置里残留悬空 id。
+fn normalize_default_provider(config: &mut AiConfigFile) {
+    let Some(default_id) = config.global.default_provider_id.clone() else {
+        return;
+    };
+    if !config.providers.iter().any(|provider| provider.id == default_id) {
+        config.global.default_provider_id = None;
+    }
+}
+
 /// Tauri 命令：写入 AI 配置（先整体校验再原子写）。
 #[tauri::command]
-pub fn write_ai_config(config: AiConfigFile) -> Result<AiConfigFile, AppError> {
+pub fn write_ai_config(mut config: AiConfigFile) -> Result<AiConfigFile, AppError> {
     validate_ai_config(&config)?;
+    normalize_default_provider(&mut config);
     let path = ai_config_path()?;
     let content = serde_json::to_string_pretty(&config)
         .map_err(|error| AppError::Native(format!("AI 配置序列化失败: {error}")))?;
@@ -1688,8 +1700,9 @@ async fn list_openai_compatible_models(
 mod tests {
     use super::{
         ai_config_path, ai_provider_presets, ai_run_tool, chat_openai_compatible,
-        find_sse_frame_end, list_openai_compatible_models, list_ollama_models, validate_ai_config,
-        validate_provider, AiActiveRequests, AiModelCache, AiModelCacheEntry,
+        find_sse_frame_end, list_openai_compatible_models, list_ollama_models,
+        normalize_default_provider, validate_ai_config, validate_provider, AiActiveRequests,
+        AiModelCache, AiModelCacheEntry,
     };
     use crate::error::AppError;
     use crate::models::{
@@ -2024,6 +2037,55 @@ mod tests {
         assert!(serialized.contains("\"defaultModelId\":\"llama3\""));
         assert!(serialized.contains("\"maxTokens\":2048"));
         assert!(serialized.contains("\"historyRounds\":10"));
+    }
+
+    #[test]
+    fn ai_config_roundtrip_preserves_default_provider_id() {
+        let mut config = AiConfigFile {
+            config_version: 1,
+            global: AiGlobalConfig::default(),
+            providers: vec![provider("p1", "ollama", "http://localhost:11434", true)],
+        };
+        config.global.default_provider_id = Some("p1".to_string());
+
+        let serialized = serde_json::to_string(&config).unwrap();
+        assert!(serialized.contains("\"defaultProviderId\":\"p1\""));
+
+        let parsed: AiConfigFile = serde_json::from_str(&serialized).unwrap();
+        assert_eq!(parsed.global.default_provider_id.as_deref(), Some("p1"));
+    }
+
+    #[test]
+    fn default_provider_id_is_optional_for_old_configs() {
+        // 旧配置没有 defaultProviderId 字段：缺失即「未显式设定」，由前端回退。
+        let legacy = r#"{"configVersion":1,"global":{},"providers":[]}"#;
+        let parsed: AiConfigFile = serde_json::from_str(legacy).unwrap();
+        assert_eq!(parsed.global.default_provider_id, None);
+    }
+
+    #[test]
+    fn normalize_default_provider_clears_dangling_reference() {
+        let mut config = AiConfigFile {
+            config_version: 1,
+            global: AiGlobalConfig::default(),
+            providers: vec![provider("p1", "ollama", "http://localhost:11434", true)],
+        };
+        // 指向一个已被删除的 Provider。
+        config.global.default_provider_id = Some("gone".to_string());
+        normalize_default_provider(&mut config);
+        assert_eq!(config.global.default_provider_id, None);
+
+        // 指向存在的 Provider 时保留。
+        config.global.default_provider_id = Some("p1".to_string());
+        normalize_default_provider(&mut config);
+        assert_eq!(config.global.default_provider_id.as_deref(), Some("p1"));
+    }
+
+    #[test]
+    fn ai_global_config_is_disabled_on_first_run() {
+        // 首次运行（无配置文件 → Default）：AI 总开关默认关闭。
+        assert!(!AiGlobalConfig::default().enabled);
+        assert!(!AiConfigFile::default().global.enabled);
     }
 
     #[test]

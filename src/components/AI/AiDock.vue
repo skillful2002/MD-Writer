@@ -357,8 +357,123 @@ const sessionModelLabel = computed(() => {
   if (!session) {
     return '';
   }
-  return `${session.providerId} · ${session.modelId || '（未选模型）'}`;
+  const providerName =
+    aiConfigStore.providerById(session.providerId)?.name ?? session.providerId;
+  return `${providerName} · ${session.modelId || '（未选模型）'}`;
 });
+
+// ── 会话界面的默认 Provider / 模型切换 ─────────────────────
+/** 可选 Provider：已启用的那些（未启用不会出现在会话里）。 */
+const dockProviders = computed(() => aiConfigStore.config.providers.filter((p) => p.enabled));
+/** 当前生效的 Provider（用户设为默认的那个；否则第一个可用项）。 */
+const activeProvider = computed(() => aiConfigStore.activeProvider);
+const activeProviderId = computed(() => activeProvider.value?.id ?? '');
+/** 当前 Provider 的候选模型（来自 model-cache，可由「刷新」按钮更新）。 */
+const dockModels = ref<Array<{ id: string; displayName: string }>>([]);
+const isLoadingDockModels = ref(false);
+/** 模型切换的结果提示 / 错误（与发送链路错误分开显示）。 */
+const modelSwitchMessage = ref<string | null>(null);
+
+/** 读取某 Provider 的缓存模型列表（不发起网络请求）。 */
+async function loadDockModels(providerId: string) {
+  dockModels.value = [];
+  if (!providerId) {
+    return;
+  }
+  try {
+    const { aiGetCachedModels } = await import('../../services/tauri/ai');
+    dockModels.value = await aiGetCachedModels(providerId);
+  } catch {
+    // 缓存缺失视为「还没拉取过」，用户可点刷新按钮。
+  }
+}
+
+/** 切换默认 Provider（写入 global.defaultProviderId 并立即落盘）。 */
+async function onDockProviderChange(event: Event) {
+  const providerId = (event.target as HTMLSelectElement).value;
+  const provider = aiConfigStore.providerById(providerId);
+  if (!provider || aiConfigStore.isDefaultProvider(providerId)) {
+    return;
+  }
+  aiConfigStore.setDefaultProvider(providerId);
+  // 进行中的会话（还没发新指令）也一并切换，下一轮即生效。
+  const session = activeSession.value;
+  if (session) {
+    aiStore.switchSessionProvider(session.id, provider.id, provider.defaultModelId?.trim() ?? '');
+  }
+  await persistDockSwitch(
+    provider.defaultModelId?.trim()
+      ? `默认 Provider 已切换为「${provider.name}」`
+      : `默认 Provider 已切换为「${provider.name}」，请先选择模型`,
+  );
+  await loadDockModels(providerId);
+}
+
+/** 切换默认模型（写回该 Provider 的 defaultModelId 并立即落盘）。 */
+async function onDockModelChange(event: Event) {
+  const modelId = (event.target as HTMLSelectElement).value;
+  const provider = activeProvider.value;
+  if (!provider || !modelId) {
+    return;
+  }
+  aiConfigStore.updateProvider(provider.id, { defaultModelId: modelId });
+  // 当前会话同步换模型（Provider 一致时才改，避免串到别的 Provider）。
+  const session = activeSession.value;
+  if (session && session.providerId === provider.id) {
+    aiStore.switchSessionProvider(session.id, provider.id, modelId);
+  }
+  await persistDockSwitch(`默认模型已更新为「${modelId}」，下一轮会话生效`);
+}
+
+/** 从远端重新拉取模型列表（并存缓存），必要时补上默认模型。 */
+async function refreshDockModels() {
+  const provider = activeProvider.value;
+  if (!provider || isLoadingDockModels.value) {
+    return;
+  }
+  isLoadingDockModels.value = true;
+  modelSwitchMessage.value = null;
+  try {
+    const { aiListModels } = await import('../../services/tauri/ai');
+    dockModels.value = await aiListModels(provider.presetId, provider.baseUrl, provider.apiKeyRef);
+    if (!provider.defaultModelId?.trim() && dockModels.value[0]) {
+      aiConfigStore.updateProvider(provider.id, { defaultModelId: dockModels.value[0].id });
+      await persistDockSwitch(`已更新模型列表，默认模型设为「${dockModels.value[0].id}」`);
+    } else {
+      modelSwitchMessage.value = `已更新模型列表（${dockModels.value.length} 个）`;
+    }
+  } catch (error) {
+    modelSwitchMessage.value = `拉取模型列表失败：${
+      error instanceof Error ? error.message : String(error)
+    }`;
+  } finally {
+    isLoadingDockModels.value = false;
+  }
+}
+
+/** 落盘并给出可见结果（失败保留本地状态并提示）。 */
+async function persistDockSwitch(message: string) {
+  try {
+    await aiConfigStore.save();
+    modelSwitchMessage.value = message;
+  } catch {
+    modelSwitchMessage.value = `保存失败：${aiConfigStore.lastError ?? '未知错误'}`;
+  }
+}
+
+/** 模型下拉选项：缓存列表 + 当前手工填写的模型（可能不在缓存里）。 */
+const dockModelOptions = computed(() => {
+  const options = dockModels.value.map((model) => ({
+    id: model.id,
+    label: model.displayName || model.id,
+  }));
+  const current = activeProvider.value?.defaultModelId?.trim();
+  if (current && !options.some((option) => option.id === current)) {
+    options.unshift({ id: current, label: `${current}（当前）` });
+  }
+  return options;
+});
+
 
 const sessionTotalTokens = computed(() => {
   const total = activeSession.value?.totalUsage.totalTokens ?? 0;
@@ -679,6 +794,17 @@ watch(
   },
 );
 
+/** 展开 Dock 或切换生效 Provider 时预载缓存模型，避免模型下拉为空。 */
+watch(
+  () => [isExpanded.value, activeProviderId.value] as const,
+  async ([expanded, providerId]) => {
+    if (expanded) {
+      await loadDockModels(providerId);
+    }
+  },
+  { immediate: true },
+);
+
 /** runFeature 的结果：成功返回启动的会话结果，失败返回具体原因。
  *  调用方据此给出准确提示，避免把所有失败都说成「未启用 Provider」。 */
 type FeatureOutcome =
@@ -900,6 +1026,51 @@ defineExpose({ runFeature });
         <button class="ai-dock-collapse" type="button" title="收起" @click="isExpanded = false">
           ⌄
         </button>
+      </div>
+
+      <!-- 默认 Provider / 模型切换条：会话界面直接切换默认项，
+           切换后立即落盘；对之后的新会话（及当前会话的后续轮次）生效。 -->
+      <div class="ai-dock-switcher">
+        <label class="ai-dock-switcher-field">
+          <span class="ai-dock-switcher-label">Provider</span>
+          <select
+            class="ai-dock-select"
+            :value="activeProviderId"
+            :disabled="aiStore.streaming || dockProviders.length === 0"
+            title="切换会话默认 Provider"
+            @change="onDockProviderChange"
+          >
+            <option v-if="dockProviders.length === 0" value="">未启用任何 Provider</option>
+            <option v-for="provider in dockProviders" :key="provider.id" :value="provider.id">
+              {{ provider.name }}{{ aiConfigStore.isDefaultProvider(provider.id) ? '（默认）' : '' }}
+            </option>
+          </select>
+        </label>
+        <label class="ai-dock-switcher-field">
+          <span class="ai-dock-switcher-label">模型</span>
+          <select
+            class="ai-dock-select"
+            :value="activeProvider?.defaultModelId ?? ''"
+            :disabled="aiStore.streaming || !activeProvider"
+            title="更新默认模型（下一轮会话生效）"
+            @change="onDockModelChange"
+          >
+            <option value="">未选择模型</option>
+            <option v-for="option in dockModelOptions" :key="option.id" :value="option.id">
+              {{ option.label }}
+            </option>
+          </select>
+        </label>
+        <button
+          class="ai-dock-switcher-refresh"
+          type="button"
+          :disabled="isLoadingDockModels || aiStore.streaming || !activeProvider"
+          title="从远端重新拉取模型列表"
+          @click="refreshDockModels"
+        >
+          {{ isLoadingDockModels ? '…' : '↻' }}
+        </button>
+        <span v-if="modelSwitchMessage" class="ai-dock-switcher-hint">{{ modelSwitchMessage }}</span>
       </div>
 
       <div ref="messageAreaRef" class="ai-dock-messages">
@@ -1251,6 +1422,82 @@ defineExpose({ runFeature });
   padding: 2px 8px;
   background-color: transparent;
   color: var(--text-color);
+}
+
+/* 默认 Provider / 模型切换条：标题栏下方一行。两个下拉各占一半可用宽度
+   （min-width:0 保证长名字省略而不是撑开换行），刷新按钮贴行尾，
+   提示文案独占下一行。 */
+.ai-dock-switcher {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.ai-dock-switcher-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.ai-dock-switcher-label {
+  flex-shrink: 0;
+  font-size: 11px;
+  color: var(--muted-color);
+  white-space: nowrap;
+}
+
+.ai-dock-select {
+  flex: 1 1 0;
+  width: 100%;
+  min-width: 0;
+  padding: 2px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--border-color);
+  background-color: transparent;
+  color: var(--text-color);
+  font-size: 11px;
+  cursor: pointer;
+  text-overflow: ellipsis;
+}
+
+.ai-dock-select:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.ai-dock-switcher-refresh {
+  flex-shrink: 0;
+  padding: 2px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border-color);
+  background-color: transparent;
+  color: var(--text-color);
+  font-size: 11px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.ai-dock-switcher-refresh:hover:not(:disabled) {
+  background-color: var(--bg-secondary);
+}
+
+.ai-dock-switcher-refresh:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.ai-dock-switcher-hint {
+  flex: 1 1 100%;
+  font-size: 10px;
+  color: var(--muted-color);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .ai-dock-messages {

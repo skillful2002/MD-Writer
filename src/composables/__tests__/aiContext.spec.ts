@@ -18,7 +18,7 @@ vi.mock('../../services/tauri/ai', async (importOriginal) => {
     aiListProviderPresets: vi.fn().mockResolvedValue([]),
     readAiConfig: vi.fn().mockResolvedValue({
       configVersion: 1,
-      global: { ...DEFAULT_AI_GLOBAL_CONFIG },
+      global: { ...DEFAULT_AI_GLOBAL_CONFIG, enabled: true },
       providers: [
         {
           id: 'p1',
@@ -40,7 +40,7 @@ vi.mock('../../services/tauri/ai', async (importOriginal) => {
 function makeConfig(): AiConfigFile {
   return {
     configVersion: 1,
-    global: { ...DEFAULT_AI_GLOBAL_CONFIG, historyRounds: 1 },
+    global: { ...DEFAULT_AI_GLOBAL_CONFIG, enabled: true, historyRounds: 1 },
     providers: [
       {
         id: 'p1',

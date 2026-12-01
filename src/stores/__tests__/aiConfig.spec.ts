@@ -39,7 +39,7 @@ const PRESETS: AiProviderPreset[] = [
 function emptyConfig(): AiConfigFile {
   return {
     configVersion: 1,
-    global: { ...DEFAULT_AI_GLOBAL_CONFIG },
+    global: { ...DEFAULT_AI_GLOBAL_CONFIG, enabled: true },
     providers: [],
   };
 }
@@ -128,8 +128,10 @@ describe('aiConfig store', () => {
   it('saves through service and refreshes state with validated result', async () => {
     const { useAiConfigStore } = await import('../aiConfig');
     const store = useAiConfigStore();
+    // 初始状态即默认值（总开关关闭），与写回结果保持一致，便于整体比对。
     store.addProviderFromPreset('ollama', 'p1');
     const saved = emptyConfig();
+    saved.global = { ...store.config.global };
     saved.providers = store.config.providers;
     mocks.writeAiConfig.mockResolvedValueOnce(saved);
 
@@ -172,7 +174,100 @@ describe('aiConfig store', () => {
   });
 });
 
+describe('aiConfig default provider', () => {
+  // 每个用例一个全新的 Pinia，避免上一个用例的 Provider 残留导致断言错位。
+  beforeEach(() => {
+    setActivePinia(createPinia());
+  });
+
+  function seedTwoReady(store: ReturnType<typeof import('../aiConfig')['useAiConfigStore']>) {
+    store.presets = PRESETS;
+    store.addProviderFromPreset('ollama', 'p1');
+    store.addProviderFromPreset('ollama', 'p2');
+    store.updateProvider('p1', { enabled: true, defaultModelId: 'llama3' });
+    store.updateProvider('p2', { enabled: true, defaultModelId: 'qwen3' });
+  }
+
+  it('falls back to the first ready provider when no default is set', async () => {
+    const { useAiConfigStore } = await import('../aiConfig');
+    const store = useAiConfigStore();
+    seedTwoReady(store);
+
+    expect(store.config.global.defaultProviderId).toBeUndefined();
+    expect(store.activeProvider?.id).toBe('p1');
+    expect(store.isDefaultProvider('p1')).toBe(false);
+  });
+
+  it('uses the explicitly designated default provider', async () => {
+    const { useAiConfigStore } = await import('../aiConfig');
+    const store = useAiConfigStore();
+    seedTwoReady(store);
+
+    store.setDefaultProvider('p2');
+
+    expect(store.config.global.defaultProviderId).toBe('p2');
+    expect(store.activeProvider?.id).toBe('p2');
+    expect(store.isDefaultProvider('p2')).toBe(true);
+    expect(store.isDefaultProvider('p1')).toBe(false);
+  });
+
+  it('clears the default when designating null', async () => {
+    const { useAiConfigStore } = await import('../aiConfig');
+    const store = useAiConfigStore();
+    seedTwoReady(store);
+    store.setDefaultProvider('p2');
+
+    store.setDefaultProvider(null);
+
+    expect(store.config.global.defaultProviderId).toBeUndefined();
+    expect(store.activeProvider?.id).toBe('p1');
+  });
+
+  it('removing the default provider clears the marker and falls back', async () => {
+    const { useAiConfigStore } = await import('../aiConfig');
+    const store = useAiConfigStore();
+    seedTwoReady(store);
+    store.setDefaultProvider('p2');
+
+    store.removeProvider('p2');
+
+    expect(store.config.global.defaultProviderId).toBeUndefined();
+    expect(store.activeProvider?.id).toBe('p1');
+    expect(store.config.providers.map((p) => p.id)).toEqual(['p1']);
+  });
+
+  it('falls back when the designated provider stops being ready', async () => {
+    const { useAiConfigStore } = await import('../aiConfig');
+    const store = useAiConfigStore();
+    seedTwoReady(store);
+    store.setDefaultProvider('p2');
+
+    // 清空默认模型 → 不再是 readyProvider，标记保留但不再生效。
+    store.updateProvider('p2', { defaultModelId: '' });
+
+    expect(store.config.global.defaultProviderId).toBe('p2');
+    expect(store.activeProvider?.id).toBe('p1');
+  });
+
+  it('removing a non-default provider keeps the marker', async () => {
+    const { useAiConfigStore } = await import('../aiConfig');
+    const store = useAiConfigStore();
+    seedTwoReady(store);
+    store.setDefaultProvider('p2');
+
+    store.removeProvider('p1');
+
+    expect(store.config.global.defaultProviderId).toBe('p2');
+    expect(store.activeProvider?.id).toBe('p2');
+  });
+});
+
 describe('aiConfig availability gating', () => {
+  // 独立 Pinia：嵌套的 describe 不会共享上一个 describe 的 beforeEach。
+  beforeEach(() => {
+    setActivePinia(createPinia());
+  });
+
   function seedProvider(
     store: ReturnType<typeof import('../aiConfig')['useAiConfigStore']>,
     patch: Record<string, unknown>,
@@ -200,8 +295,11 @@ describe('aiConfig availability gating', () => {
     const { useAiConfigStore } = await import('../aiConfig');
     const store = useAiConfigStore();
 
-    // 默认（无 Provider）不可用。
+    // 首次运行默认关闭 → 不可用。
+    expect(store.config.global.enabled).toBe(false);
     expect(store.isAiUsable).toBe(false);
+
+    store.updateGlobal({ enabled: true });
 
     // 已启用但没选默认模型：仍不可用（否则发起会话会拿空 modelId）。
     seedProvider(store, { enabled: true });
@@ -215,9 +313,18 @@ describe('aiConfig availability gating', () => {
     expect(store.aiUnavailableReason).toBeNull();
   });
 
+  it('is off by default on a fresh install', async () => {
+    const { useAiConfigStore } = await import('../aiConfig');
+    const store = useAiConfigStore();
+
+    expect(store.config.global.enabled).toBe(false);
+    expect(store.aiUnavailableReason).toContain('设置');
+  });
+
   it('disables AI when the global switch is off even with a ready provider', async () => {
     const { useAiConfigStore } = await import('../aiConfig');
     const store = useAiConfigStore();
+    store.updateGlobal({ enabled: true });
     seedProvider(store, { enabled: true, defaultModelId: 'llama3' });
     expect(store.isAiUsable).toBe(true);
 

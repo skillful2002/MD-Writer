@@ -264,11 +264,90 @@ function setDefaultModel(modelId: string) {
     aiConfigStore.updateProvider(selectedProvider.value.id, { defaultModelId: modelId });
   }
 }
+
+/** Provider 列表的操作反馈（设为默认 / 删除后的结果提示）。 */
+const providerListMessage = ref<string | null>(null);
+
+/** 「设为默认」：写入 global.defaultProviderId 并立即落盘，
+ *  这样切到会话界面时默认 Provider 就已经生效，不需要再点一次保存。 */
+async function setDefaultProvider(provider: AiProviderConfig) {
+  if (aiConfigStore.isDefaultProvider(provider.id)) {
+    return;
+  }
+  aiConfigStore.setDefaultProvider(provider.id);
+  providerListMessage.value = null;
+  try {
+    await aiConfigStore.save();
+    providerListMessage.value = `已将「${provider.name}」设为默认 Provider`;
+  } catch {
+    // save() 已把错误写进 lastError，并保持本地状态不覆盖；此处只提示。
+    providerListMessage.value = `设为默认失败：${aiConfigStore.lastError ?? '未知错误'}`;
+  }
+}
+
+/** 「删除」：二次确认后移除该 Provider 并落盘（不可恢复）。 */
+async function removeProvider(provider: AiProviderConfig) {
+  const { confirm } = await import('../../services/tauri/dialog');
+  const confirmed = await confirm(
+    `确定删除 Provider「${provider.name}」？删除后需重新配置才能使用。`,
+    { title: '删除 Provider', kind: 'warning', okLabel: '删除', cancelLabel: '取消' },
+  );
+  if (!confirmed) {
+    return;
+  }
+  const wasSelected = selectedProviderId.value === provider.id;
+  aiConfigStore.removeProvider(provider.id);
+  if (wasSelected) {
+    // 清空编辑区与模型列表，避免继续编辑一个已不存在的 Provider。
+    selectedProviderId.value = null;
+    fetchedModels.value = [];
+    fetchedAt.value = 0;
+    fetchModelsError.value = null;
+  }
+  providerListMessage.value = null;
+  try {
+    await aiConfigStore.save();
+    providerListMessage.value = `已删除 Provider「${provider.name}」`;
+  } catch {
+    providerListMessage.value = `删除失败：${aiConfigStore.lastError ?? '未知错误'}`;
+  }
+}
+
+/** 总开关：立即落盘，避免「开了但没保存」导致入口仍不可用。
+ *  关闭时不清理任何 Provider 配置，重新开启即可继续使用。 */
+async function onToggleAiEnabled(value: boolean) {
+  aiConfigStore.updateGlobal({ enabled: value });
+  try {
+    await aiConfigStore.save();
+  } catch {
+    // save() 已写入 lastError；开关状态保留在本地，用户可再次尝试保存。
+  }
+}
 </script>
 
 <template>
   <div class="ai-settings-panel">
-    <section class="settings-section-card">
+    <!-- 总开关置顶：关闭时下面的 Provider / 参数 / 统计都不需要设置，
+         因此整块收起，只留一句说明，避免一屏无效配置干扰。 -->
+    <section class="settings-section-card settings-section-card--hero">
+      <div>
+        <div class="settings-section-title">启用 AI 功能</div>
+        <p class="settings-section-desc">
+          总开关。开启后才能使用编辑器内的 AI 命令、AI 助手与代码补全；
+          关闭时相关入口一律禁用，且无需配置下方任何内容。
+        </p>
+        <p v-if="!aiConfigStore.config.global.enabled" class="ai-empty-hint">
+          当前已关闭。开启后即可配置 Provider、默认模型与会话参数。
+        </p>
+      </div>
+      <SettingsSwitch
+        :model-value="aiConfigStore.config.global.enabled"
+        label="启用 AI 功能"
+        @update:model-value="onToggleAiEnabled"
+      />
+    </section>
+
+    <section v-if="aiConfigStore.config.global.enabled" class="settings-section-card">
       <div>
         <div class="settings-section-title">AI Provider 配置</div>
         <p class="settings-section-desc">
@@ -293,25 +372,70 @@ function setDefaultModel(modelId: string) {
       </div>
 
       <div class="ai-provider-list">
-        <button
+        <div
           v-for="provider in aiConfigStore.config.providers"
           :key="provider.id"
-          class="ai-provider-card"
-          :class="{ 'ai-provider-card--active': selectedProviderId === provider.id }"
-          type="button"
-          @click="selectProvider(provider.id)"
+          class="ai-provider-item"
         >
-          <span class="ai-provider-card-name">{{ provider.name }}</span>
-          <span class="ai-provider-card-meta">
-            {{ aiConfigStore.presetById(provider.presetId)?.displayName ?? provider.presetId }}
-            · {{ provider.enabled ? '已启用' : '未启用' }}
-            <template v-if="provider.defaultModelId"> · 默认模型 {{ provider.defaultModelId }}</template>
-          </span>
-        </button>
+          <button
+            class="ai-provider-card"
+            :class="{ 'ai-provider-card--active': selectedProviderId === provider.id }"
+            type="button"
+            @click="selectProvider(provider.id)"
+          >
+            <span class="ai-provider-card-name">
+              {{ provider.name }}
+              <span
+                v-if="aiConfigStore.isDefaultProvider(provider.id)"
+                class="ai-provider-default-tag"
+                title="会话默认使用的 Provider"
+              >
+                默认
+              </span>
+            </span>
+            <span class="ai-provider-card-meta">
+              {{ aiConfigStore.presetById(provider.presetId)?.displayName ?? provider.presetId }}
+              · {{ provider.enabled ? '已启用' : '未启用' }}
+              <template v-if="provider.defaultModelId"> · 默认模型 {{ provider.defaultModelId }}</template>
+            </span>
+          </button>
+          <!-- 悬停（或键盘聚焦）时浮出的操作：设为默认 / 删除。
+               两个按钮都在卡片按钮之外，避免嵌套 button 造成的点击错乱；
+               已是默认时「设为默认」按钮保留（置灰禁用），保证两按钮尺寸一致。 -->
+          <div class="ai-provider-actions">
+            <button
+              class="ai-provider-action"
+              type="button"
+              :disabled="aiConfigStore.isDefaultProvider(provider.id)"
+              :title="
+                aiConfigStore.isDefaultProvider(provider.id)
+                  ? '当前已是默认 Provider'
+                  : '将此 Provider 设为会话默认'
+              "
+              @click.stop="setDefaultProvider(provider)"
+            >
+              {{ aiConfigStore.isDefaultProvider(provider.id) ? '当前默认' : '设为默认' }}
+            </button>
+            <button
+              class="ai-provider-action ai-provider-action--danger"
+              type="button"
+              title="删除此 Provider"
+              @click.stop="removeProvider(provider)"
+            >
+              删除
+            </button>
+          </div>
+        </div>
       </div>
+      <p v-if="providerListMessage" class="ai-fetched-at ai-provider-list-hint">
+        {{ providerListMessage }}
+      </p>
     </section>
 
-    <section v-if="selectedProvider" class="settings-section-card">
+    <section
+      v-if="aiConfigStore.config.global.enabled && selectedProvider"
+      class="settings-section-card"
+    >
       <div class="settings-section-title">编辑：{{ selectedProvider.name }}</div>
 
       <div class="settings-row">
@@ -422,7 +546,7 @@ function setDefaultModel(modelId: string) {
     </section>
 
     <!-- B 默认参数分区 -->
-    <section class="settings-section-card">
+    <section v-if="aiConfigStore.config.global.enabled" class="settings-section-card">
       <div>
         <div class="settings-section-title">默认参数</div>
         <p class="settings-section-desc">
@@ -430,22 +554,7 @@ function setDefaultModel(modelId: string) {
         </p>
       </div>
 
-      <div class="settings-row">
-        <div>
-          <label class="settings-row-title">启用 AI 功能</label>
-          <p class="settings-row-desc">
-            总开关。关闭后编辑器悬浮菜单与命令面板中的 AI 命令全部禁用；
-            仍可在此配置 Provider，方便下次开启后直接使用
-          </p>
-        </div>
-        <SettingsSwitch
-          :model-value="aiConfigStore.config.global.enabled"
-          label="启用 AI 功能"
-          @update:model-value="(value: boolean) => aiConfigStore.updateGlobal({ enabled: value })"
-        />
-      </div>
-
-      <div v-if="aiConfigStore.config.global.enabled && !aiConfigStore.isAiUsable" class="ai-empty-hint">
+      <div v-if="!aiConfigStore.isAiUsable" class="ai-empty-hint">
         还没有可用的模型：请在上方启用一个 Provider 并选择默认模型，否则 AI 命令仍保持禁用。
       </div>
 
@@ -537,7 +646,7 @@ function setDefaultModel(modelId: string) {
     </section>
 
     <!-- C Token 统计 + CSV 导出分区 -->
-    <section class="settings-section-card">
+    <section v-if="aiConfigStore.config.global.enabled" class="settings-section-card">
       <div>
         <div class="settings-section-title">Token 统计</div>
         <p class="settings-section-desc">
@@ -702,6 +811,91 @@ function setDefaultModel(modelId: string) {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+/* 卡片 + 浮层操作：两个等宽按钮绝对定位浮在卡片内右侧、上下均匀排列，
+   不占卡片宽度，也不越过卡片描边（右侧留出安全内边距）。 */
+.ai-provider-item {
+  position: relative;
+}
+
+.ai-provider-item .ai-provider-card {
+  width: 100%;
+  /* 预留右侧操作区（两个按钮竖排所需宽度），文字不被浮层压住；
+     同时保证高度足够容纳上下排列的两个按钮。 */
+  padding-right: 108px;
+  min-height: 70px;
+  justify-content: center;
+}
+
+.ai-provider-actions {
+  position: absolute;
+  top: 8px;
+  right: 10px;
+  bottom: 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  gap: 6px;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 0.15s;
+}
+
+.ai-provider-item:hover .ai-provider-actions,
+.ai-provider-item:focus-within .ai-provider-actions {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
+
+/* 两个操作按钮尺寸完全一致（同宽同高、文字居中）。 */
+.ai-provider-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 88px;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-color);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  background-color: var(--bg-color);
+  color: var(--text-color);
+  transition: border-color 0.15s, color 0.15s;
+}
+
+.ai-provider-action:hover:not(:disabled) {
+  border-color: var(--primary-color);
+}
+
+.ai-provider-action:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.ai-provider-action--danger:hover {
+  border-color: #e5484d;
+  color: #e5484d;
+}
+
+.ai-provider-default-tag {
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--primary-color);
+  font-size: 10px;
+  font-weight: 500;
+}
+
+.ai-provider-list-hint {
+  display: block;
+  margin-top: 8px;
 }
 
 .ai-provider-card {

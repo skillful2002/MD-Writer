@@ -167,6 +167,18 @@ export const useAiStore = defineStore('ai', {
       this.activeSessionId = id;
     },
 
+    /** 把「当前会话已使用的 Provider / 模型」同步为默认，
+     *  用于会话界面切换 Provider 后，后续新会话（以及续聊轮次）都走新选择。 */
+    switchSessionProvider(sessionId: string, providerId: string, modelId: string) {
+      const session = this.sessions.find((s) => s.id === sessionId);
+      if (!session) {
+        return;
+      }
+      session.providerId = providerId;
+      session.modelId = modelId;
+      session.updatedAtMs = Date.now();
+    },
+
     setStreaming(streaming: boolean, requestId: string | null = null) {
       this.streaming = streaming;
       this.requestId = requestId;

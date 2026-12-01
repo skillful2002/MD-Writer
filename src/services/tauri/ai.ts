@@ -108,6 +108,8 @@ export interface AiProviderConfig {
 export interface AiGlobalConfig {
   /** AI 功能总开关（关闭后所有 AI 入口禁用）。 */
   enabled: boolean;
+  /** 用户显式选定的默认 Provider id（缺省则取第一个可用 Provider）。 */
+  defaultProviderId?: string;
   autoTrigger: boolean;
   historyRounds: number;
   sessionRetentionDays: number;

@@ -130,7 +130,7 @@ function createEditor(content: string) {
         if (!aiConfigStore.isAiUsable) {
           throw new Error('AI 未启用或未配置模型');
         }
-        const provider = aiConfigStore.readyProviders[0];
+        const provider = aiConfigStore.activeProvider;
         if (!provider?.defaultModelId) {
           throw new Error('AI 未配置');
         }

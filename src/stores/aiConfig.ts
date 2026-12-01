@@ -27,15 +27,17 @@ function errorToText(error: unknown): string {
 /** 补齐配置缺失字段。
  *  旧版本 ai-config.json 没有 `global.enabled`（Rust 结构也是后加的），
  *  读回来是 undefined。若直接参与布尔判定会被当作「已关闭」，
- *  导致升级后 AI 入口凭空禁用。这里与 Rust 端 `#[serde(default)]`
- *  + `AiGlobalConfig::default()` 保持一致：缺失视为启用。 */
+ *  导致升级后 AI 入口凭空禁用。这里与 Rust 端字段级
+ *  `#[serde(default = "default_enabled_for_legacy")]` 保持一致：
+ *  **缺失**视为启用（兼容旧配置），而显式 false 就是关闭（首次运行默认关闭）。 */
 function normalizeConfig(config: AiConfigFile): AiConfigFile {
   return {
     ...config,
     global: {
       ...DEFAULT_AI_GLOBAL_CONFIG,
       ...config.global,
-      enabled: config.global?.enabled !== false,
+      // 注意用 ?? 而不是 !== false：首次运行的默认值就是 false，不能被改写。
+      enabled: config.global?.enabled ?? true,
     },
   };
 }
@@ -63,6 +65,23 @@ export const useAiConfigStore = defineStore('aiConfig', {
       state.config.providers.filter(
         (provider) => provider.enabled && Boolean(provider.defaultModelId?.trim()),
       ),
+    /** 当前生效的 Provider：用户显式「设为默认」的那个可用 Provider；
+     *  其未设置/已不可用（被删除、停用或未选模型）时回退到第一个可用的。 */
+    activeProvider(): AiProviderConfig | null {
+      const defaultId = this.config.global?.defaultProviderId?.trim();
+      if (defaultId) {
+        const explicit = this.readyProviders.find((provider) => provider.id === defaultId);
+        if (explicit) {
+          return explicit;
+        }
+      }
+      return this.readyProviders[0] ?? null;
+    },
+    /** 判断某 Provider 是否是用户显式设定的默认（只看配置，不看是否可用）。 */
+    isDefaultProvider:
+      (state) =>
+      (id: string): boolean =>
+        (state.config.global?.defaultProviderId ?? '').trim() === id,
     /** AI 功能当前是否可用：总开关打开 + 存在可用的 Provider。
      *  悬浮菜单等入口据此决定禁用，避免「点了没反应」。
      *  注意用 `!== false` 而不是直接取布尔值：旧配置缺该字段时为 undefined，
@@ -150,6 +169,20 @@ export const useAiConfigStore = defineStore('aiConfig', {
 
     removeProvider(id: string) {
       this.config.providers = this.config.providers.filter((p) => p.id !== id);
+      // 删掉的正是默认 Provider 时清空标记，getter 会自动回退到第一个可用项，
+      // 避免配置里残留一个指向不存在 Provider 的 id。
+      if (this.isDefaultProvider(id)) {
+        this.config.global = { ...this.config.global, defaultProviderId: undefined };
+      }
+    },
+
+    /** 「设为默认」：显式指定会话默认使用的 Provider（需保存后生效）。
+     *  传 null/空串表示取消显式默认，回到「第一个可用 Provider」的隐式规则。 */
+    setDefaultProvider(id: string | null) {
+      this.config.global = {
+        ...this.config.global,
+        defaultProviderId: id?.trim() ? id.trim() : undefined,
+      };
     },
 
     updateGlobal(patch: Partial<AiConfigFile['global']>) {

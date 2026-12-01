@@ -27,13 +27,14 @@ export function useAiSession() {
     }
   }
 
-  /** 选择可用的 Provider（优先 readyProviders 第一个：已启用且配置了默认模型）。
+  /** 选择当前生效的 Provider（用户「设为默认」的那个；未设置时回退到第一个
+   *  已启用且配置了默认模型的 Provider）。
    *  返回 null 表示 AI 不可用（总开关关闭、无已启用 Provider 或未选默认模型）。 */
   function resolveProvider(): { providerId: string; modelId: string } | null {
     if (aiConfigStore.config.global?.enabled === false) {
       return null;
     }
-    const provider = aiConfigStore.readyProviders[0];
+    const provider = aiConfigStore.activeProvider;
     if (!provider) {
       return null;
     }

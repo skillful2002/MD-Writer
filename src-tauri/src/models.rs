@@ -295,9 +295,15 @@ pub struct AiProviderConfig {
 #[serde(rename_all = "camelCase", default)]
 pub struct AiGlobalConfig {
     /// AI 功能总开关。关闭时悬浮菜单 / AI 助手等所有 AI 入口禁用。
-    /// 缺省为 true：旧配置文件无此字段时保持既有可用性，实际仍受
-    /// 「Provider 已启用且配置了默认模型」约束。
+    /// 首次运行（无配置文件）默认关闭：未配置 Provider 前不需要这些入口。
+    /// 但旧配置文件缺 `enabled` 字段时按「未关闭」处理（见下面的字段级 default），
+    /// 避免升级后把已在使用的 AI 功能凭空关掉。
+    #[serde(default = "default_enabled_for_legacy")]
     pub enabled: bool,
+    /// 用户显式选定的默认 Provider id（「设为默认」）。
+    /// 缺省或指向的 Provider 已删除/未就绪时，前端回退到第一个可用 Provider。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_provider_id: Option<String>,
     pub auto_trigger: bool,
     pub history_rounds: u32,
     pub session_retention_days: u32,
@@ -306,10 +312,17 @@ pub struct AiGlobalConfig {
     pub monthly_warning_token_budget: u64,
 }
 
+/// 旧配置缺 `enabled` 字段时的兜底值：视为「未关闭」。
+fn default_enabled_for_legacy() -> bool {
+    true
+}
+
 impl Default for AiGlobalConfig {
     fn default() -> Self {
         Self {
-            enabled: true,
+            // 首次运行关闭：没有配置文件时 AI 入口默认禁用。
+            enabled: false,
+            default_provider_id: None,
             auto_trigger: false,
             history_rounds: 10,
             session_retention_days: 30,
