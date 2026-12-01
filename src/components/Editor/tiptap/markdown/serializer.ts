@@ -4,7 +4,7 @@
  * 将 ProseMirror 文档树转换为 markdown 字符串。
  * 自定义实现以精确控制输出格式，支持 GFM 表格、任务列表等扩展语法。
  */
-import type { Node as PMNode, Mark } from '@tiptap/pm/model';
+import type { Node as PMNode, Mark, Fragment as PMFragment } from '@tiptap/pm/model';
 import { getPluginNodeSerializers } from './plugins';
 
 // ── 序列化状态 ────────────────────────────────────���─────────────
@@ -440,6 +440,64 @@ export function serializeWithMap(doc: PMNode): SourceMap {
 
 export function serializeMarkdown(doc: PMNode): string {
   return serializeWithMap(doc).markdown;
+}
+
+/** 序列化文档片段（Slice/Fragment）为 Markdown。
+ *  用于选区引用（AI @ 引用、复制选区等）：doc.slice(from, to) 得到的片段
+ *  按块逐个渲染，块间以空行分隔。
+ *
+ *  注意：选区落在段落内部时，片段里是「裸行内节点」（text 等），并不带
+ *  外层 paragraph。这类内容必须包回一个临时 paragraph 再渲染，否则
+ *  renderNode 无法处理行内节点、会产出空串（导致 @ 引用误判为「没有选中内容」）。
+ *  位置映射不参与（片段无全局文档位置）。 */
+export function serializeFragment(fragment: PMFragment): string {
+  const children: PMNode[] = [];
+  fragment.forEach((child) => {
+    children.push(child);
+  });
+
+  const state = new MarkdownSerializerState();
+  let inlineBuffer: PMNode[] = [];
+  let renderedBlocks = 0;
+
+  /** 把累积的行内节点包装成段落渲染出来。 */
+  const flushInline = () => {
+    if (inlineBuffer.length === 0) {
+      return;
+    }
+    const pending = inlineBuffer;
+    inlineBuffer = [];
+    if (renderedBlocks > 0) {
+      state.blankLine();
+    }
+    const schema = pending[0].type.schema;
+    const paragraph = schema.nodes.paragraph?.create(null, pending);
+    if (paragraph) {
+      state.renderNode(paragraph);
+    } else {
+      // 极端兜底：schema 无 paragraph 时按纯文本输出。
+      state.write(pending.map((node) => node.textContent).join(''));
+      state.flushClose();
+    }
+    renderedBlocks += 1;
+  };
+
+  for (const child of children) {
+    if (child.isInline) {
+      inlineBuffer.push(child);
+      continue;
+    }
+    flushInline();
+    if (renderedBlocks > 0) {
+      state.blankLine();
+    }
+    state.renderNode(child);
+    renderedBlocks += 1;
+  }
+  flushInline();
+
+  state.flushClose();
+  return state.output.replace(/\n*$/, '\n');
 }
 
 /** 返回每个顶层块在源码中的起始行（1-based） */

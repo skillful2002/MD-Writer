@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue';
+import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import { renderAiMessageMarkdown } from '../../utils/ai-markdown';
+import { describeDroppedResources, sanitizeMarkdownForAi } from '../../utils/ai-context';
 import { useAiStore } from '../../stores/ai';
 import { useAiConfigStore } from '../../stores/aiConfig';
 import { useAiSession } from '../../composables/useAiSession';
@@ -20,8 +21,14 @@ const session = useAiSession();
 const isExpanded = ref(false);
 const instruction = ref('');
 // Dock 宽度（px）：左缘拖动调整，右缘贴窗口右边。本地状态即可（不持久化，
-// 每次打开回到默认宽度，避免拖太窄下次打不开）。
-const dockWidth = ref(380);
+// 每次打开回到默认宽度，避免拖太窄下次打不开）。默认宽度为屏幕 30%（下限 200px）。
+const DOCK_WIDTH_DEFAULT_RATIO = 0.3;
+const DOCK_WIDTH_MIN = 200;
+const DEFAULT_DOCK_WIDTH = Math.max(
+  Math.round(window.innerWidth * DOCK_WIDTH_DEFAULT_RATIO),
+  DOCK_WIDTH_MIN,
+);
+const dockWidth = ref(DEFAULT_DOCK_WIDTH);
 /** 左右拖动调整宽度：拖动条状态。 */
 const isResizing = ref(false);
 // 工作区整理（ai.audit）状态
@@ -31,10 +38,199 @@ const auditIssues = ref<Array<{ kind: string; message: string; detail?: string }
 const workspaceRootPath = computed(() => props.workspaceRoot ?? null);
 const streamingSessionId = ref<string | null>(null);
 const streamingMessageId = ref<string | null>(null);
+/** 发送链路的用户可见错误（无 Provider、空响应等），发送新指令时清除。 */
+const sessionError = ref<string | null>(null);
+// ── 输入框「/」命令与「@」引用 ────────────────────────────────
+/** 触发模式：null=普通输入，'slash'=已输入 / 前缀，'ref'=已输入 @ 前缀。 */
+const triggerMode = ref<'slash' | 'ref' | null>(null);
+/** 当前触发词之后的过滤关键词（/ 或 @ 后面的文字）。 */
+const triggerQuery = ref('');
+/** 弹窗选中索引。 */
+const triggerSelectedIndex = ref(0);
+const inputFieldRef = ref<HTMLTextAreaElement | null>(null);
+/** 弹窗条目：/ 命令列表。 */
+const slashItems = [
+  { id: 'ai.rewrite', title: '润色选区', icon: '✍️', desc: '润色、扩写、改语气（支持迭代）' },
+  { id: 'ai.translate', title: '翻译选区', icon: '🌐', desc: '中英互译，保持 Markdown 结构' },
+  { id: 'ai.summarize', title: '总结全文', icon: '✨', desc: '生成全文摘要与要点' },
+  { id: 'ai.outline', title: '生成大纲', icon: '📋', desc: '标题层级大纲与结构建议' },
+  { id: 'ai.audit', title: '整理工作区', icon: '🧹', desc: '扫描重复文件名与缺失图片' },
+];
+/** @ 引用候选（当前为空数组时提示无选区）。 */
+const filteredSlashItems = computed(() => {
+  const q = triggerQuery.value.toLowerCase();
+  if (!q) return slashItems;
+  return slashItems.filter(
+    (item) => item.title.toLowerCase().includes(q) || item.desc.toLowerCase().includes(q),
+  );
+});
+/** @ 引用时的选区快照（触发 @ 时实时抓取，发送时以此为准）。 */
+const selectionSnapshot = ref('');
+/** 是否有可 @ 引用的选区（依据最近一次抓取的快照）。 */
+const hasSelection = computed(() => Boolean(selectionSnapshot.value.trim()));
+
+/** 取编辑器当前选区文本（每次触发 @ 时实时读取）。 */
+function readEditorSelection(): string {
+  return props.editorRef?.getSelectionMarkdown?.() ?? '';
+}
+
+/** 多行输入框随内容自动增高（1~6 行，超出内部滚动）。 */
+function autoResizeInput() {
+  const el = inputFieldRef.value;
+  if (!el) {
+    return;
+  }
+  el.style.height = 'auto';
+  // scrollHeight 已包含 padding，直接作为目标高度，由 CSS max-height 封顶。
+  el.style.height = `${el.scrollHeight}px`;
+}
+
+/** 输入变化：检测 / 与 @ 触发并更新弹窗状态。 */
+function onInputChange() {
+  autoResizeInput();
+  const value = instruction.value;
+  // 以光标前的文本判断触发词，避免多行输入时匹配到上一行的 / 或 @。
+  const caret = inputFieldRef.value?.selectionStart ?? value.length;
+  const beforeCaret = value.slice(0, caret);
+
+  // 「/」只在当前行行首触发（命令语义）。
+  const lineStart = beforeCaret.lastIndexOf('\n') + 1;
+  const currentLine = beforeCaret.slice(lineStart);
+  if (currentLine.startsWith('/')) {
+    triggerMode.value = 'slash';
+    triggerQuery.value = currentLine.slice(1);
+    triggerSelectedIndex.value = 0;
+    return;
+  }
+
+  // 「@」在光标前最近的 @ 之后取关键词；若已用空格收尾则视为引用已完成。
+  const atPos = beforeCaret.lastIndexOf('@');
+  if (atPos >= 0) {
+    const query = beforeCaret.slice(atPos + 1);
+    if (!/\s/.test(query)) {
+      triggerMode.value = 'ref';
+      triggerQuery.value = query;
+      triggerSelectedIndex.value = 0;
+      // 触发时实时抓取选区快照（发送时以快照为准，避免中途选区变化）。
+      selectionSnapshot.value = readEditorSelection();
+      return;
+    }
+  }
+
+  triggerMode.value = null;
+  triggerQuery.value = '';
+}
+
+/** 应用选中的 / 命令：写入命令 id，进入可再编辑状态。 */
+function applySlashItem(item: (typeof slashItems)[number]) {
+  instruction.value = `/${item.id} `;
+  triggerMode.value = null;
+  triggerQuery.value = '';
+  inputFieldRef.value?.focus();
+  autoResizeInput();
+}
+
+/** 应用 @ 引用：把选区快照写入引用缓存，输入框保留 @ 标记占位。 */
+function applyRef() {
+  const selection = selectionSnapshot.value;
+  if (!selection.trim()) {
+    // 无选区：给出提示并退出触发态。
+    sessionError.value = '编辑器中没有选中的内容，请先在编辑器中选中文字再输入 @ 引用。';
+    triggerMode.value = null;
+    triggerQuery.value = '';
+    return;
+  }
+  sessionError.value = null;
+  // 用光标前的 @ 定位，替换成固定占位符（发送时展开为实际选区内容）。
+  const caret = inputFieldRef.value?.selectionStart ?? instruction.value.length;
+  const atPos = instruction.value.slice(0, caret).lastIndexOf('@');
+  if (atPos >= 0) {
+    instruction.value =
+      instruction.value.slice(0, atPos) +
+      '@选区 ' +
+      instruction.value.slice(atPos + 1 + triggerQuery.value.length);
+  }
+  referencedSelection.value = selection;
+  triggerMode.value = null;
+  triggerQuery.value = '';
+  inputFieldRef.value?.focus();
+  autoResizeInput();
+}
+
+/** @ 引用的选区内容（applyRef 写入；每次发送后清空）。 */
+const referencedSelection = ref('');
+/** 输入框内是否存在未展开的 @ 引用占位。 */
+const hasRefPlaceholder = computed(() => instruction.value.includes('@选区'));
+
+/** 弹窗确认（回车触发当前高亮项）。 */
+function confirmTrigger() {
+  if (triggerMode.value === 'slash') {
+    const item = filteredSlashItems.value[triggerSelectedIndex.value];
+    if (item) applySlashItem(item);
+    return;
+  }
+  if (triggerMode.value === 'ref') {
+    applyRef();
+  }
+}
+
+/** 弹窗键盘导航（输入框 keydown 中调用；返回 true 表示已消费）。 */
+function onTriggerKeydown(event: KeyboardEvent): boolean {
+  if (!triggerMode.value) {
+    return false;
+  }
+  const count =
+    triggerMode.value === 'slash' ? filteredSlashItems.value.length : hasSelection.value ? 1 : 0;
+  if (event.key === 'ArrowUp' && count > 0) {
+    triggerSelectedIndex.value = (triggerSelectedIndex.value - 1 + count) % count;
+    return true;
+  }
+  if (event.key === 'ArrowDown' && count > 0) {
+    triggerSelectedIndex.value = (triggerSelectedIndex.value + 1) % count;
+    return true;
+  }
+  if (event.key === 'Enter' || event.key === 'Tab') {
+    confirmTrigger();
+    return true;
+  }
+  if (event.key === 'Escape') {
+    triggerMode.value = null;
+    triggerQuery.value = '';
+    return true;
+  }
+  return false;
+}
+/** streaming 卡死看门狗：正常请求结束（含取消/错误）必然经过 finally 复位，
+ *  若长时间未复位（如 HMR 替换组件后回调丢失、invoke 悬挂），自动解除禁用并提示。 */
+const STREAMING_WATCHDOG_MS = 5 * 60 * 1000;
+let streamingWatchdog: ReturnType<typeof setTimeout> | null = null;
+
+watch(
+  () => aiStore.streaming,
+  (streaming) => {
+    if (streamingWatchdog) {
+      clearTimeout(streamingWatchdog);
+      streamingWatchdog = null;
+    }
+    if (streaming) {
+      streamingWatchdog = setTimeout(() => {
+        if (aiStore.streaming) {
+          aiStore.setStreaming(false, null);
+          streamingSessionId.value = null;
+          streamingMessageId.value = null;
+          sessionError.value = '请求长时间未响应，已自动恢复输入。可点击「停止」后重试，或重启应用。';
+        }
+      }, STREAMING_WATCHDOG_MS);
+    }
+  },
+);
 const messageAreaRef = ref<HTMLElement | null>(null);
 // 历史折叠与版本对比状态
 const showAllHistory = ref(false);
 const diffMessageId = ref<string | null>(null);
+/** 刚复制过的消息 id（短暂显示「已复制」）。 */
+const copiedMessageId = ref<string | null>(null);
+let copyResetTimer: ReturnType<typeof setTimeout> | null = null;
 /** 默认可见的最近消息条数（其余折叠）。 */
 const RECENT_VISIBLE_COUNT = 12;
 
@@ -129,11 +325,35 @@ const sessionTotalTokens = computed(() => {
 
 /** 选区上下文（每轮发送时取实时选区）。 */
 function buildSelectionContext(): AiChatMessage[] {
-  const selection = props.editorRef?.getSelectionMarkdown?.() ?? '';
-  if (selection.trim()) {
-    return [{ role: 'user', content: `以下是我选中的内容：\n\n${selection}` }];
+  const raw = props.editorRef?.getSelectionMarkdown?.() ?? '';
+  if (!raw.trim()) {
+    return [];
   }
-  return [];
+  // 选区内的本地图片/文件引用降级为文本，避免模型分析不可访问资源时忽略整段。
+  const cleaned = sanitizeMarkdownForAi(raw);
+  const note = describeDroppedResources(cleaned);
+  return [
+    {
+      role: 'user',
+      content: `以下是我选中的内容：\n\n${cleaned.markdown}${note ? `\n${note}` : ''}`,
+    },
+  ];
+}
+
+/** 全文上下文（文档级 AI 功能用）：同样降级本地资源引用。 */
+function buildDocumentContext(): AiChatMessage[] {
+  const raw = props.editorRef?.getContent?.() ?? '';
+  if (!raw.trim()) {
+    return [];
+  }
+  const cleaned = sanitizeMarkdownForAi(raw);
+  const note = describeDroppedResources(cleaned);
+  return [
+    {
+      role: 'user',
+      content: `文档全文：\n\n${cleaned.markdown}${note ? `\n${note}` : ''}`,
+    },
+  ];
 }
 
 async function ensureConfigLoaded() {
@@ -142,40 +362,88 @@ async function ensureConfigLoaded() {
   }
 }
 
-async function startRewrite(instructionText: string) {
-  await ensureConfigLoaded();
-  const context = buildSelectionContext();
-  const result = await session.startSession({
-    feature: 'selectionRewrite',
-    title: '选区改写',
-    sourceContext: context,
-    instruction: instructionText,
-    onDelta: (_delta, sessionId, messageId) => {
-      streamingSessionId.value = sessionId;
-      streamingMessageId.value = messageId;
-      void scrollToBottom();
-    },
-  });
-  streamingSessionId.value = null;
-  streamingMessageId.value = null;
-  if (result) {
-    await scrollToBottom();
-  }
-}
-
 async function submit() {
   const text = instruction.value.trim();
   if (!text || aiStore.streaming) {
     return;
   }
+
+  // 解析输入：/命令前缀 + @选区 引用 + 自由文本。
+  let commandId: string | null = null;
+  let body = text;
+  const slashMatch = text.match(/^\/(\S+)\s*([\s\S]*)$/);
+  if (slashMatch) {
+    commandId = slashMatch[1];
+    body = slashMatch[2].trim();
+  }
+
+  // @选区 占位符展开为引用的选区快照。
+  const hasRef = hasRefPlaceholder.value && referencedSelection.value.trim();
+  if (hasRefPlaceholder.value && !referencedSelection.value.trim()) {
+    // 占位符存在但引用内容为空：恢复输入并提示。
+    sessionError.value = '指令中的 @选区 没有对应内容，请重新输入 @ 引用编辑器选区。';
+    return;
+  }
+
+  // 指令组装：引用内容与正文分开发送（引用进 sourceContext，正文进 instruction）。
+  const contextMessages: AiChatMessage[] = [];
+  if (hasRef) {
+    // @ 引用的选区同样清洗本地资源引用，保证缺失图片/文件不阻断分析。
+    const cleaned = sanitizeMarkdownForAi(referencedSelection.value);
+    const note = describeDroppedResources(cleaned);
+    contextMessages.push({
+      role: 'user',
+      content: `以下是我引用的选区内容：\n\n${cleaned.markdown}${note ? `\n${note}` : ''}`,
+    });
+    // 正文里的 @选区 占位符只是 UI 标记，实际内容已在上下文中，发送前去掉。
+    body = body.replace(/@选区/g, ' ').replace(/\s+/g, ' ').trim();
+  }
+  // 未显式 @ 引用时沿用实时选区（原有行为）。
+  if (!hasRef) {
+    contextMessages.push(...buildSelectionContext());
+  }
+
+  // 只有 @选区、没有额外文字时给一条默认指令，避免空指令无法发送。
+  const effectiveText =
+    body || commandIdTitle(commandId) || (hasRef ? '请分析以上引用的内容。' : '');
+  if (!effectiveText) {
+    return;
+  }
+
   instruction.value = '';
+  sessionError.value = null;
+  autoResizeInput();
+
+  // /命令：映射到对应 AI 功能（复用 runFeature 的会话语义）。
+  if (commandId) {
+    const known = slashItems.some((item) => item.id === commandId);
+    if (!known) {
+      instruction.value = text;
+      autoResizeInput();
+      sessionError.value = `未知命令 /${commandId}，可用命令：${slashItems.map((i) => i.id).join('、')}`;
+      return;
+    }
+    // 结束当前会话，命令开启对应功能的全新会话。
+    aiStore.setActiveSession(null);
+    isExpanded.value = true;
+    await ensureConfigLoaded();
+    const outcome = await runFeatureDetailed(commandId, effectiveText);
+    if (!outcome.ok) {
+      instruction.value = text;
+      autoResizeInput();
+      sessionError.value = featureFailureMessage(outcome.reason);
+    }
+    return;
+  }
 
   // 已有活跃会话 → 迭代轮；否则新会话。
   if (activeSession.value && activeSession.value.status !== 'discarded') {
     const sessionId = activeSession.value.id;
     await session.continueSession({
       sessionId,
-      instruction: text,
+      instruction: effectiveText,
+      // 每轮取实时选区/引用作为初始上下文：更换选区后旧选区被最新内容覆盖。
+      extraContext: contextMessages,
       onDelta: (_delta, sid, mid) => {
         streamingSessionId.value = sid;
         streamingMessageId.value = mid;
@@ -184,10 +452,54 @@ async function submit() {
     });
     streamingSessionId.value = null;
     streamingMessageId.value = null;
+    referencedSelection.value = '';
     await scrollToBottom();
   } else {
-    await startRewrite(text);
+    const result = await session.startSession({
+      feature: 'selectionRewrite',
+      title: '选区改写',
+      sourceContext: contextMessages,
+      instruction: effectiveText,
+      onDelta: (_delta, sessionId, messageId) => {
+        streamingSessionId.value = sessionId;
+        streamingMessageId.value = messageId;
+        void scrollToBottom();
+      },
+    });
+    streamingSessionId.value = null;
+    streamingMessageId.value = null;
+    referencedSelection.value = '';
+    if (!result) {
+      // 未发起会话（无已启用 Provider）：恢复输入并给出可见提示，避免「点了没反应」。
+      instruction.value = text;
+      autoResizeInput();
+      sessionError.value = '未发起会话：请先在设置中启用至少一个 AI Provider 并配置模型。';
+      return;
+    }
     await scrollToBottom();
+  }
+}
+
+/** /命令 id → 中文标题（命令后无正文时的默认指令文本）。 */
+function commandIdTitle(commandId: string | null): string {
+  if (!commandId) return '';
+  const item = slashItems.find((i) => i.id === commandId);
+  return item ? item.title : commandId;
+}
+
+/** 输入框键盘处理：弹窗打开时导航优先，否则回车发送。 */
+function onInputKeydown(event: KeyboardEvent) {
+  if (triggerMode.value && onTriggerKeydown(event)) {
+    event.preventDefault();
+    return;
+  }
+  if (event.key === 'Enter') {
+    // Shift+Enter（或输入法组合中）换行，其余情况发送。
+    if (event.shiftKey || event.isComposing) {
+      return;
+    }
+    event.preventDefault();
+    void submit();
   }
 }
 
@@ -195,45 +507,76 @@ async function stop() {
   await session.cancelCurrent();
 }
 
-async function discard() {
-  if (activeSession.value) {
-    session.discardCurrentRound(activeSession.value.id);
+/** 新建会话：当前会话保持原样（已持久化），清空活跃指向与输入错误提示，
+ *  下一条指令将开启全新会话。 */
+function startNewSession() {
+  if (aiStore.streaming) {
+    return;
   }
+  aiStore.setActiveSession(null);
+  sessionError.value = null;
+  showAllHistory.value = false;
+  diffMessageId.value = null;
 }
 
-/** 采纳最新 assistant 轮：以 transaction 插入替换选区（或光标处插入），
- *  走 markUserEdit 进入正常脏状态与保存流程。 */
-async function acceptLatest() {
+/** 采纳某条 assistant 回复：把该轮内容插入编辑器（有选区则替换，无选区光标处插入），
+ *  并标记该消息已采纳。逐条按钮都走这里，不只是最新一轮。 */
+async function insertMessage(message: AiChatMessage & { id: string }) {
   const editor = props.editorRef;
   const sessionState = activeSession.value;
   if (!editor || !sessionState) {
     return;
   }
-  const latest = [...sessionState.messages]
-    .reverse()
-    .find((m) => m.role === 'assistant' && m.status === 'done' && !m.accepted);
-  if (!latest || !latest.content.trim()) {
+  const content = message.content?.trim();
+  if (!content) {
     return;
   }
 
-  const view = editor.getEditorView();
-  if (view) {
+  // 优先走编辑器暴露的 insertMarkdown（Markdown 感知 + 选区记忆 + 脏状态处理）。
+  const inserted = await editor.insertMarkdown?.(content);
+  if (!inserted) {
+    // 兜底：编辑器尚未提供该方法时，按纯文本插入当前选区。
+    const view = editor.getEditorView();
+    if (!view) {
+      return;
+    }
     const { from, to } = view.state.selection;
-    view.dispatch(
-      view.state.tr.replaceWith(from, to, view.state.schema.text(latest.content)),
-    );
-    // AI 插入属于用户确认的编辑动作，走正常脏状态。
+    view.dispatch(view.state.tr.replaceWith(from, to, view.state.schema.text(content)));
     const { useFileStore } = await import('../../stores/file');
     const fileStore = useFileStore();
     fileStore.markUserEdit();
     fileStore.setContent(editor.getContent?.() ?? '');
   }
 
-  session.acceptMessage(sessionState.id, latest.id);
+  session.acceptMessage(sessionState.id, message.id);
+}
+
+/** 复制某条消息内容到剪贴板（纯文本）。 */
+async function copyMessage(message: { id: string; content: string }) {
+  const text = message.content ?? '';
+  if (!text.trim()) {
+    return;
+  }
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch (error) {
+    console.error('[AiDock] 复制失败:', error);
+    sessionError.value = '复制失败，请手动选择文本复制。';
+    return;
+  }
+  copiedMessageId.value = message.id;
+  // 短暂高亮，提示复制成功。
+  if (copyResetTimer) {
+    clearTimeout(copyResetTimer);
+  }
+  copyResetTimer = setTimeout(() => {
+    copiedMessageId.value = null;
+    copyResetTimer = null;
+  }, 1500);
 }
 
 // ── 左右拖动调整宽度（右缘贴窗口右边，向左拖变宽） ─────────────
-const DOCK_WIDTH_MIN = 300;
+// 最小宽度与默认下限一致：至少 200px。
 const DOCK_WIDTH_MAX_RATIO = 0.9; // 不超过窗口宽度 90%
 
 function clampDockWidth(width: number): number {
@@ -266,6 +609,17 @@ async function scrollToBottom() {
   }
 }
 
+onUnmounted(() => {
+  if (streamingWatchdog) {
+    clearTimeout(streamingWatchdog);
+    streamingWatchdog = null;
+  }
+  if (copyResetTimer) {
+    clearTimeout(copyResetTimer);
+    copyResetTimer = null;
+  }
+});
+
 watch(
   () => isExpanded.value,
   async (expanded) => {
@@ -275,20 +629,35 @@ watch(
   },
 );
 
+/** runFeature 的结果：成功返回启动的会话结果，失败返回具体原因。
+ *  调用方据此给出准确提示，避免把所有失败都说成「未启用 Provider」。 */
+type FeatureOutcome =
+  | { ok: true; result: unknown }
+  | { ok: false; reason: 'noProvider' | 'noSelection' | 'emptyDocument' | 'unknownCommand' | 'locked' };
+
+/** 是否存在可用的已启用 Provider（用于区分「未配置」与其它失败）。 */
+function hasEnabledProvider(): boolean {
+  return aiConfigStore.enabledProviders.length > 0;
+}
+
 /** 命令面板触发的 AI 功能入口（ai.summarize / ai.translate / ai.outline /
- *  ai.rewrite / ai.dock）。展开 Dock 并直接发起对应功能的会话。 */
-async function runFeature(commandId: string) {
+ *  ai.rewrite / ai.dock）。展开 Dock 并直接发起对应功能的会话。
+ *  instructionOverride：/命令输入时用户附带的指令文本（覆盖默认指令）。 */
+async function runFeatureDetailed(
+  commandId: string,
+  instructionOverride?: string,
+): Promise<FeatureOutcome> {
   isExpanded.value = true;
   await ensureConfigLoaded();
 
   // 工作区整理（ai.audit）：只读扫描 + 逐项确认清单（不走 AI 会话）。
   if (commandId === 'ai.audit') {
     await runWorkspaceAudit();
-    return;
+    return { ok: true, result: null };
   }
 
   const selection = props.editorRef?.getSelectionMarkdown?.() ?? '';
-  const document = props.editorRef?.getContent?.() ?? '';
+  const documentContext = buildDocumentContext();
 
   const featureMap: Record<
     string,
@@ -298,20 +667,20 @@ async function runFeature(commandId: string) {
       feature: 'summarize',
       title: '全文总结',
       instruction: '请总结这篇文档的核心内容，列出 3-5 个要点，用 Markdown 列表输出。',
-      context: document.trim() ? [{ role: 'user', content: `文档全文：\n\n${document}` }] : [],
+      context: documentContext,
     },
     'ai.translate': {
       feature: 'translate',
       title: '选区翻译',
       instruction:
         '请翻译以下内容：中文译英文，英文译中文；保持 Markdown 结构与术语一致性，只输出译文。',
-      context: selection.trim() ? [{ role: 'user', content: `待翻译内容：\n\n${selection}` }] : [],
+      context: selection.trim() ? buildSelectionContext() : [],
     },
     'ai.outline': {
       feature: 'outline',
       title: '生成大纲',
       instruction: '请为这篇文档生成标题层级大纲，并指出结构上可改进的地方。',
-      context: document.trim() ? [{ role: 'user', content: `文档全文：\n\n${document}` }] : [],
+      context: documentContext,
     },
     'ai.rewrite': {
       feature: 'selectionRewrite',
@@ -319,25 +688,34 @@ async function runFeature(commandId: string) {
       instruction: selection.trim()
         ? '请润色选中的内容，使其更流畅、专业，保持原意与 Markdown 格式。'
         : '请告诉我你想改写的内容（先在编辑器中选中文字）。',
-      context: selection.trim() ? [{ role: 'user', content: `选中内容：\n\n${selection}` }] : [],
+      context: selection.trim() ? buildSelectionContext() : [],
     },
   };
 
   const spec = featureMap[commandId];
   if (!spec) {
-    return; // ai.dock：仅展开
+    return { ok: false, reason: 'unknownCommand' }; // ai.dock：仅展开
   }
+  // 配置级阻塞优先提示：没有任何已启用 Provider 时，选区/文档判断都没有意义。
+  if (!hasEnabledProvider()) {
+    return { ok: false, reason: 'noProvider' };
+  }
+  // 选区类功能必须有选区，否则给出「请先选中」而不是误导性的 Provider 提示。
   if (commandId === 'ai.translate' || commandId === 'ai.rewrite') {
     if (!selection.trim()) {
-      return; // 选区类功能无选区时不发起
+      return { ok: false, reason: 'noSelection' };
     }
+  }
+  // 全文类功能需要文档有内容。
+  if ((commandId === 'ai.summarize' || commandId === 'ai.outline') && !documentContext.length) {
+    return { ok: false, reason: 'emptyDocument' };
   }
 
   const result = await session.startSession({
     feature: spec.feature,
     title: spec.title,
     sourceContext: spec.context,
-    instruction: spec.instruction,
+    instruction: instructionOverride?.trim() || spec.instruction,
     onDelta: (_delta, sessionId, messageId) => {
       streamingSessionId.value = sessionId;
       streamingMessageId.value = messageId;
@@ -348,6 +726,31 @@ async function runFeature(commandId: string) {
   streamingMessageId.value = null;
   if (result) {
     await scrollToBottom();
+    return { ok: true, result };
+  }
+  return { ok: false, reason: 'noProvider' };
+}
+
+/** 对外入口（命令面板调用）：保留原有签名，结果只用于判断是否发起。 */
+async function runFeature(commandId: string, instructionOverride?: string): Promise<unknown> {
+  const outcome = await runFeatureDetailed(commandId, instructionOverride);
+  return outcome.ok ? outcome.result : null;
+}
+
+/** 失败原因 → 用户可读提示文案。 */
+function featureFailureMessage(reason: string): string {
+  switch (reason) {
+    case 'noSelection':
+      return '该命令需要先选中内容：请在编辑器中选中文字后再执行（也可在输入框输入 @ 引用选区）。';
+    case 'emptyDocument':
+      return '当前文档为空，没有可分析的内容。';
+    case 'unknownCommand':
+      return '未知命令，请输入 / 查看可用命令。';
+    case 'locked':
+      return '当前有请求正在进行，请稍候或先停止。';
+    case 'noProvider':
+    default:
+      return '未发起会话：请先在设置中启用至少一个 AI Provider 并配置模型。';
   }
 }
 
@@ -425,6 +828,15 @@ defineExpose({ runFeature });
       <div class="ai-dock-header">
         <span class="ai-dock-title">✨ AI 助手</span>
         <span v-if="activeSession" class="ai-dock-model">{{ sessionModelLabel }}</span>
+        <button
+          class="ai-dock-header-btn"
+          type="button"
+          title="结束当前会话，开始新会话"
+          :disabled="aiStore.streaming"
+          @click="startNewSession"
+        >
+          新建会话
+        </button>
         <button class="ai-dock-collapse" type="button" title="收起" @click="isExpanded = false">
           ⌄
         </button>
@@ -485,25 +897,34 @@ defineExpose({ runFeature });
                   {{ line.text }}
                 </div>
               </div>
+              <!-- 每条消息的底部操作：用户消息仅复制；assistant 消息复制 + 插入。 -->
+              <div class="ai-msg-toolbar">
+                <button
+                  class="ai-msg-tool"
+                  type="button"
+                  :title="copiedMessageId === message.id ? '已复制' : '复制内容'"
+                  @click="copyMessage(message)"
+                >
+                  {{ copiedMessageId === message.id ? '✓ 已复制' : '⧉ 复制' }}
+                </button>
+                <button
+                  v-if="message.role === 'assistant' && message.status === 'done'"
+                  class="ai-msg-tool ai-msg-tool--insert"
+                  type="button"
+                  title="把这条回复插入编辑器（有选区则替换选区）"
+                  @click="insertMessage(message)"
+                >
+                  ⤵ 插入
+                </button>
+              </div>
             </div>
           </template>
         </template>
         <div v-else class="ai-dock-empty">
           <p>选中内容后输入指令（如「润色」「改正式」），</p>
-          <p>或直接提问开始会话。结果可继续修改，满意后采纳。</p>
+          <p>或直接提问开始会话。结果可继续修改，满意后插入。</p>
         </div>
-      </div>
-
-      <div v-if="activeSession && !aiStore.streaming" class="ai-dock-actions">
-        <button
-          class="ai-dock-btn ai-dock-btn--primary"
-          type="button"
-          :disabled="!activeSession.messages.some((m) => m.role === 'assistant' && m.status === 'done' && !m.accepted)"
-          @click="acceptLatest"
-        >
-          采纳此版
-        </button>
-        <button class="ai-dock-btn" type="button" @click="discard">放弃本轮</button>
+        <div v-if="sessionError" class="ai-session-error">⚠ {{ sessionError }}</div>
       </div>
 
       <!-- 工作区整理结果清单（逐项确认，不静默应用） -->
@@ -526,14 +947,61 @@ defineExpose({ runFeature });
       </div>
 
       <div class="ai-dock-input">
-        <input
-          v-model="instruction"
-          class="ai-dock-input-field"
-          type="text"
-          placeholder="输入指令（/润色 /翻译 /总结 或自然语言）"
-          :disabled="aiStore.streaming"
-          @keydown.enter.prevent="submit"
-        />
+        <div class="ai-input-wrap">
+          <!-- / 命令弹窗 -->
+          <div v-if="triggerMode === 'slash'" class="ai-trigger-pop">
+            <div
+              v-for="(item, index) in filteredSlashItems"
+              :key="item.id"
+              class="ai-trigger-item"
+              :class="{ 'ai-trigger-item--active': index === triggerSelectedIndex }"
+              @mouseenter="triggerSelectedIndex = index"
+              @mousedown.prevent="applySlashItem(item)"
+            >
+              <span class="ai-trigger-icon">{{ item.icon }}</span>
+              <div class="ai-trigger-text">
+                <div class="ai-trigger-title">{{ item.title }}</div>
+                <div class="ai-trigger-desc">{{ item.desc }}</div>
+              </div>
+            </div>
+            <div v-if="filteredSlashItems.length === 0" class="ai-trigger-empty">
+              没有匹配的命令
+            </div>
+          </div>
+          <!-- @ 引用弹窗 -->
+          <div v-else-if="triggerMode === 'ref'" class="ai-trigger-pop">
+            <div
+              class="ai-trigger-item"
+              :class="{
+                'ai-trigger-item--active': triggerSelectedIndex === 0,
+                'ai-trigger-item--disabled': !hasSelection,
+              }"
+              @mouseenter="triggerSelectedIndex = 0"
+              @mousedown.prevent="applyRef"
+            >
+              <span class="ai-trigger-icon">📎</span>
+              <div class="ai-trigger-text">
+                <div class="ai-trigger-title">引用编辑器选区</div>
+                <div class="ai-trigger-desc">
+                  {{
+                    hasSelection
+                      ? `已选中 ${selectionSnapshot.length} 字，回车插入引用`
+                      : '编辑器中没有选中内容'
+                  }}
+                </div>
+              </div>
+            </div>
+          </div>
+          <textarea
+            ref="inputFieldRef"
+            v-model="instruction"
+            class="ai-dock-input-field"
+            rows="1"
+            placeholder="输入指令；/ 选命令，@ 引用选区，Shift+Enter 换行"
+            @input="onInputChange"
+            @keydown="onInputKeydown"
+          />
+        </div>
         <button
           v-if="aiStore.streaming"
           class="ai-dock-btn ai-dock-btn--stop"
@@ -659,6 +1127,28 @@ defineExpose({ runFeature });
   white-space: nowrap;
 }
 
+/* 标题栏「新建会话」：位于标题行右侧、收起按钮之前。 */
+.ai-dock-header-btn {
+  flex-shrink: 0;
+  padding: 2px 8px;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  font-size: 11px;
+  cursor: pointer;
+  background-color: transparent;
+  color: var(--text-color);
+  white-space: nowrap;
+}
+
+.ai-dock-header-btn:hover:not(:disabled) {
+  background-color: var(--bg-secondary);
+}
+
+.ai-dock-header-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 .ai-dock-collapse {
   border: none;
   cursor: pointer;
@@ -696,6 +1186,18 @@ defineExpose({ runFeature });
   margin-left: 8px;
 }
 
+/* 消息底部操作行：复制 / 插入。用户消息右对齐，assistant 左对齐。 */
+.ai-msg-toolbar {
+  display: flex;
+  gap: 6px;
+  margin-top: 4px;
+  opacity: 0.8;
+}
+
+.ai-msg--user .ai-msg-toolbar {
+  justify-content: flex-end;
+}
+
 .ai-msg-action-btn {
   padding: 1px 8px;
   border-radius: 6px;
@@ -704,6 +1206,31 @@ defineExpose({ runFeature });
   cursor: pointer;
   background-color: transparent;
   color: var(--text-color);
+}
+
+/* 消息操作按钮（复制 / 插入）。 */
+.ai-msg-tool {
+  padding: 1px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border-color);
+  font-size: 10px;
+  line-height: 1.6;
+  cursor: pointer;
+  background-color: transparent;
+  color: var(--text-color);
+  white-space: nowrap;
+}
+
+.ai-msg-tool:hover {
+  background-color: var(--bg-secondary);
+}
+
+.ai-msg-tool--insert {
+  border-color: var(--primary-color);
+}
+
+.ai-msg--user .ai-msg-tool {
+  font-size: 10px;
 }
 
 .ai-diff {
@@ -743,12 +1270,28 @@ defineExpose({ runFeature });
   padding: 0 12px;
 }
 
+/* 发送链路错误提示（无 Provider、空响应等）。 */
+.ai-session-error {
+  margin: 8px 12px 0;
+  padding: 8px 10px;
+  border: 1px solid #ef4444;
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 1.5;
+  word-break: break-word;
+}
+
+/* 每条消息：纵向排列（气泡在上，操作按钮在下）。
+ * 用 flex-direction: column 而非 row，保证工具栏落在气泡下方、
+ * 不会被排到气泡同一行的右侧。 */
 .ai-msg {
   display: flex;
+  flex-direction: column;
+  align-items: flex-start;
 }
 
 .ai-msg--user {
-  justify-content: flex-end;
+  align-items: flex-end;
 }
 
 .ai-msg-bubble {
@@ -883,27 +1426,101 @@ defineExpose({ runFeature });
   50% { opacity: 0; }
 }
 
-.ai-dock-actions {
-  display: flex;
-  gap: 8px;
-  padding: 8px 12px;
-  border-top: 1px solid var(--border-color);
-}
-
 .ai-dock-input {
   display: flex;
+  align-items: flex-end;
   gap: 8px;
   padding: 10px 12px;
   border-top: 1px solid var(--border-color);
 }
 
+/* 输入区包裹层：撑满可用宽度，并承载 / 与 @ 弹窗的相对定位。 */
+.ai-input-wrap {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* / 命令与 @ 引用弹窗：向上展开（输入框贴近面板底部）。 */
+.ai-trigger-pop {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  max-height: 220px;
+  overflow-y: auto;
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  padding: 4px;
+  background-color: var(--modal-bg);
+  box-shadow: var(--modal-shadow);
+  z-index: 10;
+}
+
+.ai-trigger-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  cursor: pointer;
+}
+
+.ai-trigger-item--active {
+  background-color: var(--bg-secondary);
+}
+
+.ai-trigger-item--disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.ai-trigger-icon {
+  flex-shrink: 0;
+  font-size: 14px;
+  width: 20px;
+  text-align: center;
+}
+
+.ai-trigger-text {
+  min-width: 0;
+}
+
+.ai-trigger-title {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.ai-trigger-desc {
+  font-size: 10px;
+  opacity: 0.65;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ai-trigger-empty {
+  padding: 8px;
+  font-size: 11px;
+  opacity: 0.6;
+  text-align: center;
+}
+
+/* 多行输入框：随内容自动增高（1~6 行），超出后内部滚动。 */
 .ai-dock-input-field {
-  flex: 1;
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
   padding: 7px 10px;
   border-radius: 8px;
   border: 1px solid var(--border-color);
+  font-family: inherit;
   font-size: 13px;
-  min-width: 0;
+  line-height: 1.5;
+  min-height: 34px;
+  max-height: 132px;
+  resize: none;
+  overflow-y: auto;
   background-color: var(--input-bg);
   color: var(--text-color);
 }

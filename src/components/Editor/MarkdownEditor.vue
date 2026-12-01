@@ -34,7 +34,7 @@ import { Editor as TiptapEditor, EditorContent } from '@tiptap/vue-3';
 
 import { useFileStore } from '../../stores/file';
 import { parseMarkdown } from './tiptap/markdown/parser';
-import { serializeMarkdown } from './tiptap/markdown/serializer';
+import { serializeMarkdown, serializeFragment } from './tiptap/markdown/serializer';
 import type { SlashCommandItem } from './tiptap/extensions/slash-commands';
 import {
   executeEditorCommand,
@@ -104,6 +104,8 @@ function createEditor(content: string) {
   if (editor.value) {
     editor.value.destroy();
   }
+  // 新编辑器实例 = 文档内容可能整体替换，旧选区范围不再有效。
+  lastNonEmptySelection = null;
 
   const e = new TiptapEditor({
     extensions: createEditorExtensions({
@@ -212,7 +214,45 @@ function emitCursorInfo(ed: TiptapEditor) {
   const selectionText = selection.empty
     ? ''
     : ed.state.doc.textBetween(selection.from, selection.to, '\n');
+  rememberSelection(ed);
   emit('update', { cursor: { line, col }, selectionText });
+}
+
+// ── 选区记忆（跨焦点丢失） ───────────────────────────────────
+// 打开 AI Dock、点击面板输入框等操作会让编辑器失焦，ProseMirror 在失焦后
+// 选区可能被折叠为空（浏览器把 DOM selection 收回到锚点）。此时「@ 引用选区」
+// 读不到任何内容。这里记住最后一个非空选区范围，仅在编辑器未聚焦且当前选区
+// 为空时回退使用，保证 Dock 里取到的是用户刚才真正选中的内容。
+let lastNonEmptySelection: { from: number; to: number } | null = null;
+
+function rememberSelection(ed: TiptapEditor) {
+  const { from, to, empty } = ed.state.selection;
+  if (!empty && from < to) {
+    lastNonEmptySelection = { from, to };
+  }
+}
+
+/** 取「当前有效选区」：优先实时选区；实时选区已折叠（失焦后 ProseMirror 常把
+ *  选区折叠为空）时回退到最近一次非空选区。
+ *  注意：不依赖 ed.isFocused 判断——失焦瞬间该标志可能滞后或残留 true，
+ *  只要当前没有实际选区且存在记忆范围，就应当使用记忆范围。 */
+function resolveSelectionRange(
+  ed: TiptapEditor,
+): { from: number; to: number } | null {
+  const { from, to, empty } = ed.state.selection;
+  if (!empty && from < to) {
+    lastNonEmptySelection = { from, to };
+    return { from, to };
+  }
+  if (lastNonEmptySelection) {
+    // 文档可能已变更，位置超界时放弃回退。
+    const docSize = ed.state.doc.content.size;
+    if (lastNonEmptySelection.from <= lastNonEmptySelection.to && lastNonEmptySelection.to <= docSize) {
+      return { ...lastNonEmptySelection };
+    }
+    lastNonEmptySelection = null;
+  }
+  return null;
 }
 
 // ── BubbleMenu ────────────────────────────────────────────────
@@ -409,11 +449,49 @@ defineExpose({
   getDoc: () => editor.value?.state.doc ?? null,
   getSelectionMarkdown: () => {
     if (!editor.value) return '';
-    const { from, to, empty } = editor.value.state.selection;
-    if (empty) return '';
-    return editor.value.state.doc.textBetween(from, to, '\n');
+    // 失焦后选区可能被折叠：回退到最近一次非空选区，避免 AI Dock 里 @ 引用取不到内容。
+    const range = resolveSelectionRange(editor.value);
+    if (!range) return '';
+    // 片段级序列化：保留选区内块级语法（表格/列表/代码块等）的 Markdown 形态。
+    const slice = editor.value.state.doc.slice(range.from, range.to);
+    return serializeFragment(slice.content);
   },
   getEditorView: () => editor.value?.view ?? null,
+  /** 把一段 Markdown 文本插入编辑器：
+   *  - 有选区（含失焦后记忆的选区）→ 替换该选区；
+   *  - 无选区 → 在光标处插入。
+   *  文本按 Markdown 解析为节点，保留标题/列表/代码块等结构，
+   *  而不是作为纯文本插入。返回是否成功插入。 */
+  insertMarkdown: async (markdown: string): Promise<boolean> => {
+    const ed = editor.value;
+    if (!ed || !markdown.trim()) {
+      return false;
+    }
+    const range = resolveSelectionRange(ed);
+    const docSize = ed.state.doc.content.size;
+    const from = range ? range.from : Math.max(0, Math.min(ed.state.selection.from, docSize));
+    const to = range ? range.to : from;
+
+    // 纯文本（无块级语法）走简单插入，避免把普通句子解析成额外段落。
+    const hasBlockSyntax = /^(#{1,6}\s|[-*+]\s|\d+\.\s|>\s|```|\|)/m.test(markdown);
+    if (!hasBlockSyntax) {
+      ed.chain().focus().insertContentAt({ from, to }, markdown).run();
+    } else {
+      const parsed = parseMarkdown(ed.schema, markdown);
+      ed.chain()
+        .focus()
+        .insertContentAt({ from, to }, parsed.content.toJSON())
+        .run();
+    }
+
+    // 记忆范围已消费，清除以免影响后续操作。
+    lastNonEmptySelection = null;
+
+    // AI 插入属于用户确认的编辑动作，走正常脏状态与保存流程。
+    fileStore.markUserEdit();
+    fileStore.setContent(serializeMarkdown(ed.state.doc));
+    return true;
+  },
   hasFocus: () => editor.value?.isFocused ?? false,
   focus: () => {
     editor.value?.commands.focus('end');

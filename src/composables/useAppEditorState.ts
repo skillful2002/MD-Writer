@@ -11,6 +11,8 @@ export type AppEditorExpose = {
   getContent?: () => string;
   getDoc?: () => PMNode | null;
   getSelectionMarkdown?: () => string;
+  /** 插入 Markdown 文本：有选区则替换，无选区则插入到光标处。 */
+  insertMarkdown?: (markdown: string) => Promise<boolean>;
   getEditorView: () => EditorView | null;
   hasFocus?: () => boolean;
   focus: () => void;

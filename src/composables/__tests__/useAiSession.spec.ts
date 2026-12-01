@@ -224,6 +224,78 @@ describe('useAiSession', () => {
     expect(aiStore.sessions[0].messages).toHaveLength(4);
   });
 
+  it('continueSession with extraContext replaces stale source context', async () => {
+    const { useAiSession } = await import('../useAiSession');
+    const { aiStore } = await setupStores();
+    const session = useAiSession();
+
+    let capturedMessages: Array<{ role: string; content: string }> = [];
+    mocks.aiChat.mockImplementationOnce(async (request) => {
+      return { requestId: request.requestId, status: 'completed' };
+    });
+
+    const first = await session.startSession({
+      feature: 'selectionRewrite',
+      title: '选区改写',
+      sourceContext: [{ role: 'user', content: '旧选区内容' }],
+      instruction: '润色',
+    });
+
+    mocks.aiChat.mockImplementationOnce(async (request) => {
+      capturedMessages = request.messages;
+      return { requestId: request.requestId, status: 'completed' };
+    });
+
+    // 用户更换选区后继续：extraContext 覆盖第一轮的旧选区。
+    await session.continueSession({
+      sessionId: first!.sessionId,
+      instruction: '再改正式一点',
+      extraContext: [{ role: 'user', content: '新选区内容' }],
+    });
+
+    // 迭代轮请求使用新选区，旧选区不再出现。
+    expect(capturedMessages[0]).toEqual({ role: 'user', content: '新选区内容' });
+    expect(capturedMessages).not.toContainEqual({ role: 'user', content: '旧选区内容' });
+    expect(aiStore.sessions[0].sourceContext).toEqual([
+      { role: 'user', content: '新选区内容' },
+    ]);
+
+    // 之后的迭代轮（不带 extraContext）也沿用新选区。
+    mocks.aiChat.mockImplementationOnce(async (request) => {
+      capturedMessages = request.messages;
+      return { requestId: request.requestId, status: 'completed' };
+    });
+    await session.continueSession({
+      sessionId: first!.sessionId,
+      instruction: '最后一版',
+    });
+    expect(capturedMessages[0]).toEqual({ role: 'user', content: '新选区内容' });
+  });
+
+  it('marks an empty completed response as an error instead of silent success', async () => {
+    const { useAiSession } = await import('../useAiSession');
+    const { aiStore } = await setupStores();
+    const session = useAiSession();
+
+    // 模拟模型返回 0 字节流但状态 completed（排查到的「发送没反应」场景）。
+    mocks.aiChat.mockImplementationOnce(async (request) => {
+      return { requestId: request.requestId, status: 'completed' };
+    });
+
+    const first = await session.startSession({
+      feature: 'selectionRewrite',
+      title: '选区改写',
+      sourceContext: [],
+      instruction: '润色',
+    });
+
+    const sessionState = aiStore.sessions[0];
+    expect(first?.status).toBe('completed');
+    expect(sessionState.messages[1].role).toBe('assistant');
+    expect(sessionState.messages[1].status).toBe('error');
+    expect(sessionState.messages[1].content).toContain('空内容');
+  });
+
   it('trims history beyond historyRounds', async () => {
     const { useAiSession } = await import('../useAiSession');
     const { configStore, aiStore } = await setupStores();

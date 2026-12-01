@@ -88,6 +88,21 @@ export function useAiSession() {
     });
   }
 
+  /** 空响应兜底：部分模型（如思考型模型仅在服务端排队/未就绪时）会返回
+   *  0 字节流且状态 completed，界面表现为「发了没反应」。此处将其标记为
+   *  错误并给出可读提示，避免静默失败。 */
+  function markEmptyResponseAsError(sessionId: string, messageId: string) {
+    const message = aiStore.sessions
+      .find((s) => s.id === sessionId)
+      ?.messages.find((m) => m.id === messageId);
+    if (message && !(message.content ?? '').trim()) {
+      aiStore.updateMessage(sessionId, messageId, {
+        status: 'error',
+        content: '模型返回了空内容（模型可能未就绪或服务排队中），请重试或更换模型。',
+      });
+    }
+  }
+
   /** 发起会话：创建会话 → 组装最小上下文 → 流式请求。
    *  onDelta 供 UI 实时渲染增量；Promise 在命令结束时 resolve 结束态。 */
   async function startSession(params: {
@@ -176,6 +191,9 @@ export function useAiSession() {
       aiStore.updateMessage(sessionIdVar, messageId, {
         status: result.status === 'error' ? 'error' : 'done',
       });
+      if (result.status === 'completed') {
+        markEmptyResponseAsError(sessionIdVar, messageId);
+      }
       if (result.usage) {
         aiStore.addUsage(sessionIdVar, result.usage);
       }
@@ -240,10 +258,13 @@ export function useAiSession() {
     void aiStore.persistSession(sessionId);
   }
 
-  /** 基于上一轮继续迭代（下一轮指令）。 */
+  /** 基于上一轮继续迭代（下一轮指令）。extraContext 用于更新会话初始上下文，
+   *  例如用户更换选区后，以最新选区覆盖第一轮的旧选区。 */
   async function continueSession(params: {
     sessionId: string;
     instruction: string;
+    /** 新的初始上下文（如最新选区）；提供时覆盖会话的 sourceContext。 */
+    extraContext?: AiChatMessage[];
     onDelta?: (delta: string, sessionId: string, messageId: string) => void;
   }) {
     const session = aiStore.sessions.find((s) => s.id === params.sessionId);
@@ -252,6 +273,11 @@ export function useAiSession() {
     }
     syncHistoryRounds();
 
+    // 用户更换了选区 → 覆盖会话初始上下文，后续轮次使用最新选区。
+    if (params.extraContext) {
+      aiStore.replaceSourceContext(params.sessionId, params.extraContext);
+    }
+
     const messageId = generateAiId('msg');
     const requestId = generateAiId('req');
     const userMessage = {
@@ -259,6 +285,12 @@ export function useAiSession() {
       role: 'user',
       content: params.instruction,
     };
+    // 迭代轮上下文：初始上下文 + 压缩摘要（前情）+ 最近 N 轮 + 新指令。
+    // 先在「追加前的消息快照」上切片，避免把刚追加的新指令重复计入历史。
+    const historySnapshot = session.messages.slice();
+    const maxMessages = aiStore.historyRounds * 2;
+    const recentMessages = historySnapshot.slice(-maxMessages);
+
     aiStore.appendMessage(params.sessionId, userMessage);
     aiStore.appendMessage(params.sessionId, {
       id: messageId,
@@ -266,10 +298,6 @@ export function useAiSession() {
       content: '',
       status: 'streaming',
     });
-
-    // 迭代轮上下文：初始上下文 + 压缩摘要（前情）+ 最近 N 轮（含上一轮结果 + 新指令）。
-    const maxMessages = aiStore.historyRounds * 2;
-    const recentMessages = session.messages.slice(-maxMessages - 1, -1);
 
     const contextPrefix: AiChatMessage[] = session.contextSummary
       ? [
@@ -322,6 +350,9 @@ export function useAiSession() {
       aiStore.updateMessage(params.sessionId, messageId, {
         status: result.status === 'error' ? 'error' : 'done',
       });
+      if (result.status === 'completed') {
+        markEmptyResponseAsError(params.sessionId, messageId);
+      }
       if (result.usage) {
         aiStore.addUsage(params.sessionId, result.usage);
       }

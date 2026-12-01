@@ -51,6 +51,16 @@ export const useAiStore = defineStore('ai', {
       return session;
     },
 
+    /** 替换会话的初始上下文（迭代轮用户更换选区时，以最新选区覆盖旧选区）。 */
+    replaceSourceContext(sessionId: string, context: AiChatMessage[]) {
+      const session = this.sessions.find((s) => s.id === sessionId);
+      if (!session) {
+        return;
+      }
+      session.sourceContext = [...context];
+      session.updatedAtMs = Date.now();
+    },
+
     /** 追加消息（轮次结果）。 */
     appendMessage(sessionId: string, message: AiMessageDto) {
       const session = this.sessions.find((s) => s.id === sessionId);
