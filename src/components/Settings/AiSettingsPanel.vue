@@ -560,49 +560,56 @@ function setDefaultModel(modelId: string) {
         </div>
       </div>
 
-      <div v-if="(usageSummary?.daily.length ?? 0) > 0" class="ai-usage-table-wrap">
-        <table class="ai-usage-table">
-          <thead>
-            <tr>
-              <th>日期</th>
-              <th>调用</th>
-              <th>输入</th>
-              <th>输出</th>
-              <th>合计</th>
-              <th>失败</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="row in usageSummary?.daily" :key="row.date">
-              <td>{{ row.date }}</td>
-              <td>{{ row.calls }}</td>
-              <td>{{ formatTokens(row.promptTokens) }}</td>
-              <td>{{ formatTokens(row.completionTokens) }}</td>
-              <td>{{ formatTokens(row.totalTokens) }}</td>
-              <td>{{ row.failures > 0 ? row.failures : '—' }}</td>
-            </tr>
-          </tbody>
-        </table>
+      <div class="ai-usage-block">
+        <div class="ai-usage-block-title">按日期统计</div>
+        <div v-if="(usageSummary?.daily.length ?? 0) > 0" class="ai-usage-table-wrap">
+          <table class="ai-usage-table">
+            <thead>
+              <tr>
+                <th>日期</th>
+                <th>调用</th>
+                <th>输入</th>
+                <th>输出</th>
+                <th>合计</th>
+                <th>失败</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="row in usageSummary?.daily" :key="row.date">
+                <td>{{ row.date }}</td>
+                <td>{{ row.calls }}</td>
+                <td>{{ formatTokens(row.promptTokens) }}</td>
+                <td>{{ formatTokens(row.completionTokens) }}</td>
+                <td>{{ formatTokens(row.totalTokens) }}</td>
+                <td>{{ row.failures > 0 ? row.failures : '—' }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p v-else class="ai-empty-hint">尚无用量记录。发起一次 AI 会话后这里会出现按日统计。</p>
       </div>
-      <p v-else class="ai-empty-hint">尚无用量记录。发起一次 AI 会话后这里会出现按日统计。</p>
 
-      <div v-if="(usageSummary?.byModel.length ?? 0) > 0" class="ai-usage-table-wrap">
-        <table class="ai-usage-table">
-          <thead>
-            <tr>
-              <th>Model</th>
-              <th>调用</th>
-              <th>合计 tokens</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="row in usageSummary?.byModel" :key="row.key">
-              <td>{{ row.key }}</td>
-              <td>{{ row.calls }}</td>
-              <td>{{ formatTokens(row.totalTokens) }}</td>
-            </tr>
-          </tbody>
-        </table>
+      <div class="ai-usage-block">
+        <div class="ai-usage-block-title">按模型统计</div>
+        <div v-if="(usageSummary?.byModel.length ?? 0) > 0" class="ai-usage-table-wrap">
+          <table class="ai-usage-table">
+            <thead>
+              <tr>
+                <th>Model</th>
+                <th>调用</th>
+                <th>合计 tokens</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="row in usageSummary?.byModel" :key="row.key">
+                <td>{{ row.key }}</td>
+                <td>{{ row.calls }}</td>
+                <td>{{ formatTokens(row.totalTokens) }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p v-else class="ai-empty-hint">尚无模型维度的记录。</p>
       </div>
 
       <div class="ai-save-row ai-save-row--left">
@@ -864,6 +871,27 @@ function setDefaultModel(modelId: string) {
   font-size: 11px;
   opacity: 0.65;
   margin-top: 2px;
+}
+
+/* 按日期 / 按模型两组统计：各自成块，块与块之间用分隔线隔开。
+   上方与统计卡片之间留出间距，避免小标题贴着卡片。 */
+.ai-usage-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.ai-usage-block + .ai-usage-block {
+  margin-top: 0;
+  padding-top: 16px;
+  border-top: 1px solid var(--border-light);
+}
+
+.ai-usage-block-title {
+  font-size: 13px;
+  font-weight: 600;
+  opacity: 0.8;
 }
 
 .ai-usage-table-wrap {
