@@ -29,6 +29,7 @@ onMounted(() => {
     void aiConfigStore.load();
   }
   void refreshUsageSummary();
+  void refreshSessionsStats();
 });
 
 function selectProvider(id: string) {
@@ -192,6 +193,69 @@ async function exportCsv() {
     exportCsvMessage.value = describeAiError(error);
   } finally {
     isExportingCsv.value = false;
+  }
+}
+
+// ── 数据管理（D 分区） ─────────────────────────────────────
+const sessionsStats = ref<Awaited<ReturnType<typeof loadSessionsStats>> | null>(null);
+const isCleaningUp = ref(false);
+const cleaningDays = ref<number | null>(30);
+const cleanupMessage = ref<string | null>(null);
+
+type AiSessionsStatsType = {
+  fileCount: number;
+  totalBytes: number;
+  olderThan30d: number;
+  olderThan90d: number;
+};
+
+async function loadSessionsStats(): Promise<AiSessionsStatsType> {
+  const { aiGetSessionsStats } = await import('../../services/tauri/ai');
+  return aiGetSessionsStats();
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes >= 1024 * 1024) {
+    return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+  }
+  if (bytes >= 1024) {
+    return `${(bytes / 1024).toFixed(1)} KB`;
+  }
+  return `${bytes} B`;
+}
+
+async function refreshSessionsStats() {
+  try {
+    sessionsStats.value = await loadSessionsStats();
+  } catch {
+    // 统计读取失败静默。
+  }
+}
+
+async function cleanupSessions(days: number) {
+  const { confirm } = await import('../../services/tauri/dialog');
+  const stats = sessionsStats.value;
+  const affected = days >= 90 ? stats?.olderThan90d ?? 0 : stats?.olderThan30d ?? 0;
+  const confirmed = await confirm(
+    `将删除 ${days} 天前的会话文件（预计 ${affected} 个）。此操作不可恢复，ai-usage.json 统计不受影响。确定继续吗？`,
+    { title: '清理会话', kind: 'warning', okLabel: '清理', cancelLabel: '取消' },
+  );
+  if (!confirmed) {
+    return;
+  }
+  isCleaningUp.value = true;
+  cleaningDays.value = days;
+  cleanupMessage.value = null;
+  try {
+    const { aiCleanupSessions } = await import('../../services/tauri/ai');
+    const deleted = await aiCleanupSessions(days);
+    cleanupMessage.value = `已清理 ${deleted} 个会话文件`;
+    await refreshSessionsStats();
+  } catch (error) {
+    cleanupMessage.value = describeAiError(error);
+  } finally {
+    isCleaningUp.value = false;
+    cleaningDays.value = null;
   }
 }
 
@@ -528,6 +592,53 @@ function setDefaultModel(modelId: string) {
         </button>
         <span v-if="exportCsvMessage" class="ai-fetched-at">{{ exportCsvMessage }}</span>
       </div>
+
+      <!-- D 数据管理分区 -->
+      <section class="settings-section-card ai-data-section">
+        <div>
+          <div class="settings-section-title">数据管理</div>
+          <p class="settings-section-desc">
+            会话数据存储于 ~/.md-writer/sessions/；清理只作用于会话文件，
+            ai-usage.json 统计与设置不受影响。
+          </p>
+        </div>
+
+        <div class="ai-usage-cards">
+          <div class="ai-usage-card">
+            <div class="ai-usage-value">{{ sessionsStats?.fileCount ?? 0 }}</div>
+            <div class="ai-usage-label">会话文件</div>
+          </div>
+          <div class="ai-usage-card">
+            <div class="ai-usage-value">{{ formatBytes(sessionsStats?.totalBytes ?? 0) }}</div>
+            <div class="ai-usage-label">占用空间</div>
+          </div>
+          <div class="ai-usage-card">
+            <div class="ai-usage-value">{{ sessionsStats?.olderThan30d ?? 0 }} / {{ sessionsStats?.olderThan90d ?? 0 }}</div>
+            <div class="ai-usage-label">超 30 / 90 天</div>
+          </div>
+        </div>
+
+        <div class="ai-save-row ai-save-row--left">
+          <button
+            class="ai-secondary-btn"
+            type="button"
+            :disabled="isCleaningUp || cleaningDays === null"
+            @click="cleanupSessions(30)"
+          >
+            清理 30 天前会话
+          </button>
+          <button
+            class="ai-secondary-btn"
+            type="button"
+            :disabled="isCleaningUp || cleaningDays === null"
+            @click="cleanupSessions(90)"
+          >
+            清理 90 天前会话
+          </button>
+          <span v-if="cleanupMessage" class="ai-fetched-at">{{ cleanupMessage }}</span>
+        </div>
+        <p class="ai-empty-hint">清理前请确认：被清理会话无法恢复。ai-usage.json 不受影响。</p>
+      </section>
     </section>
   </div>
 </template>
@@ -758,5 +869,10 @@ function setDefaultModel(modelId: string) {
 
 .ai-save-row--left {
   justify-content: flex-start;
+}
+
+.ai-data-section {
+  margin-top: 12px;
+  width: 100%;
 }
 </style>

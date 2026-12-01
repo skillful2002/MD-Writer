@@ -2,6 +2,8 @@ export const TAURI_COMMANDS = {
   aiChat: 'ai_chat',
   aiComplete: 'ai_complete',
   aiRunTool: 'ai_run_tool',
+  aiGetSessionsStats: 'ai_get_sessions_stats',
+  aiCleanupSessions: 'ai_cleanup_sessions',
   aiCancelChat: 'ai_cancel_chat',
   aiCheckConfig: 'ai_check_config',
   aiListModels: 'ai_list_models',

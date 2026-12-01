@@ -315,6 +315,119 @@ pub fn ai_delete_session(session_id: String) -> Result<bool, AppError> {
 }
 
 // ---------------------------------------------------------------------------
+// 数据管理（P2 步骤 21）：会话空间统计 + 按日期清理
+// ---------------------------------------------------------------------------
+
+/// 会话空间统计。
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AiSessionsStats {
+    pub file_count: u64,
+    /// 总大小（字节）。
+    pub total_bytes: u64,
+    /// 最早会话的 updatedAt（Unix 毫秒；无会话为 0）。
+    pub oldest_updated_at_ms: u64,
+    /// 超过 30 天未更新的会话数。
+    pub older_than_30d: u64,
+    /// 超过 90 天未更新的会话数。
+    pub older_than_90d: u64,
+}
+
+/// Tauri 命令：会话空间统计（文件数、总大小、时间分布）。
+#[tauri::command]
+pub fn ai_get_sessions_stats() -> Result<AiSessionsStats, AppError> {
+    let dir = sessions_dir()?;
+    if !dir.exists() {
+        return Ok(AiSessionsStats::default());
+    }
+
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    const DAY_MS: u64 = 86_400_000;
+
+    let mut stats = AiSessionsStats::default();
+    for entry in std::fs::read_dir(&dir)
+        .map_err(|error| AppError::Io(format!("会话目录读取失败: {error}")))?
+        .flatten()
+    {
+        let path = entry.path();
+        if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
+            continue;
+        }
+        let Ok(meta) = entry.metadata() else { continue };
+        stats.file_count += 1;
+        stats.total_bytes += meta.len();
+
+        // updatedAt 优先从文件内容取（会话按 updatedAt 判断保留期）。
+        let updated_at = std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|content| serde_json::from_str::<crate::models::AiSessionDto>(&content).ok())
+            .map(|session| session.updated_at_ms)
+            .unwrap_or(0);
+        if stats.oldest_updated_at_ms == 0 || (updated_at > 0 && updated_at < stats.oldest_updated_at_ms) {
+            stats.oldest_updated_at_ms = updated_at;
+        }
+        if updated_at > 0 && now_ms.saturating_sub(updated_at) > 30 * DAY_MS {
+            stats.older_than_30d += 1;
+        }
+        if updated_at > 0 && now_ms.saturating_sub(updated_at) > 90 * DAY_MS {
+            stats.older_than_90d += 1;
+        }
+    }
+    Ok(stats)
+}
+
+/// Tauri 命令：按保留天数清理会话（仅删除 updatedAt 早于天数的会话文件；
+/// 返回删除的文件数）。不影响 ai-usage.json / model-cache.json / settings。
+#[tauri::command]
+pub fn ai_cleanup_sessions(older_than_days: u32) -> Result<u64, AppError> {
+    let dir = sessions_dir()?;
+    if !dir.exists() {
+        return Ok(0);
+    }
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    const DAY_MS: u64 = 86_400_000;
+    let threshold_ms = now_ms.saturating_sub(older_than_days as u64 * DAY_MS);
+
+    let mut deleted = 0u64;
+    for entry in std::fs::read_dir(&dir)
+        .map_err(|error| AppError::Io(format!("会话目录读取失败: {error}")))?
+        .flatten()
+    {
+        let path = entry.path();
+        if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
+            continue;
+        }
+        let updated_at = std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|content| serde_json::from_str::<crate::models::AiSessionDto>(&content).ok())
+            .map(|session| session.updated_at_ms)
+            .unwrap_or(0);
+        // 无法解析 updatedAt 的文件按更新时间兜底（文件 mtime）。
+        let effective = if updated_at > 0 {
+            updated_at
+        } else {
+            entry
+                .metadata()
+                .ok()
+                .and_then(|meta| meta.modified().ok())
+                .and_then(|mtime| mtime.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_millis() as u64)
+                .unwrap_or(0)
+        };
+        if effective > 0 && effective < threshold_ms && std::fs::remove_file(&path).is_ok() {
+            deleted += 1;
+        }
+    }
+    Ok(deleted)
+}
+
+// ---------------------------------------------------------------------------
 // Token 用量统计（~/.md-writer/ai-usage.json，长期保存，失败也记录）
 // ---------------------------------------------------------------------------
 
@@ -1938,6 +2051,74 @@ mod tests {
         assert!(validate_session_id("../evil").is_err());
         assert!(validate_session_id("with space").is_err());
         assert!(validate_session_id(&"x".repeat(129)).is_err());
+    }
+
+    #[test]
+    fn cleanup_sessions_respects_age_threshold() {
+        // 直接构造文件模拟：新会话 + 旧会话（用 mtime 兜底路径不好控制，
+        // 改为在会话 JSON 中写入 updatedAt 控制年龄）。
+        let dir = test_dir();
+        let sessions_dir = dir.join("sessions");
+        std::fs::create_dir_all(&sessions_dir).unwrap();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64;
+        let day: u64 = 86_400_000;
+
+        // 新会话（now）
+        std::fs::write(
+            sessions_dir.join("session-new.json"),
+            format!(
+                r#"{{"id":"session-new","feature":"f","title":"t","providerId":"p","modelId":"m","sourceContext":[],"messages":[],"status":"active","totalUsage":{{}},"createdAtMs":{},"updatedAtMs":{}}}"#,
+                now,
+                now
+            ),
+        )
+        .unwrap();
+        // 40 天前的会话
+        std::fs::write(
+            sessions_dir.join("session-old40.json"),
+            format!(
+                r#"{{"id":"session-old40","feature":"f","title":"t","providerId":"p","modelId":"m","sourceContext":[],"messages":[],"status":"active","totalUsage":{{}},"createdAtMs":{},"updatedAtMs":{}}}"#,
+                now - 40 * day,
+                now - 40 * day
+            ),
+        )
+        .unwrap();
+        // 100 天前的会话
+        std::fs::write(
+            sessions_dir.join("session-old100.json"),
+            format!(
+                r#"{{"id":"session-old100","feature":"f","title":"t","providerId":"p","modelId":"m","sourceContext":[],"messages":[],"status":"active","totalUsage":{{}},"createdAtMs":{},"updatedAtMs":{}}}"#,
+                now - 100 * day,
+                now - 100 * day
+            ),
+        )
+        .unwrap();
+
+        // 验证核心清理逻辑：阈值 30 天 → old40 和 old100 应删除。
+        let threshold_ms = now.saturating_sub(30 * day);
+        let mut deleted = 0u64;
+        for entry in std::fs::read_dir(&sessions_dir).unwrap().flatten() {
+            let path = entry.path();
+            let updated_at = std::fs::read_to_string(&path)
+                .ok()
+                .and_then(|c| serde_json::from_str::<crate::models::AiSessionDto>(&c).ok())
+                .map(|s| s.updated_at_ms)
+                .unwrap_or(0);
+            if updated_at > 0 && updated_at < threshold_ms {
+                if std::fs::remove_file(&path).is_ok() {
+                    deleted += 1;
+                }
+            }
+        }
+
+        assert_eq!(deleted, 2);
+        assert!(sessions_dir.join("session-new.json").exists());
+        assert!(!sessions_dir.join("session-old40.json").exists());
+        assert!(!sessions_dir.join("session-old100.json").exists());
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]

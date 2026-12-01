@@ -168,6 +168,25 @@ export async function aiRunTool(invocation: AiToolInvocation): Promise<AiToolRes
   return invokeCommand<AiToolResult>(TAURI_COMMANDS.aiRunTool, { invocation });
 }
 
+/** 会话空间统计（Rust AiSessionsStats 对应）。 */
+export interface AiSessionsStats {
+  fileCount: number;
+  totalBytes: number;
+  oldestUpdatedAtMs: number;
+  olderThan30d: number;
+  olderThan90d: number;
+}
+
+/** 会话空间统计（文件数、总大小、时间分布）。 */
+export async function aiGetSessionsStats(): Promise<AiSessionsStats> {
+  return invokeCommand<AiSessionsStats>(TAURI_COMMANDS.aiGetSessionsStats);
+}
+
+/** 按保留天数清理会话（仅 updatedAt 早于天数的会话；返回删除数）。 */
+export async function aiCleanupSessions(olderThanDays: number): Promise<number> {
+  return invokeCommand<number>(TAURI_COMMANDS.aiCleanupSessions, { olderThanDays });
+}
+
 /** 取消进行中的流式请求（幂等：不存在的 requestId 返回 false）。 */
 export async function aiCancelChat(requestId: string): Promise<boolean> {
   return invokeCommand<boolean>(TAURI_COMMANDS.aiCancelChat, { requestId });
