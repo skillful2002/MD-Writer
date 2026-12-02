@@ -8,7 +8,7 @@ import { useAiSession } from '../../composables/useAiSession';
 import { useAiSessionHistory } from '../../composables/useAiSessionHistory';
 import { useAiModelCatalog } from '../../composables/useAiModelCatalog';
 import { folderOfFile } from '../../composables/useAiSessionHistory';
-import { extractQuotedContent, isQuotedContentLong } from '../../utils/ai-session-meta';
+import { extractQuotedContent } from '../../utils/ai-session-meta';
 import { basename } from '../../utils/path';
 import type { AppEditorExpose } from '../../composables/useAppEditorState';
 import type { AiChatMessage, AiMessageDto } from '../../services/tauri/ai';
@@ -390,11 +390,9 @@ const currentSessionItem = computed(() => {
     return null;
   }
   const quoted = extractQuotedContent(s.sourceContext);
-  const preview = quoted.replace(/\s+/g, ' ').trim().slice(0, 80);
   return {
     id: s.id,
     title: s.title || s.feature,
-    selectionPreview: preview,
     quotedContent: quoted,
     documentPath: s.documentPath ?? null,
     updatedAtMs: s.updatedAtMs,
@@ -1372,7 +1370,6 @@ defineExpose({ runFeature });
                     </span>
                     <span v-if="currentSessionItem.quotedContent" class="ai-history-item-quote">
                       <button
-                        v-if="isQuotedContentLong(currentSessionItem.quotedContent)"
                         class="ai-history-quote-toggle"
                         type="button"
                         @click.stop="toggleHistoryQuote(currentSessionItem.id)"
@@ -1380,7 +1377,6 @@ defineExpose({ runFeature });
                         📎 引用内容（{{ currentSessionItem.quotedContent.length }} 字）
                         {{ isHistoryQuoteExpanded(currentSessionItem.id) ? '▾ 收起' : '▸ 展开' }}
                       </button>
-                      <span v-else class="ai-history-item-selection">📎 {{ currentSessionItem.selectionPreview }}</span>
                       <pre
                         v-if="isHistoryQuoteExpanded(currentSessionItem.id)"
                         class="ai-history-quote-body"
@@ -1405,7 +1401,6 @@ defineExpose({ runFeature });
                     </span>
                     <span v-if="item.quotedContent" class="ai-history-item-quote">
                       <button
-                        v-if="isQuotedContentLong(item.quotedContent)"
                         class="ai-history-quote-toggle"
                         type="button"
                         @click.stop="toggleHistoryQuote(item.id)"
@@ -1413,7 +1408,6 @@ defineExpose({ runFeature });
                         📎 引用内容（{{ item.quotedContent.length }} 字）
                         {{ isHistoryQuoteExpanded(item.id) ? '▾ 收起' : '▸ 展开' }}
                       </button>
-                      <span v-else class="ai-history-item-selection">📎 {{ item.selectionPreview }}</span>
                       <pre
                         v-if="isHistoryQuoteExpanded(item.id)"
                         class="ai-history-quote-body"
@@ -1443,27 +1437,6 @@ defineExpose({ runFeature });
                   </button>
                   <template v-for="message in visibleMessages" :key="message.id">
                     <div class="ai-msg" :class="`ai-msg--${message.role}`">
-                      <!-- 本轮引用的编辑区内容：逐轮显示，短内容直接展示，超长内容折叠可展开 -->
-                      <div v-if="messageQuote(message)" class="ai-msg-quote">
-                        <button
-                          v-if="isQuotedContentLong(messageQuote(message))"
-                          class="ai-msg-quote-toggle"
-                          type="button"
-                          :aria-expanded="isMessageQuoteExpanded(message.id)"
-                          @click="toggleMessageQuote(message.id)"
-                        >
-                          <span class="ai-quoted-caret">{{ isMessageQuoteExpanded(message.id) ? '▾' : '▸' }}</span>
-                          <span class="ai-quoted-label">📎 引用内容（{{ messageQuote(message).length }} 字）</span>
-                          <span v-if="!isMessageQuoteExpanded(message.id)" class="ai-quoted-preview">
-                            {{ messageQuote(message).replace(/\s+/g, ' ').slice(0, 60) }}…
-                          </span>
-                        </button>
-                        <div v-else class="ai-quoted-label-static">📎 引用内容</div>
-                        <pre
-                          v-if="!isQuotedContentLong(messageQuote(message)) || isMessageQuoteExpanded(message.id)"
-                          class="ai-msg-quote-body"
-                        >{{ messageQuote(message) }}</pre>
-                      </div>
                       <!-- 思考型模型的推理过程：放在正式回复气泡上方，默认折叠为一行；收到思考内容时等待文案已隐藏。 -->
                       <div
                         v-if="hasReasoning(message)"
@@ -1538,6 +1511,22 @@ defineExpose({ runFeature });
                             {{ diffMessageId === message.id ? '收起对比' : '对比上一版' }}
                           </button>
                         </span>
+                      </div>
+                      <!-- 本轮引用的编辑区内容：位于用户提示词下方；无论长短都可展开/收起 -->
+                      <div v-if="messageQuote(message)" class="ai-msg-quote">
+                        <button
+                          class="ai-msg-quote-toggle"
+                          type="button"
+                          :aria-expanded="isMessageQuoteExpanded(message.id)"
+                          @click="toggleMessageQuote(message.id)"
+                        >
+                          <span class="ai-quoted-caret">{{ isMessageQuoteExpanded(message.id) ? '▾' : '▸' }}</span>
+                          <span class="ai-quoted-label">📎 引用内容（{{ messageQuote(message).length }} 字）</span>
+                          <span v-if="!isMessageQuoteExpanded(message.id)" class="ai-quoted-preview">
+                            {{ messageQuote(message).replace(/\s+/g, ' ').slice(0, 60) }}…
+                          </span>
+                        </button>
+                        <pre v-if="isMessageQuoteExpanded(message.id)" class="ai-msg-quote-body">{{ messageQuote(message) }}</pre>
                       </div>
                       <!-- 行内 Diff 视图（行级 + - 标记） -->
                       <div v-if="diffMessageId === message.id" class="ai-diff">
