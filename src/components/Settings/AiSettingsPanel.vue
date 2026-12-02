@@ -813,6 +813,8 @@ async function onToggleAiEnabled(value: boolean) {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  /* 第一个 Provider 卡片与上方预设按钮行之间留出间距。 */
+  margin-top: 12px;
 }
 
 /* 卡片 + 浮层操作：两个等宽按钮绝对定位浮在卡片内右侧、上下均匀排列，
