@@ -206,6 +206,14 @@ function createEditor(content: string) {
   const baseline = codeLanguage ? e.state.doc.textContent : serializeMarkdown(e.state.doc);
 
   fileStore.setContent(baseline);
+
+  // 初始内容作为编辑器初始 doc 传入（而非建好后再 setContent），不会派发 onUpdate，
+  // 因此大纲/字数不会走 debouncedUpdate 回发。这里主动同步一次，否则打开文档后
+  // 右侧目录一直为空，直到用户第一次编辑才出现。
+  emit('update', {
+    wordCount: getEditorWordCount(e),
+    outline: extractEditorOutline(e),
+  });
 }
 
 // ── 更新回调 ──────────────────────────────────────────────────
