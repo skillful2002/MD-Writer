@@ -37,6 +37,34 @@ fn ai_http_client() -> Result<reqwest::Client, AppError> {
         .ok_or_else(|| AppError::Network("AI 客户端初始化失败".to_string()))
 }
 
+/// 把 reqwest 错误展开成「顶层信息 + 底层原因链」，再包装成 `AppError::Network`。
+///
+/// reqwest 的 `Display` 只输出 `error sending request for url (...)`，真正的
+/// errno / 握手 / 超时原因都挂在 `source()` 链上。局域网连不上（macOS 本地网络
+/// 权限被拒会表现为 EHOSTUNREACH）、代理、TLS 等问题只有展开原因链才排查得动。
+fn net_error(context: &str, error: reqwest::Error) -> AppError {
+    use std::error::Error as _;
+
+    let mut detail = error.to_string();
+    let mut seen = vec![detail.clone()];
+    let mut source = error.source();
+    while let Some(cause) = source {
+        let text = cause.to_string();
+        if !text.is_empty() && !seen.iter().any(|s| s == &text) {
+            detail.push_str(": ");
+            detail.push_str(&text);
+            seen.push(text);
+        }
+        source = cause.source();
+    }
+    if error.is_timeout() {
+        detail.push_str("（请求超时）");
+    } else if error.is_connect() {
+        detail.push_str("（连接失败：检查服务是否监听该地址、以及 macOS「隐私与安全性 → 本地网络」是否已允许本应用）");
+    }
+    AppError::Network(format!("{context}: {detail}"))
+}
+
 /// 内置 Provider 预设（与计划 7.1 一致：baseUrl/name 均为默认值可改，
 /// Claude 原生协议不纳入）。运行时从字面量表构造，单一来源。
 pub fn ai_provider_presets() -> &'static [AiProviderPreset] {
@@ -1144,7 +1172,7 @@ async fn chat_ollama(
         .json(&body)
         .send()
         .await
-        .map_err(|error| AppError::Network(format!("Ollama 请求失败: {error}")))?;
+        .map_err(|error| net_error("Ollama 请求失败", error))?;
 
     let status = response.status();
     if !status.is_success() {
@@ -1266,7 +1294,7 @@ async fn chat_openai_compatible(
     let response = req
         .send()
         .await
-        .map_err(|error| AppError::Network(format!("模型请求失败: {error}")))?;
+        .map_err(|error| net_error("模型请求失败", error))?;
 
     let status = response.status();
     if !status.is_success() {
@@ -1452,7 +1480,7 @@ async fn complete_ollama<R: Runtime>(
         .json(&body)
         .send()
         .await
-        .map_err(|error| AppError::Network(format!("Ollama 补全请求失败: {error}")))?;
+        .map_err(|error| net_error("Ollama 补全请求失败", error))?;
 
     let status = response.status();
     if !status.is_success() {
@@ -1507,7 +1535,7 @@ async fn complete_openai_compatible<R: Runtime>(
     let response = req
         .send()
         .await
-        .map_err(|error| AppError::Network(format!("补全请求失败: {error}")))?;
+        .map_err(|error| net_error("补全请求失败", error))?;
 
     let status = response.status();
     if !status.is_success() {
@@ -1706,7 +1734,7 @@ async fn list_ollama_models(base_url: &str) -> Result<Vec<AiModelInfo>, AppError
         .timeout(HTTP_TIMEOUT)
         .send()
         .await
-        .map_err(|error| AppError::Network(format!("Ollama 模型列表请求失败: {error}")))?;
+        .map_err(|error| net_error("Ollama 模型列表请求失败", error))?;
 
     let status = response.status();
     if !status.is_success() {
@@ -1752,7 +1780,7 @@ async fn list_openai_compatible_models(
     let response = request
         .send()
         .await
-        .map_err(|error| AppError::Network(format!("模型列表请求失败: {error}")))?;
+        .map_err(|error| net_error("模型列表请求失败", error))?;
 
     let status = response.status();
     if !status.is_success() {
