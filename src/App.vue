@@ -17,6 +17,7 @@ import CommandPalette from './components/Editor/CommandPalette.vue';
 import ImageFullscreenOverlay from './components/Editor/ImageFullscreenOverlay.vue';
 import ImagePreviewView from './components/Editor/ImagePreviewView.vue';
 import ShortcutsModal from './components/Editor/ShortcutsModal.vue';
+import AboutModal from './components/AboutModal.vue';
 import Sidebar from './components/Editor/Sidebar.vue';
 import SourceEditorView from './components/Editor/SourceEditorView.vue';
 import PanelResizer from './components/Layout/PanelResizer.vue';
@@ -30,10 +31,8 @@ import { useAiConfigStore } from './stores/aiConfig';
 import { useSettingsStore } from './stores/settings';
 import { useRecentFoldersStore } from './stores/recentFolders';
 import { useRecentFilesStore } from './stores/recentFiles';
-import { message } from './services/tauri/dialog';
 import { findCommandByShortcut } from './utils/shortcuts';
 import { dirname } from './utils/path';
-import pkg from '../package.json';
 
 const MarkdownEditor = defineAsyncComponent(() => import('./components/Editor/MarkdownEditor.vue'));
 const AiDock = defineAsyncComponent(() => import('./components/AI/AiDock.vue'));
@@ -50,7 +49,6 @@ const recentFoldersForSidebar = computed(() =>
 const recentFilesForSidebar = computed(() =>
   recentFilesStore.displayFiles(settings.value.recentFilesInSidebar),
 );
-const appVersion = pkg.version;
 const { editorRef, stats, outlineItems, handleEditorUpdate, scrollToHeading } =
   useAppEditorState();
 
@@ -290,14 +288,10 @@ const windowSession = useAppWindowSession({
   windowTitle,
 });
 
+const isAboutModalOpen = ref(false);
+
 function showAbout() {
-  message(
-    `MD Writer v${appVersion}\n\n一款高性能、自研内核的 Markdown 编辑器\n\nGitHub: https://github.com/skillful2002/MD-Writer\nGitee: https://gitee.com/liuzhengguo/MD-Writer\n\n© 2026 newxin.tech`,
-    {
-      title: '关于',
-      kind: 'info',
-    },
-  );
+  isAboutModalOpen.value = true;
 }
 
 const { executeCommand } = useCommandDispatcher({
@@ -536,6 +530,8 @@ onUnmounted(() => {
     />
 
     <ShortcutsModal :visible="isShortcutsModalOpen" @close="isShortcutsModalOpen = false" />
+
+    <AboutModal :visible="isAboutModalOpen" @close="isAboutModalOpen = false" />
 
     <CommandPalette
       :visible="isCommandPaletteOpen"
