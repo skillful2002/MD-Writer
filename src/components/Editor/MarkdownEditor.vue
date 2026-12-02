@@ -36,6 +36,7 @@
 import { onMounted, ref, shallowRef, onBeforeUnmount } from 'vue';
 import { debounce } from 'lodash-es';
 import { Editor as TiptapEditor, EditorContent } from '@tiptap/vue-3';
+import { getSchema } from '@tiptap/core';
 
 import { useFileStore } from '../../stores/file';
 import { parseMarkdown } from './tiptap/markdown/parser';
@@ -116,39 +117,69 @@ function createEditor(content: string) {
   // 新编辑器实例 = 文档内容可能整体替换，旧选区范围不再有效。
   lastNonEmptySelection = null;
 
+  const extensions = createEditorExtensions({
+    slashMenuRef,
+    slashMenuItems,
+    slashMenuCommand,
+    aiGhostEnabled: () => aiGhostEnabled.value,
+    aiGhostRequest: async ({ code, offsetInBlock, language, signal }) => {
+      const { aiComplete } = await import('../../services/tauri/ai');
+      const { useAiConfigStore } = await import('../../stores/aiConfig');
+      const aiConfigStore = useAiConfigStore();
+      // 与悬浮菜单同一判定：总开关 + 已启用且配置了默认模型的 Provider。
+      if (!aiConfigStore.isAiUsable) {
+        throw new Error('AI 未启用或未配置模型');
+      }
+      const provider = aiConfigStore.activeProvider;
+      if (!provider?.defaultModelId) {
+        throw new Error('AI 未配置');
+      }
+      signal.aborted = !aiGhostEnabled.value;
+      return aiComplete({
+        requestId: `ghost-${Date.now()}`,
+        providerId: provider.id,
+        modelId: provider.defaultModelId,
+        feature: 'codeCompletion',
+        messages: [
+          {
+            role: 'user',
+            content: `你是代码补全助手。根据以下${language || ''}代码（光标位于 offset=${offsetInBlock} 处），只输出光标处应补全的一行代码，不要解释、不要代码围栏：\n\n\`\`\`\n${code}\n\`\`\``,
+          },
+        ],
+      });
+    },
+  });
+
+  // 代码模式判断：当前文件是代码文件（language 非空）时，整篇作为单个带语言标识的 code block，
+  // 复用 CustomCodeBlock 的 lowlight 高亮与语言切换 UI；否则按 Markdown 解析。
+  const codeLanguage = fileStore.currentFile.language;
+
+  // 打开文件时的初始内容必须作为编辑器的「初始文档」提供，而不是建好编辑器后再
+  // setContent：setContent 会派发一个替换整篇文档的事务，ProseMirror history 会把
+  // 它记成一次可撤销的操作，导致刚打开文件按 Ctrl/Cmd+Z 就把整篇内容清空。
+  // 直接用初始 content 构造编辑器，初始文档不进入 undo 历史。
+  let initialDoc: Record<string, unknown> | undefined;
+  if (content) {
+    if (codeLanguage) {
+      initialDoc = {
+        type: 'doc',
+        content: [
+          {
+            type: 'codeBlock',
+            attrs: { language: codeLanguage },
+            content: [{ type: 'text', text: content }],
+          },
+        ],
+      };
+    } else {
+      const schema = getSchema(extensions);
+      initialDoc = parseMarkdown(schema, content).toJSON() as unknown as Record<string, unknown>;
+    }
+  }
+
   const e = new TiptapEditor({
-    extensions: createEditorExtensions({
-      slashMenuRef,
-      slashMenuItems,
-      slashMenuCommand,
-      aiGhostEnabled: () => aiGhostEnabled.value,
-      aiGhostRequest: async ({ code, offsetInBlock, language, signal }) => {
-        const { aiComplete } = await import('../../services/tauri/ai');
-        const { useAiConfigStore } = await import('../../stores/aiConfig');
-        const aiConfigStore = useAiConfigStore();
-        // 与悬浮菜单同一判定：总开关 + 已启用且配置了默认模型的 Provider。
-        if (!aiConfigStore.isAiUsable) {
-          throw new Error('AI 未启用或未配置模型');
-        }
-        const provider = aiConfigStore.activeProvider;
-        if (!provider?.defaultModelId) {
-          throw new Error('AI 未配置');
-        }
-        signal.aborted = !aiGhostEnabled.value;
-        return aiComplete({
-          requestId: `ghost-${Date.now()}`,
-          providerId: provider.id,
-          modelId: provider.defaultModelId,
-          feature: 'codeCompletion',
-          messages: [
-            {
-              role: 'user',
-              content: `你是代码补全助手。根据以下${language || ''}代码（光标位于 offset=${offsetInBlock} 处），只输出光标处应补全的一行代码，不要解释、不要代码围栏：\n\n\`\`\`\n${code}\n\`\`\``,
-            },
-          ],
-        });
-      },
-    }),
+    extensions,
+    ...(initialDoc ? { content: initialDoc } : {}),
     editorProps: {
       attributes: {
         class: 'tiptap-editor',
@@ -167,28 +198,6 @@ function createEditor(content: string) {
       emitCursorInfo(ed as unknown as TiptapEditor);
     },
   });
-
-  // 代码模式判断：当前文件是代码文件（language 非空）时，整篇作为单个带语言标识的 code block，
-  // 复用 CustomCodeBlock 的 lowlight 高亮与语言切换 UI；否则按 Markdown 解析。
-  const codeLanguage = fileStore.currentFile.language;
-
-  if (content) {
-    if (codeLanguage) {
-      e.commands.setContent({
-        type: 'doc',
-        content: [
-          {
-            type: 'codeBlock',
-            attrs: { language: codeLanguage },
-            content: [{ type: 'text', text: content }],
-          },
-        ],
-      });
-    } else {
-      const doc = parseMarkdown(e.schema, content);
-      e.commands.setContent(doc.toJSON());
-    }
-  }
 
   editor.value = e;
 
