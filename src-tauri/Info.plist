@@ -12,5 +12,11 @@
     <string>zh-Hans</string>
     <string>en</string>
   </array>
+  <!-- macOS 15 (Sequoia) 起，应用访问局域网地址必须声明本字段，否则系统静默拒绝：
+       不弹授权、系统设置「本地网络」里也看不到本应用，连接直接以 EHOSTUNREACH
+       失败（reqwest 只显示 "error sending request for url"）。AI 助手连接局域网内
+       的 Ollama / OpenAI-compatible 服务依赖该权限。 -->
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>用于连接局域网内的 Ollama 或 OpenAI 兼容模型服务，以便在本地网络中使用 AI 助手。</string>
 </dict>
 </plist>
