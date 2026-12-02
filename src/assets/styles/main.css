@@ -310,7 +310,11 @@ body.panel-resizing .panel-resizer {
 html.dark .hljs {
   background: transparent;
 }
-
+html.dark .hljs-keyword,
+html.dark .hljs-doctag,
+html.dark .hljs-type {
+  color: #6fead8;
+}
 /* 深色主题下注释与字符串颜色过暗，强制使用更浅的颜色保证可读性。
  * 使用 html.dark 前缀提高特异性，覆盖浅色主题样式表与注入的
  * github-dark.css 中相同的选择器。 */
