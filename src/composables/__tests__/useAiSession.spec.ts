@@ -185,9 +185,12 @@ describe('useAiSession', () => {
     const title = aiStore.sessions[0].title;
     expect(title).toContain('选区改写');
     expect(title).toContain('function foo()');
+    // 本轮引用随用户消息逐条保存，供会话详情按轮展示。
+    expect(aiStore.sessions[0].messages[0].quotedContent).toBe('function foo() { return 1; }');
     const allCalls = mocks.aiSaveSession.mock.calls;
     const persisted = allCalls[allCalls.length - 1]?.[0] as AiSessionDto;
     expect(persisted.title).toBe(title);
+    expect(persisted.messages[0].quotedContent).toBe('function foo() { return 1; }');
   });
 
   it('accumulates reasoning deltas into the assistant message and persists them', async () => {
@@ -385,6 +388,49 @@ describe('useAiSession', () => {
       instruction: '最后一版',
     });
     expect(capturedMessages[0]).toEqual({ role: 'user', content: '新选区内容' });
+  });
+
+  it('stores a quoted selection on each round that introduces one', async () => {
+    const { useAiSession } = await import('../useAiSession');
+    const { aiStore } = await setupStores();
+    const session = useAiSession();
+
+    mocks.aiChat.mockImplementationOnce(async (request) => ({
+      requestId: request.requestId,
+      status: 'completed',
+    }));
+    const first = await session.startSession({
+      feature: 'selectionRewrite',
+      title: '选区改写',
+      // 本测试用带前缀的上下文，确保提取到引用正文。
+      sourceContext: [{ role: 'user', content: '以下是我引用的选区内容：\n\n第一段引用' }],
+      instruction: '润色',
+    });
+
+    mocks.aiChat.mockImplementationOnce(async (request) => ({
+      requestId: request.requestId,
+      status: 'completed',
+    }));
+    await session.continueSession({
+      sessionId: first!.sessionId,
+      instruction: '再润色',
+      extraContext: [{ role: 'user', content: '以下是我引用的选区内容：\n\n第二段引用' }],
+    });
+
+    mocks.aiChat.mockImplementationOnce(async (request) => ({
+      requestId: request.requestId,
+      status: 'completed',
+    }));
+    // 无新引用的轮次不应重复旧引用。
+    await session.continueSession({
+      sessionId: first!.sessionId,
+      instruction: '收尾',
+    });
+
+    const userQuotes = aiStore.sessions[0].messages
+      .filter((m) => m.role === 'user')
+      .map((m) => m.quotedContent ?? null);
+    expect(userQuotes).toEqual(['第一段引用', '第二段引用', null]);
   });
 
   it('marks an empty completed response as an error instead of silent success', async () => {

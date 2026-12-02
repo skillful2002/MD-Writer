@@ -366,6 +366,9 @@ pub struct AiMessageDto {
     /// 模型的思考过程（思考型模型返回；普通模型为空）。旧会话文件缺字段时兼容。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning: Option<String>,
+    /// 本轮引用的编辑区选区/文档内容（可能有多轮引用，逐条消息保存）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quoted_content: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub status: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]

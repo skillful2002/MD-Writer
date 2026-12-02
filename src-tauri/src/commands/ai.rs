@@ -2354,6 +2354,7 @@ mod tests {
                 role: "assistant".to_string(),
                 content: "改写结果".to_string(),
                 reasoning: None,
+                quoted_content: Some("原文".to_string()),
                 status: Some("done".to_string()),
                 usage: Some(crate::models::AiUsage {
                     total_tokens: Some(42),
@@ -2378,6 +2379,7 @@ mod tests {
         assert!(serialized.contains("\"contextSummary\""));
         assert!(serialized.contains("\"folderPath\":\"/docs/notes\""));
         assert!(serialized.contains("\"documentPath\":\"/docs/notes/demo.md\""));
+        assert!(serialized.contains("\"quotedContent\":\"原文\""));
         let parsed: crate::models::AiSessionDto = serde_json::from_str(&serialized).unwrap();
         assert_eq!(parsed, session);
     }

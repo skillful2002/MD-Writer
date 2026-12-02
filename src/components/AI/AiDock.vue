@@ -315,6 +315,36 @@ function toggleReasoning(messageId: string) {
   expandedReasoningIds.value = next; // 替换引用以触发响应式更新
 }
 
+/** 每条用户消息中引用的编辑区内容（逐轮保存，支持多次引用）。 */
+const expandedMessageQuoteIds = ref<Set<string>>(new Set());
+
+function isMessageQuoteExpanded(messageId: string): boolean {
+  return expandedMessageQuoteIds.value.has(messageId);
+}
+
+function toggleMessageQuote(messageId: string) {
+  const next = new Set(expandedMessageQuoteIds.value);
+  if (next.has(messageId)) next.delete(messageId);
+  else next.add(messageId);
+  expandedMessageQuoteIds.value = next;
+}
+
+/** 取某条用户消息本轮的引用内容；旧会话无逐轮字段时回退到会话初始上下文。 */
+function messageQuote(message: AiMessageDto): string {
+  if (message.role !== 'user') {
+    return '';
+  }
+  if (typeof message.quotedContent === 'string' && message.quotedContent.trim()) {
+    return message.quotedContent;
+  }
+  // 兼容旧会话：只有一条引用时落到第一条用户消息上。
+  const session = activeSession.value;
+  if (session && session.messages[0]?.id === message.id) {
+    return extractQuotedContent(session.sourceContext);
+  }
+  return '';
+}
+
 /** 当前编辑文件所在文件夹变化时，清空 Dock 中的会话记录与上下文：
  *  活跃会话、历史缓存、折叠/对比状态、草稿输入一并重置。
  *  磁盘上的会话文件不删除——新文件夹的历史会在打开抽屉时重新加载。 */
@@ -347,18 +377,6 @@ let copyResetTimer: ReturnType<typeof setTimeout> | null = null;
 const RECENT_VISIBLE_COUNT = 12;
 
 const activeSession = computed(() => aiStore.activeSession);
-
-/** 当前会话引用的选区/文档内容（在会话详情顶部展示）。 */
-const activeQuotedContent = computed(() =>
-  extractQuotedContent(activeSession.value?.sourceContext),
-);
-/** 引用内容是否超长（超长时默认折叠为单行，点击可展开全文）。 */
-const activeQuotedLong = computed(() => isQuotedContentLong(activeQuotedContent.value));
-/** 选区块是否展开（短内容直接完整显示；长内容默认折叠）。 */
-const quotedContentExpanded = ref(false);
-watch(activeSession, () => {
-  quotedContentExpanded.value = false;
-});
 
 /** 从会话记录的 documentPath 取文档文件名；无路径返回空串。 */
 function documentLabel(path: string | null | undefined): string {
@@ -1414,24 +1432,6 @@ defineExpose({ runFeature });
             <template v-else>
               <div ref="messageAreaRef" class="ai-dock-messages">
                 <template v-if="activeSession">
-                  <!-- 会话引用的选区/文档内容：短内容完整显示；超长内容默认折叠为单行，点击展开全文 -->
-                  <div v-if="activeQuotedContent" class="ai-quoted">
-                    <button
-                      v-if="activeQuotedLong"
-                      class="ai-quoted-toggle"
-                      type="button"
-                      :aria-expanded="quotedContentExpanded"
-                      @click="quotedContentExpanded = !quotedContentExpanded"
-                    >
-                      <span class="ai-quoted-caret">{{ quotedContentExpanded ? '▾' : '▸' }}</span>
-                      <span class="ai-quoted-label">📎 引用内容（{{ activeQuotedContent.length }} 字）</span>
-                      <span v-if="!quotedContentExpanded" class="ai-quoted-preview">
-                        {{ activeQuotedContent.replace(/\s+/g, ' ').slice(0, 60) }}…
-                      </span>
-                    </button>
-                    <div v-else class="ai-quoted-label-static">📎 引用内容</div>
-                    <pre v-if="!activeQuotedLong || quotedContentExpanded" class="ai-quoted-body">{{ activeQuotedContent }}</pre>
-                  </div>
                   <!-- 历史轮次折叠：超出 recentVisibleRounds 的早期消息折叠为一行 -->
                   <button
                     v-if="hiddenOldMessages.length > 0"
@@ -1443,6 +1443,27 @@ defineExpose({ runFeature });
                   </button>
                   <template v-for="message in visibleMessages" :key="message.id">
                     <div class="ai-msg" :class="`ai-msg--${message.role}`">
+                      <!-- 本轮引用的编辑区内容：逐轮显示，短内容直接展示，超长内容折叠可展开 -->
+                      <div v-if="messageQuote(message)" class="ai-msg-quote">
+                        <button
+                          v-if="isQuotedContentLong(messageQuote(message))"
+                          class="ai-msg-quote-toggle"
+                          type="button"
+                          :aria-expanded="isMessageQuoteExpanded(message.id)"
+                          @click="toggleMessageQuote(message.id)"
+                        >
+                          <span class="ai-quoted-caret">{{ isMessageQuoteExpanded(message.id) ? '▾' : '▸' }}</span>
+                          <span class="ai-quoted-label">📎 引用内容（{{ messageQuote(message).length }} 字）</span>
+                          <span v-if="!isMessageQuoteExpanded(message.id)" class="ai-quoted-preview">
+                            {{ messageQuote(message).replace(/\s+/g, ' ').slice(0, 60) }}…
+                          </span>
+                        </button>
+                        <div v-else class="ai-quoted-label-static">📎 引用内容</div>
+                        <pre
+                          v-if="!isQuotedContentLong(messageQuote(message)) || isMessageQuoteExpanded(message.id)"
+                          class="ai-msg-quote-body"
+                        >{{ messageQuote(message) }}</pre>
+                      </div>
                       <!-- 思考型模型的推理过程：放在正式回复气泡上方，默认折叠为一行；收到思考内容时等待文案已隐藏。 -->
                       <div
                         v-if="hasReasoning(message)"
@@ -2405,6 +2426,52 @@ defineExpose({ runFeature });
   flex-direction: column;
   gap: 8px;
   /* min-height 由面板 45vh 下限保证，这里不另设。 */
+}
+
+/* 会话详情中每条用户消息自带的引用内容（逐轮显示，支持多次引用）。 */
+.ai-msg-quote {
+  width: 92%;
+  box-sizing: border-box;
+  margin-bottom: 4px;
+  border: 1px dashed var(--border-color);
+  border-radius: 8px;
+  background-color: var(--bg-secondary);
+  overflow: hidden;
+}
+
+.ai-msg-quote-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 5px 8px;
+  border: none;
+  background-color: transparent;
+  color: var(--muted-color);
+  font-size: 11px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ai-msg-quote-toggle:hover {
+  color: var(--text-color);
+}
+
+.ai-msg-quote-body {
+  margin: 0;
+  padding: 6px 10px 8px;
+  font-family: var(--mk-font-family, var(--font-text)), monospace;
+  font-size: 11px;
+  line-height: var(--mk-line-height, 1.5);
+  color: var(--muted-color);
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 200px;
+  overflow-y: auto;
+}
+
+.ai-msg--user .ai-msg-quote {
+  margin-left: auto;
 }
 
 /* 会话引用的选区/文档内容：默认折叠为一行，展开后显示原文。 */

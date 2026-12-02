@@ -154,6 +154,8 @@ export function useAiSession() {
       id: generateAiId('msg'),
       role: 'user',
       content: params.instruction,
+      // 逐轮保存引用的选区/文档内容，会话详情可为每一轮单独展示/收起。
+      quotedContent: extractQuotedContent(params.sourceContext) || null,
     };
     aiStore.appendMessage(sessionIdVar, userMessage);
 
@@ -303,10 +305,13 @@ export function useAiSession() {
 
     const messageId = generateAiId('msg');
     const requestId = generateAiId('req');
+    // 只记录本轮新产生的引用（extraContext），避免无新选区时每轮重复旧引用。
+    const quotedThisRound = extractQuotedContent(params.extraContext) || null;
     const userMessage = {
       id: generateAiId('msg'),
       role: 'user',
       content: params.instruction,
+      quotedContent: quotedThisRound,
     };
     // 迭代轮上下文：初始上下文 + 压缩摘要（前情）+ 最近 N 轮 + 新指令。
     // 先在「追加前的消息快照」上切片，避免把刚追加的新指令重复计入历史。

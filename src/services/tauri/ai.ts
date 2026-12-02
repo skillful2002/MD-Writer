@@ -241,6 +241,8 @@ export interface AiMessageDto {
   content: string;
   /** 模型思考过程（思考型模型返回；普通模型为空）。 */
   reasoning?: string;
+  /** 本轮引用的编辑区选区/文档内容（逐轮保存，支持多次引用）。 */
+  quotedContent?: string | null;
   status?: 'streaming' | 'done' | 'cancelled' | 'error';
   usage?: AiUsage;
   accepted?: boolean;
