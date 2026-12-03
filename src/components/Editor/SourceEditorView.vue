@@ -33,6 +33,56 @@ function syncScroll() {
   }
 }
 
+// Tab 缩进（与所见即所得编辑器同一语义）：
+//  - 无选区：在光标处插入「Tab 宽度」个空格；
+//  - 有选区：所有涉及行行首插入该数量的空格；
+//  - Shift+Tab：行首删除至多该数量的空格；行首无空格则该行不动。
+// 接管 Tab 避免浏览器默认把焦点移出文本域。
+function handleTabKeydown(event: KeyboardEvent) {
+  const ta = textareaRef.value;
+  if (!ta || event.key !== 'Tab') return;
+  event.preventDefault();
+
+  const width = Math.max(1, Math.floor(settingsStore.settings.tabWidth || 4));
+  const value = ta.value;
+  const selStart = ta.selectionStart;
+  const selEnd = ta.selectionEnd;
+
+  if (selStart === selEnd) {
+    ta.setRangeText(' '.repeat(width), selStart, selEnd, 'end');
+    emit('update-content', ta.value);
+    return;
+  }
+
+  const startLine = value.lastIndexOf('\n', selStart - 1) + 1;
+  const endLine = value.indexOf('\n', selEnd);
+  const end = endLine === -1 ? value.length : endLine;
+  const block = value.slice(startLine, end);
+
+  if (event.shiftKey) {
+    const dedented = block
+      .split('\n')
+      .map((line) => {
+        const leading = (line.match(/^ */) ?? [''])[0].length;
+        return line.slice(Math.min(leading, width));
+      })
+      .join('\n');
+    if (dedented === block) return; // 行首均无空格，不执行任何动作
+    ta.setRangeText(dedented, startLine, end, 'end');
+    emit('update-content', ta.value);
+    ta.setSelectionRange(startLine, startLine + dedented.length);
+    return;
+  }
+
+  const indented = block
+    .split('\n')
+    .map((line) => ' '.repeat(width) + line)
+    .join('\n');
+  ta.setRangeText(indented, startLine, end, 'end');
+  emit('update-content', ta.value);
+  ta.setSelectionRange(selStart + width, selEnd + width * indented.split('\n').length);
+}
+
 function emitCursor() {
   const ta = textareaRef.value;
   if (!ta) return;
@@ -109,6 +159,7 @@ function applyInitialCursor() {
       :value="content"
       placeholder="在此输入 Markdown 源码..."
       @input="handleInput"
+      @keydown="handleTabKeydown"
       @scroll="syncScroll"
       @click="emitCursor"
       @keyup="emitCursor"

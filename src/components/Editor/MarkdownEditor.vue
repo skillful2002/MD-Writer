@@ -122,6 +122,7 @@ function createEditor(content: string) {
     slashMenuItems,
     slashMenuCommand,
     aiGhostEnabled: () => aiGhostEnabled.value,
+    tabWidth: () => settingsStore.settings.tabWidth,
     aiGhostRequest: async ({ code, offsetInBlock, language, signal }) => {
       const { aiComplete } = await import('../../services/tauri/ai');
       const { useAiConfigStore } = await import('../../stores/aiConfig');

@@ -8,6 +8,7 @@ import Placeholder from '@tiptap/extension-placeholder';
 import type { SuggestionKeyDownProps, SuggestionProps } from '@tiptap/suggestion';
 import { CustomCodeBlock } from './extensions/code-block';
 import { SemanticHeading } from './extensions/semantic-heading';
+import { TabIndent } from './extensions/tab-indent';
 import {
   CustomTable,
   CustomTableRow,
@@ -55,6 +56,8 @@ interface EditorExtensionOptions {
   }) => Promise<string>;
   /** AI ghost text 是否启用。 */
   aiGhostEnabled?: () => boolean;
+  /** 当前 Tab 宽度（空格数），供 TabIndent 运行时读取设置；缺省 4。 */
+  tabWidth?: () => number;
 }
 
 export function createEditorExtensions(options: EditorExtensionOptions) {
@@ -67,6 +70,8 @@ export function createEditorExtensions(options: EditorExtensionOptions) {
       link: false,
       heading: false,
     }),
+    // 注册在表格与 AI ghost 之前：表格单元格内与 ghost 补全存在时自行让位。
+    TabIndent.configure(options.tabWidth ? { tabWidth: options.tabWidth } : {}),
     SemanticHeading,
     CustomCodeBlock,
     CustomTable,
