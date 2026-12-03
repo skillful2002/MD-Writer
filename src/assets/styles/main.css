@@ -315,6 +315,9 @@ html.dark .hljs-doctag,
 html.dark .hljs-type {
   color: #6fead8;
 }
+html.dark .hljs-built_in {
+  color: #45ab9b;
+}
 /* 深色主题下注释与字符串颜色过暗，强制使用更浅的颜色保证可读性。
  * 使用 html.dark 前缀提高特异性，覆盖浅色主题样式表与注入的
  * github-dark.css 中相同的选择器。 */
@@ -325,10 +328,15 @@ html.dark .hljs-formula {
   /* 注释使用浅灰色 */
   color: #707899;
 }
+html.dark .hljs-number  {
+  /* 注释使用浅灰色 */
+  color: #707899;
+}
 
 html.dark .hljs-string,
 html.dark .hljs-regexp,
-html.dark .hljs-meta .hljs-string {
+html.dark .hljs-meta 
+html.dark .hljs-string{
   /* 字符串使用浅蓝色 */
   color: #6aa8ee;
 }
