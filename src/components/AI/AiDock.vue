@@ -1304,21 +1304,49 @@ defineExpose({ runFeature });
               :disabled="aiStore.streaming"
               @click="startNewSession"
             >
+              <svg class="ai-dock-header-btn-icon" viewBox="0 0 16 16" aria-hidden="true">
+                <path
+                  d="M8 3.2v9.6M3.2 8h9.6"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.6"
+                  stroke-linecap="round"
+                />
+              </svg>
               新建会话
             </button>
-            <!-- 会话历史按钮：位于收起按钮左边，点击展开/收起历史抽屉。 -->
+            <!-- 会话历史按钮：位于收起按钮左边，点击展开/收起历史抽屉。
+                 AI 回答期间与「新建会话」一同禁用，避免切换会话打断进行中的回复。 -->
             <button
               class="ai-dock-header-icon ai-history-trigger"
               type="button"
               :class="{ 'ai-history-trigger--active': showHistoryPanel }"
-              :title="`会话历史（当前文件夹：${currentFolderLabel}）`"
+              :disabled="aiStore.streaming"
+              :title="
+                aiStore.streaming
+                  ? '请等待当前回复结束后再查看历史'
+                  : `历史记录（当前文件夹：${currentFolderLabel}）`
+              "
               :aria-expanded="showHistoryPanel"
               @click="toggleHistoryPanel"
             >
               <svg class="ai-dock-header-icon-svg" viewBox="0 0 16 16" aria-hidden="true">
-                <path d="M8 1.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13Z" fill="none" stroke="currentColor" stroke-width="1.3" />
-                <path d="M8 4.5V8l2.5 1.8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+                <path
+                  d="M8 1.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13Z"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.3"
+                />
+                <path
+                  d="M8 4.5V8l2.5 1.8"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.4"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                />
               </svg>
+              <span class="ai-history-trigger-label">历史记录</span>
             </button>
             <button class="ai-dock-collapse" type="button" title="收起" @click="isExpanded = false">
               <svg class="ai-dock-collapse-icon" viewBox="0 0 16 16" aria-hidden="true">
@@ -1933,6 +1961,9 @@ defineExpose({ runFeature });
    收起按钮自身的 margin-left:auto 把它推到标题栏最右端。 */
 .ai-dock-header-btn {
   flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   padding: 2px 8px;
   border: 1px solid var(--border-color);
   border-radius: 6px;
@@ -1941,6 +1972,12 @@ defineExpose({ runFeature });
   background-color: transparent;
   color: var(--text-color);
   white-space: nowrap;
+}
+
+.ai-dock-header-btn-icon {
+  width: 12px;
+  height: 12px;
+  display: block;
 }
 
 .ai-dock-header-btn:hover:not(:disabled) {
@@ -1958,9 +1995,10 @@ defineExpose({ runFeature });
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
+  gap: 4px;
   height: 28px;
-  padding: 0;
+  width: auto;
+  padding: 0 6px;
   border: none;
   border-radius: 6px;
   background-color: transparent;
@@ -1969,15 +2007,25 @@ defineExpose({ runFeature });
   transition: background-color 0.15s;
 }
 
-.ai-dock-header-icon:hover,
+.ai-dock-header-icon:hover:not(:disabled),
 .ai-history-trigger--active {
   background-color: var(--bg-secondary);
+}
+
+.ai-dock-header-icon:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .ai-dock-header-icon-svg {
   width: 16px;
   height: 16px;
   display: block;
+}
+
+.ai-history-trigger-label {
+  font-size: 11px;
+  white-space: nowrap;
 }
 
 /* 内容区：历史视图与会话视图互斥，均为普通 flex 子元素；

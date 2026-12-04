@@ -1,6 +1,7 @@
 import type { Ref } from 'vue';
 import { onMounted, onUnmounted } from 'vue';
 import type { CommandDefinition } from '../commands/registry';
+import { isRangeInCodeBlock } from '../components/Editor/tiptap/selection-context';
 
 export interface AppDomEditorApi {
   getEditorView?: () => {
@@ -54,7 +55,8 @@ export function useAppDomEvents(options: AppDomEventsOptions) {
     return dom.contains(anchorNode) && dom.contains(focusNode);
   }
 
-  /** 选区（或光标所在处）是否位于代码块内。 */
+  /** 选区（或光标所在处）是否位于代码块内（判定逻辑与 AI 解析/@ 引用共享，
+   *  保证「复制」与「发给 AI」对代码块选区的口径一致）。 */
   function isSelectionInCodeBlock(view: {
     state?: {
       selection: { from: number; to: number; empty: boolean };
@@ -67,16 +69,7 @@ export function useAppDomEvents(options: AppDomEventsOptions) {
   }): boolean {
     const state = view.state;
     if (!state) return false;
-    const { from, to } = state.selection;
-    try {
-      const start = state.doc.resolve(from).parent;
-      const end = state.doc.resolve(to).parent;
-      const isCode = (p: typeof start) =>
-        p.type.name === 'codeBlock' || p.type.spec?.code === true;
-      return isCode(start) || isCode(end);
-    } catch {
-      return false;
-    }
+    return isRangeInCodeBlock(state.doc, state.selection.from, state.selection.to);
   }
 
   function onCopy(event: ClipboardEvent) {

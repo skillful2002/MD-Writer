@@ -40,7 +40,8 @@ import { getSchema } from '@tiptap/core';
 
 import { useFileStore } from '../../stores/file';
 import { parseMarkdown } from './tiptap/markdown/parser';
-import { serializeMarkdown, serializeFragment } from './tiptap/markdown/serializer';
+import { serializeMarkdown } from './tiptap/markdown/serializer';
+import { serializeSelection } from './tiptap/selection-context';
 import type { SlashCommandItem } from './tiptap/extensions/slash-commands';
 import {
   executeEditorCommand,
@@ -489,9 +490,9 @@ defineExpose({
     // 失焦后选区可能被折叠：回退到最近一次非空选区，避免 AI Dock 里 @ 引用取不到内容。
     const range = resolveSelectionRange(editor.value);
     if (!range) return '';
-    // 片段级序列化：保留选区内块级语法（表格/列表/代码块等）的 Markdown 形态。
-    const slice = editor.value.state.doc.slice(range.from, range.to);
-    return serializeFragment(slice.content);
+    // 代码块内选区取「原始代码」（与复制同口径）：serializeFragment 会把切片里的
+    // 裸文本包成段落并转义，代码中的 \n、\[ 等字符会带上转义符，因此绕开序列化器。
+    return serializeSelection(editor.value.state.doc, range.from, range.to);
   },
   getEditorView: () => editor.value?.view ?? null,
   /** 把一段 Markdown 文本插入编辑器：
