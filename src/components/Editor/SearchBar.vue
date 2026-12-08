@@ -1,7 +1,7 @@
 <template>
   <div
     v-show="visible"
-    class="search-bar fixed top-3 left-1/2 -translate-x-1/2 shadow-lg rounded-lg border p-3 z-50 w-80 transition-colors"
+    class="search-bar fixed top-3 left-1/2 -translate-x-1/2 shadow-lg rounded-lg border p-3 z-50 w-96 transition-colors"
     style="
       background-color: var(--bg-color);
       color: var(--text-color);
@@ -10,7 +10,8 @@
   >
     <!-- 搜索输入行 -->
     <div class="flex items-center gap-2">
-      <div class="relative flex-1">
+      <label class="text-xs text-gray-500 whitespace-nowrap shrink-0">查找</label>
+      <div class="relative flex-1 min-w-0">
         <input
           ref="searchInputRef"
           v-model="query"
@@ -34,7 +35,7 @@
 
       <!-- 上一个/下一个 -->
       <button
-        class="p-1.5 text-gray-500 hover:text-gray-700 hover:bg-gray-100 rounded"
+        class="p-1.5 text-gray-500 hover:text-gray-700 hover:bg-gray-100 rounded shrink-0"
         title="上一个 (Shift+Enter)"
         @click="onFindPrev"
       >
@@ -43,7 +44,7 @@
         </svg>
       </button>
       <button
-        class="p-1.5 text-gray-500 hover:text-gray-700 hover:bg-gray-100 rounded"
+        class="p-1.5 text-gray-500 hover:text-gray-700 hover:bg-gray-100 rounded shrink-0"
         title="下一个 (Enter)"
         @click="onFindNext"
       >
@@ -60,7 +61,7 @@
       <!-- 大小写敏感 -->
       <button
         :class="[
-          'p-1.5 rounded font-medium text-xs',
+          'p-1.5 rounded font-medium text-xs whitespace-nowrap shrink-0',
           caseSensitive
             ? 'bg-blue-100 text-blue-600'
             : 'text-gray-500 hover:text-gray-700 hover:bg-gray-100',
@@ -74,7 +75,7 @@
       <!-- 正则表达式 -->
       <button
         :class="[
-          'p-1.5 rounded font-medium text-xs',
+          'p-1.5 rounded font-medium text-xs whitespace-nowrap shrink-0',
           useRegex
             ? 'bg-blue-100 text-blue-600'
             : 'text-gray-500 hover:text-gray-700 hover:bg-gray-100',
@@ -87,7 +88,7 @@
 
       <!-- 关闭 -->
       <button
-        class="p-1.5 text-gray-500 hover:text-gray-700 hover:bg-gray-100 rounded"
+        class="p-1.5 text-gray-500 hover:text-gray-700 hover:bg-gray-100 rounded shrink-0"
         title="关闭 (Esc)"
         @click="onClose"
       >
@@ -104,23 +105,24 @@
 
     <!-- 替换输入行 -->
     <div v-if="showReplace" class="flex items-center gap-2 mt-2">
+      <label class="text-xs text-gray-500 whitespace-nowrap shrink-0">替换</label>
       <input
         ref="replaceInputRef"
         v-model="replacement"
         type="text"
         placeholder="替换为..."
-        class="flex-1 px-3 py-1.5 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500"
+        class="flex-1 min-w-0 px-3 py-1.5 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500"
         @keydown.enter.prevent="onReplace"
       />
       <button
-        class="px-3 py-1.5 text-sm bg-gray-100 text-gray-700 hover:bg-gray-200 rounded"
+        class="px-3 py-1.5 text-sm whitespace-nowrap shrink-0 bg-gray-100 text-gray-700 hover:bg-gray-200 rounded"
         title="替换当前"
         @click="onReplace"
       >
         替换
       </button>
       <button
-        class="px-3 py-1.5 text-sm bg-blue-500 text-white hover:bg-blue-600 rounded"
+        class="px-3 py-1.5 text-sm whitespace-nowrap shrink-0 bg-blue-500 text-white hover:bg-blue-600 rounded"
         title="全部替换"
         @click="onReplaceAll"
       >
@@ -131,7 +133,7 @@
     <!-- 切换替换模式 -->
     <button
       v-if="!showReplace"
-      class="mt-2 text-xs text-blue-500 hover:text-blue-600"
+      class="mt-2 text-xs text-blue-500 hover:text-blue-600 whitespace-nowrap"
       @click="toggleReplace"
     >
       显示替换
