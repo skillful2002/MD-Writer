@@ -358,6 +358,8 @@ html.dark .tiptap-editor mark {
 
 /* ── 代码块 ────────────────────────────────────────────────── */
 .tiptap-editor .mk-code-block-shell {
+  display: flex;
+  flex-direction: column;
   margin: 0.75em 0;
 }
 
@@ -370,6 +372,28 @@ html.dark .tiptap-editor mark {
   border-bottom: none;
   border-radius: 6px 6px 0 0;
   background-color: var(--sidebar-bg);
+}
+
+.tiptap-editor .mk-code-block-copy-button {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 10px;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  background-color: transparent;
+  color: var(--muted-color);
+  font-size: 11px;
+  cursor: pointer;
+  transition:
+    color 0.15s,
+    border-color 0.15s;
+}
+
+.tiptap-editor .mk-code-block-copy-button:hover {
+  color: var(--text-color);
+  border-color: var(--primary-color);
 }
 
 .tiptap-editor .mk-code-block-language-button {
@@ -407,8 +431,7 @@ html.dark .tiptap-editor mark {
 
 .tiptap-editor pre {
   background-color: var(--code-bg);
-  border: 1px solid var(--border-color);
-  border-radius: 0 0 6px 6px;
+  border: none;
   padding: 12px 16px;
   margin: 0;
   overflow-x: auto;
@@ -416,6 +439,38 @@ html.dark .tiptap-editor mark {
   /* 跟随字号设置，比正文略小（约 90%） */
   font-size: calc(var(--mk-font-size, 15px) * 0.9);
   line-height: 1.6;
+}
+
+/* 代码块主体：行号栏 + 代码区 */
+.tiptap-editor .mk-code-block-body {
+  display: flex;
+  align-items: stretch;
+  border: 1px solid var(--border-color);
+  border-top: none;
+  border-radius: 0 0 6px 6px;
+  overflow: hidden;
+}
+
+.tiptap-editor .mk-code-block-body pre {
+  flex: 1;
+  min-width: 0;
+  border-radius: 0;
+}
+
+/* 行号栏：与代码区行高一致，纵向滚动同步 */
+.tiptap-editor .mk-code-line-gutter {
+  flex-shrink: 0;
+  padding: 12px 8px 12px 12px;
+  border-right: 1px solid var(--border-color);
+  background-color: var(--code-bg);
+  color: var(--muted-color);
+  font-family: var(--font-mono);
+  font-size: calc(var(--mk-font-size, 15px) * 0.9);
+  line-height: 1.6;
+  white-space: pre;
+  text-align: right;
+  overflow: hidden;
+  user-select: none;
 }
 
 /* 代码块内当前行高亮条（绝对定位，随光标行移动） */

@@ -18,7 +18,11 @@
       <button :class="btnClass(activeMarks.code)" title="行内代码" @click="exec('code')">
         <span class="font-mono text-sm">&lt;/&gt;</span>
       </button>
-      <button :class="btnClass(activeMarks.codeBlock)" title="转换为代码块" @click="exec('codeBlock')">
+      <button
+        :class="btnClass(activeMarks.codeBlock)"
+        title="转换为代码块"
+        @click="exec('codeBlock')"
+      >
         <span class="font-mono text-sm">{ }</span>
       </button>
       <button :class="btnClass(activeMarks.link)" title="链接" @click="toggleLinkInput">
@@ -30,6 +34,24 @@
       <button class="bubble-menu-heading-btn" @click="exec('h2')">H2</button>
       <button class="bubble-menu-heading-btn" @click="exec('h3')">H3</button>
       <button class="bubble-menu-heading-btn" @click="exec('h4')">H4</button>
+      <!-- 剪切/复制：选中文本后可用，位于 AI 功能之前 -->
+      <div class="bubble-menu-divider"></div>
+      <button
+        class="bubble-menu-btn"
+        title="剪切选区"
+        :disabled="!hasSelection"
+        @click="exec('cut')"
+      >
+        ✂
+      </button>
+      <button
+        class="bubble-menu-btn"
+        title="复制选区"
+        :disabled="!hasSelection"
+        @click="exec('copy')"
+      >
+        ⧉
+      </button>
       <!-- AI 命令下拉：未启用 AI 或未配置模型时整组禁用 -->
       <div class="bubble-menu-divider"></div>
       <div ref="aiMenuRef" class="bubble-menu-ai">
@@ -68,16 +90,72 @@
 
     <!-- 表格工具条（光标位于表格内时显示） -->
     <div v-if="inTable" class="bubble-menu-toolbar bubble-menu-table-bar">
-      <button class="bubble-menu-btn" title="在左侧插入列" :disabled="!can('table.addColumnBefore')" @click="exec('table.addColumnBefore')">⇤∣</button>
-      <button class="bubble-menu-btn" title="在右侧插入列" :disabled="!can('table.addColumnAfter')" @click="exec('table.addColumnAfter')">∣⇥</button>
-      <button class="bubble-menu-btn bubble-menu-btn--danger" title="删除当前列" :disabled="!can('table.deleteColumn')" @click="exec('table.deleteColumn')">✕列</button>
+      <button
+        class="bubble-menu-btn"
+        title="在左侧插入列"
+        :disabled="!can('table.addColumnBefore')"
+        @click="exec('table.addColumnBefore')"
+      >
+        ⇤∣
+      </button>
+      <button
+        class="bubble-menu-btn"
+        title="在右侧插入列"
+        :disabled="!can('table.addColumnAfter')"
+        @click="exec('table.addColumnAfter')"
+      >
+        ∣⇥
+      </button>
+      <button
+        class="bubble-menu-btn bubble-menu-btn--danger"
+        title="删除当前列"
+        :disabled="!can('table.deleteColumn')"
+        @click="exec('table.deleteColumn')"
+      >
+        ✕列
+      </button>
       <div class="bubble-menu-divider"></div>
-      <button class="bubble-menu-btn" title="在上方插入行" :disabled="!can('table.addRowBefore')" @click="exec('table.addRowBefore')">↑行</button>
-      <button class="bubble-menu-btn" title="在下方插入行" :disabled="!can('table.addRowAfter')" @click="exec('table.addRowAfter')">↓行</button>
-      <button class="bubble-menu-btn bubble-menu-btn--danger" title="删除当前行" :disabled="!can('table.deleteRow')" @click="exec('table.deleteRow')">✕行</button>
+      <button
+        class="bubble-menu-btn"
+        title="在上方插入行"
+        :disabled="!can('table.addRowBefore')"
+        @click="exec('table.addRowBefore')"
+      >
+        ↑行
+      </button>
+      <button
+        class="bubble-menu-btn"
+        title="在下方插入行"
+        :disabled="!can('table.addRowAfter')"
+        @click="exec('table.addRowAfter')"
+      >
+        ↓行
+      </button>
+      <button
+        class="bubble-menu-btn bubble-menu-btn--danger"
+        title="删除当前行"
+        :disabled="!can('table.deleteRow')"
+        @click="exec('table.deleteRow')"
+      >
+        ✕行
+      </button>
       <div class="bubble-menu-divider"></div>
-      <button class="bubble-menu-btn" title="切换表头列" :disabled="!can('table.toggleHeaderColumn')" @click="exec('table.toggleHeaderColumn')">⤓头列</button>
-      <button class="bubble-menu-btn" title="切换表头行" :disabled="!can('table.toggleHeaderRow')" @click="exec('table.toggleHeaderRow')">⤓头行</button>
+      <button
+        class="bubble-menu-btn"
+        title="切换表头列"
+        :disabled="!can('table.toggleHeaderColumn')"
+        @click="exec('table.toggleHeaderColumn')"
+      >
+        ⤓头列
+      </button>
+      <button
+        class="bubble-menu-btn"
+        title="切换表头行"
+        :disabled="!can('table.toggleHeaderRow')"
+        @click="exec('table.toggleHeaderRow')"
+      >
+        ⤓头行
+      </button>
     </div>
 
     <!-- 链接输入区 -->
@@ -91,9 +169,7 @@
         @keydown.enter="applyLink"
         @keydown.escape="cancelLink"
       />
-      <button class="bubble-menu-btn-primary" @click="applyLink">
-        确定
-      </button>
+      <button class="bubble-menu-btn-primary" @click="applyLink">确定</button>
       <button v-if="activeMarks.link" class="bubble-menu-btn-danger" @click="removeLink">
         移除
       </button>
@@ -104,10 +180,7 @@
 <script setup lang="ts">
 import { computed, ref, reactive, nextTick, onBeforeUnmount, onMounted } from 'vue';
 import type { Editor as TiptapEditor } from '@tiptap/vue-3';
-import {
-  BUBBLE_MENU_AI_COMMANDS,
-  canRunTableCommand,
-} from '../tiptap/editor-commands';
+import { BUBBLE_MENU_AI_COMMANDS, canRunTableCommand } from '../tiptap/editor-commands';
 import { useAiConfigStore } from '../../../stores/aiConfig';
 
 type BubbleMenuActionData = {
@@ -200,10 +273,7 @@ const showLinkInput = ref(false);
 const linkUrl = ref('');
 const linkInputRef = ref<HTMLInputElement | null>(null);
 
-const btnClass = (active: boolean) => [
-  'bubble-menu-btn',
-  active ? 'bubble-menu-btn--active' : '',
-];
+const btnClass = (active: boolean) => ['bubble-menu-btn', active ? 'bubble-menu-btn--active' : ''];
 
 const exec = (type: string) => {
   props.onAction(type);
@@ -243,7 +313,14 @@ const cancelLink = () => {
 
 // 暴露更新方法给插件调用
 defineExpose({
-  update(show: boolean, left: number, top: number, marks: Partial<ActiveMarks>, linkHref?: string, inTableFlag = false) {
+  update(
+    show: boolean,
+    left: number,
+    top: number,
+    marks: Partial<ActiveMarks>,
+    linkHref?: string,
+    inTableFlag = false,
+  ) {
     visible.value = show;
     pos.left = left;
     pos.top = top;

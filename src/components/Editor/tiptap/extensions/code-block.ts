@@ -11,6 +11,7 @@ import type { Editor } from '@tiptap/core';
 import type { Node as PMNode } from '@tiptap/pm/model';
 import { TextSelection } from '@tiptap/pm/state';
 import { common, createLowlight } from 'lowlight';
+import { writeText } from '../../../../services/tauri/clipboard';
 
 // 补充 lowlight `common` 未携带、但本项目需要支持的常见语言 grammar。
 // 这些均来自 highlight.js 全量包（highlight.js/lib/languages/*），本机实测存在。
@@ -173,18 +174,68 @@ export const CustomCodeBlock = CodeBlockLowlight.extend({
       languageInput.style.display = 'none';
       header.appendChild(languageInput);
 
+      // 复制整块代码：成功后按钮短暂变为「已复制」
+      const copyButton = document.createElement('button');
+      copyButton.type = 'button';
+      copyButton.className = 'mk-code-block-copy-button';
+      copyButton.textContent = '复制';
+      header.appendChild(copyButton);
+
       const pre = document.createElement('pre');
       pre.className = 'mk-code-block';
-      dom.appendChild(pre);
+
+      // 行号栏：与 pre 同步滚动，内容随代码行数变化
+      const gutter = document.createElement('div');
+      gutter.className = 'mk-code-line-gutter';
+
+      const body = document.createElement('div');
+      body.className = 'mk-code-block-body';
+      body.appendChild(gutter);
+      body.appendChild(pre);
+      dom.appendChild(body);
 
       const code = document.createElement('code');
       pre.appendChild(code);
 
       let isEditingLanguage = false;
 
+      /** 刷新行号栏：按代码行数生成 1..N，行高与 pre 保持一致。 */
+      function renderGutter() {
+        const text = node.textContent;
+        const lineCount = text ? text.split('\n').length : 1;
+        let numbers = '';
+        for (let i = 1; i <= lineCount; i += 1) {
+          numbers += i + '\n';
+        }
+        gutter.textContent = numbers.slice(0, -1);
+      }
+
+      // pre 纵向滚动时行号栏同步（overflow:hidden 元素同样可程序化滚动）
+      pre.addEventListener('scroll', () => {
+        gutter.scrollTop = pre.scrollTop;
+      });
+
+      copyButton.addEventListener('click', async (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        try {
+          await writeText(node.textContent);
+          copyButton.textContent = '已复制';
+          setTimeout(() => {
+            copyButton.textContent = '复制';
+          }, 2000);
+        } catch {
+          copyButton.textContent = '复制失败';
+          setTimeout(() => {
+            copyButton.textContent = '复制';
+          }, 2000);
+        }
+      });
+
       function syncLanguageUI() {
         if (isEditingLanguage) return;
-        const currentLanguage = typeof node.attrs.language === 'string' ? node.attrs.language : null;
+        const currentLanguage =
+          typeof node.attrs.language === 'string' ? node.attrs.language : null;
         const label = getCodeBlockLanguageLabel(currentLanguage);
         languageButton.textContent = label;
         pre.dataset.language = label;
@@ -249,6 +300,7 @@ export const CustomCodeBlock = CodeBlockLowlight.extend({
       });
 
       syncLanguageUI();
+      renderGutter();
 
       return {
         dom,
@@ -257,6 +309,7 @@ export const CustomCodeBlock = CodeBlockLowlight.extend({
           if (updatedNode.type.name !== 'codeBlock') return false;
           node = updatedNode;
           syncLanguageUI();
+          renderGutter();
           return true;
         },
         stopEvent(event: Event) {

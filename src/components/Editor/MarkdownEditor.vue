@@ -61,6 +61,7 @@ import { handleEditorImagePaste, isPastedImage } from './tiptap/editor-image-pas
 import { useEditorAppearance } from './tiptap/useEditorAppearance';
 import { useEditorSearch } from './tiptap/useEditorSearch';
 import { useSettingsStore } from '../../stores/settings';
+import { writeText } from '../../services/tauri/clipboard';
 import BubbleMenuComponent from './views/BubbleMenu.vue';
 import SlashMenu from './views/SlashMenu.vue';
 import SearchBar from './SearchBar.vue';
@@ -341,7 +342,34 @@ function updateBubbleMenu(ed: TiptapEditor) {
 }
 
 function onBubbleMenuAction(type: string, data?: BubbleMenuActionData) {
+  if (type === 'copy' || type === 'cut') {
+    void handleClipboardAction(type);
+    return;
+  }
   runBubbleMenuAction(editor.value, type, data);
+}
+
+/** 悬浮菜单剪切/复制：与原生 Ctrl+C 复制同口径（选区序列化为 Markdown）。
+ *  剪切额外删除选区；执行后清空记忆选区，避免后续误引用。 */
+async function handleClipboardAction(type: 'copy' | 'cut') {
+  const ed = editor.value;
+  if (!ed) return;
+  const range = resolveSelectionRange(ed);
+  if (!range || range.from === range.to) return;
+
+  const markdown = serializeSelection(ed.state.doc, range.from, range.to);
+  if (!markdown) return;
+
+  try {
+    await writeText(markdown);
+  } catch {
+    return;
+  }
+
+  if (type === 'cut') {
+    ed.chain().focus().deleteSelection().run();
+    lastNonEmptySelection = null;
+  }
 }
 
 /** 悬浮菜单「AI 解析」下拉：把命令 id 交给 App 级编排。
