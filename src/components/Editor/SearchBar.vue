@@ -175,7 +175,8 @@ const matchText = computed(() => {
   if (props.regexError) return '正则错误';
   if (!query.value) return '0/0';
   if (props.matchCount === 0) return '无匹配';
-  return `${props.currentIndex + 1}/${props.matchCount}`;
+  // searchCurrentIndex 为 1 基（1 = 第一个匹配），直接展示即可
+  return `${props.currentIndex}/${props.matchCount}`;
 });
 
 // 当可见性变化时聚焦输入框
