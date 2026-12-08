@@ -1,7 +1,7 @@
 <template>
   <div
     v-show="visible"
-    class="search-bar fixed top-3 left-1/2 -translate-x-1/2 shadow-lg rounded-lg border p-3 z-50 w-96 transition-colors"
+    class="search-bar fixed top-3 left-1/2 -translate-x-1/2 shadow-lg rounded-lg border p-3 z-50 w-[30rem] transition-colors"
     style="
       background-color: var(--bg-color);
       color: var(--text-color);
