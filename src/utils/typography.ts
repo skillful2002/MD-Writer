@@ -10,7 +10,16 @@ export interface TypographySettings {
   fontSize: number;
   fontFamily: string;
   lineHeight: number;
+  /** 阅读模式（旧称焦点模式）内容区宽度预设：按窗口宽度比例。
+   *  narrow 60% / medium 75% / wide 95%（宽档至少 95%）。 */
+  readingWidth: 'narrow' | 'medium' | 'wide';
 }
+
+const READING_WIDTHS: Record<TypographySettings['readingWidth'], string> = {
+  narrow: '60vw',
+  medium: '75vw',
+  wide: '95vw',
+};
 
 export function applyTypographyVars(
   settings: TypographySettings,
@@ -19,4 +28,5 @@ export function applyTypographyVars(
   root.style.setProperty('--mk-font-size', `${settings.fontSize}px`);
   root.style.setProperty('--mk-font-family', settings.fontFamily);
   root.style.setProperty('--mk-line-height', String(settings.lineHeight));
+  root.style.setProperty('--reading-width', READING_WIDTHS[settings.readingWidth]);
 }

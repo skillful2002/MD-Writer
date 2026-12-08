@@ -15,6 +15,11 @@ const emit = defineEmits<{
 const settingsStore = useSettingsStore();
 const textareaRef = ref<HTMLTextAreaElement | null>(null);
 const gutterRef = ref<HTMLElement | null>(null);
+const mirrorRef = ref<HTMLElement | null>(null);
+
+// 当前行高亮：textarea 本身无法给单行上色，用同步滚动的镜像层渲染行背景。
+const currentLine = ref(1);
+const sourceLines = computed(() => props.content.split('\n'));
 
 // 行号栏：每行一个数字，行高与文本区严格一致以保证对齐
 const lineCount = computed(() => Math.max(1, props.content.split('\n').length));
@@ -30,6 +35,9 @@ function handleInput(event: Event) {
 function syncScroll() {
   if (gutterRef.value && textareaRef.value) {
     gutterRef.value.scrollTop = textareaRef.value.scrollTop;
+  }
+  if (mirrorRef.value && textareaRef.value) {
+    mirrorRef.value.scrollTop = textareaRef.value.scrollTop;
   }
 }
 
@@ -88,14 +96,14 @@ function emitCursor() {
   if (!ta) return;
   const pos = ta.selectionStart;
   const before = props.content.slice(0, pos);
-  const line = before.split('\n').length;
+  currentLine.value = before.split('\n').length;
   const lastNl = before.lastIndexOf('\n');
   const col = pos - lastNl;
   const selectionText =
     ta.selectionStart !== ta.selectionEnd
       ? props.content.slice(ta.selectionStart, ta.selectionEnd)
       : '';
-  emit('cursor', { line, col, selectionText });
+  emit('cursor', { line: currentLine.value, col, selectionText });
 }
 
 onMounted(() => {
@@ -145,25 +153,67 @@ function applyInitialCursor() {
         opacity: 0.55;
         flex-shrink: 0;
       "
-    >{{ lineNumbers }}</div>
+    >
+      {{ lineNumbers }}
+    </div>
 
-    <textarea
-      ref="textareaRef"
-      class="flex-1 h-full w-full resize-none outline-none font-mono text-sm border-none"
-      style="
-        line-height: 1.75rem;
-        padding: 1rem;
-        color: var(--text-color);
-        background-color: var(--bg-color);
-      "
-      :value="content"
-      placeholder="在此输入 Markdown 源码..."
-      @input="handleInput"
-      @keydown="handleTabKeydown"
-      @scroll="syncScroll"
-      @click="emitCursor"
-      @keyup="emitCursor"
-      @select="emitCursor"
-    ></textarea>
+    <div class="source-editor-body h-full w-full relative">
+      <textarea
+        ref="textareaRef"
+        class="flex-1 h-full w-full resize-none outline-none font-mono text-sm border-none"
+        style="
+          line-height: 1.75rem;
+          padding: 1rem;
+          color: var(--text-color);
+          background-color: var(--bg-color);
+        "
+        :value="content"
+        placeholder="在此输入 Markdown 源码..."
+        @input="handleInput"
+        @keydown="handleTabKeydown"
+        @scroll="syncScroll"
+        @click="emitCursor"
+        @keyup="emitCursor"
+        @select="emitCursor"
+      ></textarea>
+
+      <div
+        v-if="settingsStore.settings.lineFocus"
+        ref="mirrorRef"
+        class="source-line-highlight-layer"
+      >
+        <div
+          v-for="(_, index) in sourceLines"
+          :key="index"
+          class="source-line"
+          :class="{ 'source-current-line': index === currentLine - 1 }"
+        />
+      </div>
+    </div>
   </div>
 </template>
+
+<style scoped>
+.source-editor-body {
+  min-width: 0;
+}
+
+/* 当前行高亮镜像层：与 textarea 相同的行高与上内边距，逐行渲染背景 */
+.source-line-highlight-layer {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  padding-top: 1rem;
+  z-index: 1;
+}
+
+.source-line-highlight-layer .source-line {
+  line-height: 1.75rem;
+}
+
+.source-line-highlight-layer .source-current-line {
+  background-color: rgba(99, 102, 241, 0.07);
+  border-radius: 6px;
+}
+</style>

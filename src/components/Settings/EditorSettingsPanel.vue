@@ -3,6 +3,7 @@ import SettingsSwitch from './SettingsSwitch.vue';
 import SettingsTabWidthSelector from './SettingsTabWidthSelector.vue';
 
 const showLineNumbers = defineModel<boolean>('showLineNumbers', { required: true });
+const lineFocus = defineModel<boolean>('lineFocus', { required: true });
 const spellCheck = defineModel<boolean>('spellCheck', { required: true });
 const outlineExpanded = defineModel<boolean>('outlineExpanded', { required: true });
 const tabWidth = defineModel<number>('tabWidth', { required: true });
@@ -28,6 +29,14 @@ const tabWidth = defineModel<number>('tabWidth', { required: true });
           <p class="settings-row-desc">在编辑器左侧显示行号</p>
         </div>
         <SettingsSwitch v-model="showLineNumbers" label="切换显示行号" />
+      </div>
+
+      <div class="settings-row">
+        <div>
+          <label class="settings-row-title">当前行高亮</label>
+          <p class="settings-row-desc">编辑时高亮光标所在行；阅读模式下淡化其余行</p>
+        </div>
+        <SettingsSwitch v-model="lineFocus" label="切换当前行高亮" />
       </div>
 
       <div class="settings-row">
@@ -63,5 +72,4 @@ const tabWidth = defineModel<number>('tabWidth', { required: true });
   flex-direction: column;
   gap: 24px;
 }
-
 </style>

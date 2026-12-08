@@ -31,8 +31,12 @@ export interface Settings {
   spellCheck: boolean;
   /** Outline expanded by default */
   outlineExpanded: boolean;
+  /** 当前行高亮（编辑模式常开；阅读模式下淡化其余行） */
+  lineFocus: boolean;
   /** Editor line height */
   lineHeight: number;
+  /** 阅读模式（旧称焦点模式）内容区宽度预设：按窗口宽度比例 narrow 60% / medium 75% / wide 95% */
+  readingWidth: 'narrow' | 'medium' | 'wide';
   /** Export theme */
   wechatTheme: string;
   /** Custom shortcuts */
@@ -63,7 +67,9 @@ const DEFAULT_SETTINGS: Settings = {
   tabWidth: 4,
   spellCheck: true,
   outlineExpanded: true,
+  lineFocus: true,
   lineHeight: 1.6,
+  readingWidth: 'medium',
   wechatTheme: 'blue',
   customShortcuts: {},
   customEditorCSS: '',
@@ -75,7 +81,7 @@ const DEFAULT_SETTINGS: Settings = {
   configVersion: 6,
 };
 
-const CURRENT_CONFIG_VERSION = 6;
+const CURRENT_CONFIG_VERSION = 7;
 let saveTimeout: ReturnType<typeof setTimeout> | null = null;
 let stopSettingsWatcher: WatchStopHandle | null = null;
 let stopFocusModeWatcher: WatchStopHandle | null = null;
@@ -139,9 +145,7 @@ export const useSettingsStore = defineStore('settings', {
 
       try {
         const container = await readAppSettings();
-        const storedSettings = (container.settings ?? undefined) as
-          | Partial<Settings>
-          | undefined;
+        const storedSettings = (container.settings ?? undefined) as Partial<Settings> | undefined;
         const storedFocusMode = container.focusMode;
 
         if (storedSettings) {

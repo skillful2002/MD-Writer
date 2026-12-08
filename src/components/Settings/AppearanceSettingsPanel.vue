@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import SettingsFontSelect from './SettingsFontSelect.vue';
 import SettingsRangeField from './SettingsRangeField.vue';
+import SettingsReadingWidthSelector from './SettingsReadingWidthSelector.vue';
 import ThemeEditor from './ThemeEditor.vue';
 import ThemeSelector from './ThemeSelector.vue';
 
@@ -11,6 +12,9 @@ defineProps<{
 const fontSize = defineModel<number>('fontSize', { required: true });
 const fontFamily = defineModel<string>('fontFamily', { required: true });
 const lineHeight = defineModel<number>('lineHeight', { required: true });
+const readingWidth = defineModel<'narrow' | 'medium' | 'wide'>('readingWidth', {
+  required: true,
+});
 </script>
 
 <template>
@@ -82,6 +86,14 @@ const lineHeight = defineModel<number>('lineHeight', { required: true });
           :step="0.1"
         />
       </div>
+
+      <div class="settings-row settings-row--column">
+        <div>
+          <label class="settings-row-title">阅读模式宽度</label>
+          <p class="settings-row-desc">阅读模式下内容区的宽度预设（窄 600 / 中 740 / 宽 920 px）</p>
+        </div>
+        <SettingsReadingWidthSelector v-model="readingWidth" />
+      </div>
     </section>
   </div>
 </template>
@@ -92,5 +104,4 @@ const lineHeight = defineModel<number>('lineHeight', { required: true });
   flex-direction: column;
   gap: 24px;
 }
-
 </style>

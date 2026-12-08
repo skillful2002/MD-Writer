@@ -86,7 +86,9 @@ describe('normalizeSettings', () => {
     expect(normalized.showLineNumbers).toBe(false);
     expect(normalized.sidebarWidth).toBe(PANEL_WIDTH_LIMITS.sidebar.default);
     expect(normalized.outlineWidth).toBe(PANEL_WIDTH_LIMITS.outline.default);
-    expect(normalized.configVersion).toBe(6);
+    expect(normalized.readingWidth).toBe('medium');
+    expect(normalized.lineFocus).toBe(true);
+    expect(normalized.configVersion).toBe(7);
   });
 
   it('preserves current-format stored themes and updates config version', () => {
@@ -109,6 +111,6 @@ describe('normalizeSettings', () => {
       id: 'custom-42',
       appearance: 'dark',
     });
-    expect(normalized.configVersion).toBe(6);
+    expect(normalized.configVersion).toBe(7);
   });
 });

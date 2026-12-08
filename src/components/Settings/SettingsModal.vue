@@ -100,7 +100,6 @@ function onKeyDown(e: KeyboardEvent) {
     close();
   }
 }
-
 </script>
 
 <template>
@@ -144,6 +143,7 @@ function onKeyDown(e: KeyboardEvent) {
                   v-model:font-size="settings.fontSize"
                   v-model:font-family="settings.fontFamily"
                   v-model:line-height="settings.lineHeight"
+                  v-model:reading-width="settings.readingWidth"
                   :current-theme-name="currentThemeName"
                 />
 
@@ -151,6 +151,7 @@ function onKeyDown(e: KeyboardEvent) {
                 <EditorSettingsPanel
                   v-show="activeTab === 'editor'"
                   v-model:show-line-numbers="settings.showLineNumbers"
+                  v-model:line-focus="settings.lineFocus"
                   v-model:spell-check="settings.spellCheck"
                   v-model:outline-expanded="settings.outlineExpanded"
                   v-model:tab-width="settings.tabWidth"
@@ -241,5 +242,4 @@ function onKeyDown(e: KeyboardEvent) {
   margin: 0 auto;
   padding: 28px 28px 32px;
 }
-
 </style>

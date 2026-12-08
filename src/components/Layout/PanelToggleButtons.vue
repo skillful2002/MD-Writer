@@ -23,6 +23,30 @@
       </svg>
     </button>
 
+    <!-- 阅读模式切换 -->
+    <button
+      type="button"
+      class="title-toggle"
+      data-tauri-no-drag
+      :class="isFocusMode ? 'title-toggle--on' : 'title-toggle--off'"
+      :title="isFocusMode ? '退出阅读模式' : '进入阅读模式'"
+      @click="$emit('toggle-focus')"
+    >
+      <svg
+        viewBox="0 0 20 20"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.5"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        class="w-4 h-4"
+      >
+        <path d="M3.5 5.2C3.5 4.4 4.2 3.7 5 3.7H10V15.8H5c-.8 0-1.5-.7-1.5-1.5Z" />
+        <path d="M16.5 5.2c0-.8-.7-1.5-1.5-1.5H10V15.8h5c.8 0 1.5-.7 1.5-1.5Z" />
+        <line x1="10" y1="3.7" x2="10" y2="15.8" />
+      </svg>
+    </button>
+
     <!-- 源码与文件列表之间的较大间隔 -->
     <span class="panel-toggle-gap"></span>
 
@@ -82,12 +106,14 @@ defineProps<{
   isSidebarOpen: boolean;
   isOutlineOpen: boolean;
   isSourceMode: boolean;
+  isFocusMode: boolean;
 }>();
 
 defineEmits<{
   (e: 'toggle-sidebar'): void;
   (e: 'toggle-outline'): void;
   (e: 'toggle-source'): void;
+  (e: 'toggle-focus'): void;
 }>();
 </script>
 

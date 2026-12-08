@@ -56,10 +56,7 @@
     </div>
 
     <!-- 中：文件名（全平台居中，替代原生标题栏文本） -->
-    <div
-      class="flex-1 text-center text-xs truncate px-3"
-      data-tauri-no-drag
-    >
+    <div class="flex-1 text-center text-xs truncate px-3" data-tauri-no-drag>
       {{ fileTitle || '未命名' }}
     </div>
 
@@ -69,9 +66,11 @@
         :is-sidebar-open="isSidebarOpen"
         :is-outline-open="isOutlineOpen"
         :is-source-mode="isSourceMode"
+        :is-focus-mode="settingsStore.isFocusMode"
         @toggle-sidebar="$emit('toggle-sidebar')"
         @toggle-outline="$emit('toggle-outline')"
         @toggle-source="$emit('toggle-source')"
+        @toggle-focus="$emit('toggle-focus')"
       />
 
       <div v-if="!isMac" class="control-btn hover:bg-black/5" @click="minimize">
@@ -93,11 +92,7 @@
           />
         </svg>
       </div>
-      <div
-        v-if="!isMac"
-        class="control-btn hover:bg-red-500 hover:text-white group"
-        @click="close"
-      >
+      <div v-if="!isMac" class="control-btn hover:bg-red-500 hover:text-white group" @click="close">
         <svg class="w-3 h-3" viewBox="0 0 12 12">
           <path
             fill="currentColor"
@@ -141,6 +136,7 @@ defineEmits<{
   (e: 'toggle-sidebar'): void;
   (e: 'toggle-outline'): void;
   (e: 'toggle-source'): void;
+  (e: 'toggle-focus'): void;
 }>();
 
 onMounted(() => {

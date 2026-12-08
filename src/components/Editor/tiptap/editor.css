@@ -13,8 +13,13 @@
   /* 排版参数来自设置（useEditorAppearance 注入到 .mk-editor 的 CSS 变量），
      缺失时回退到原默认字体/字号/行高。
      末尾系统字体兜底链：选中字体未安装时优雅回退，避免难看的默认衬线。 */
-  font-family: var(--mk-font-family, var(--font-text)), system-ui, -apple-system,
-    'PingFang SC', 'Microsoft YaHei', sans-serif;
+  font-family:
+    var(--mk-font-family, var(--font-text)),
+    system-ui,
+    -apple-system,
+    'PingFang SC',
+    'Microsoft YaHei',
+    sans-serif;
   color: var(--text-color);
   line-height: var(--mk-line-height, 1.75);
   font-size: var(--mk-font-size, 15px);
@@ -264,24 +269,24 @@
 }
 
 /* ── 任务列表 ──────────────────────────────────────────────── */
-.tiptap-editor ul[data-type="taskList"] {
+.tiptap-editor ul[data-type='taskList'] {
   list-style: none;
   padding-left: 0;
 }
 
-.tiptap-editor ul[data-type="taskList"] li {
+.tiptap-editor ul[data-type='taskList'] li {
   display: flex;
   align-items: flex-start;
   gap: 6px;
 }
 
-.tiptap-editor ul[data-type="taskList"] li > label {
+.tiptap-editor ul[data-type='taskList'] li > label {
   flex-shrink: 0;
   margin-top: 4px;
   user-select: none;
 }
 
-.tiptap-editor ul[data-type="taskList"] li > label input[type="checkbox"] {
+.tiptap-editor ul[data-type='taskList'] li > label input[type='checkbox'] {
   width: 15px;
   height: 15px;
   border-radius: 4px;
@@ -289,11 +294,11 @@
   cursor: pointer;
 }
 
-.tiptap-editor ul[data-type="taskList"] li > div {
+.tiptap-editor ul[data-type='taskList'] li > div {
   flex: 1;
 }
 
-.tiptap-editor ul[data-type="taskList"] li[data-checked="true"] > div {
+.tiptap-editor ul[data-type='taskList'] li[data-checked='true'] > div {
   text-decoration: line-through;
   color: var(--muted-color);
 }
@@ -411,6 +416,16 @@ html.dark .tiptap-editor mark {
   /* 跟随字号设置，比正文略小（约 90%） */
   font-size: calc(var(--mk-font-size, 15px) * 0.9);
   line-height: 1.6;
+}
+
+/* 代码块内当前行高亮条（绝对定位，随光标行移动） */
+.tiptap-editor .mk-code-line-highlight {
+  position: absolute;
+  left: 0;
+  right: 0;
+  background-color: rgba(99, 102, 241, 0.07);
+  border-radius: 4px;
+  pointer-events: none;
 }
 
 .tiptap-editor pre code {
@@ -657,7 +672,9 @@ html.dark .tiptap-editor pre code {
 }
 
 @keyframes ProseMirror-cursor-blink {
-  to { visibility: hidden; }
+  to {
+    visibility: hidden;
+  }
 }
 
 /* ── 数学公式块 ────────────────────────────────────────────── */
@@ -1119,7 +1136,9 @@ html.dark .mk-slash-menu {
   cursor: grab;
   color: var(--muted-color);
   opacity: 0;
-  transition: opacity 0.15s, background-color 0.15s;
+  transition:
+    opacity 0.15s,
+    background-color 0.15s;
   z-index: 50;
 }
 
@@ -1200,7 +1219,9 @@ html.dark .tiptap-editor .search-match-current {
 /* 非标题块：行号放在最左侧窄列，用 flex 右对齐。
    排除空段落（is-empty / is-editor-empty），让 ::before 完全交给 placeholder 规则，
    避免被本规则的 width/display:flex 截断占位文本。 */
-.editor-line-numbers .tiptap-editor > *:not(h1):not(h2):not(h3):not(h4):not(h5):not(h6):not(.is-empty):not(.is-editor-empty)::before {
+.editor-line-numbers
+  .tiptap-editor
+  > *:not(h1):not(h2):not(h3):not(h4):not(h5):not(h6):not(.is-empty):not(.is-editor-empty)::before {
   content: counter(linenumber);
   position: absolute;
   left: calc(-1 * (var(--mk-heading-gutter-width) + var(--mk-line-number-width)));

@@ -34,6 +34,7 @@ import {
 import { DragHandle } from './extensions/drag-handle';
 import { SearchHighlight } from './extensions/search-highlight';
 import { SourceLineNumbers } from './extensions/source-line-numbers';
+import { LineFocus } from './extensions/line-focus';
 
 type SlashCommandSuggestionProps = SuggestionProps<SlashCommandItem, SlashCommandItem>;
 
@@ -58,6 +59,8 @@ interface EditorExtensionOptions {
   aiGhostEnabled?: () => boolean;
   /** 当前 Tab 宽度（空格数），供 TabIndent 运行时读取设置；缺省 4。 */
   tabWidth?: () => number;
+  /** 当前行高亮开关（缺省开启）。 */
+  lineFocus?: () => boolean;
 }
 
 export function createEditorExtensions(options: EditorExtensionOptions) {
@@ -140,6 +143,9 @@ export function createEditorExtensions(options: EditorExtensionOptions) {
     DragHandle,
     SearchHighlight,
     SourceLineNumbers,
+    LineFocus.configure({
+      isEnabled: options.lineFocus ? () => options.lineFocus!() : () => true,
+    }),
   ];
 
   // AI ghost text 代码补全（步骤 18）：仅在显式启用时注入。

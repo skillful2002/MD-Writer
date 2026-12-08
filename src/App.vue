@@ -37,6 +37,13 @@ import { dirname } from './utils/path';
 const MarkdownEditor = defineAsyncComponent(() => import('./components/Editor/MarkdownEditor.vue'));
 const AiDock = defineAsyncComponent(() => import('./components/AI/AiDock.vue'));
 
+// 阅读模式宽度预设（按窗口宽度比例），供阅读模式浮动切换按钮使用。
+const readingWidthPresets = [
+  { value: 'narrow' as const, label: '窄 · 窗口宽度的 60%', short: '窄' },
+  { value: 'medium' as const, label: '中 · 窗口宽度的 75%', short: '中' },
+  { value: 'wide' as const, label: '宽 · 窗口宽度的 95%', short: '宽' },
+];
+
 const fileStore = useFileStore();
 const settingsStore = useSettingsStore();
 const aiConfigStore = useAiConfigStore();
@@ -49,8 +56,7 @@ const recentFoldersForSidebar = computed(() =>
 const recentFilesForSidebar = computed(() =>
   recentFilesStore.displayFiles(settings.value.recentFilesInSidebar),
 );
-const { editorRef, stats, outlineItems, handleEditorUpdate, scrollToHeading } =
-  useAppEditorState();
+const { editorRef, stats, outlineItems, handleEditorUpdate, scrollToHeading } = useAppEditorState();
 
 const {
   activeViewMode,
@@ -115,7 +121,11 @@ function handleEditorAiCommand(commandId: string) {
 }
 
 // AI 用量徽标（步骤 17）：加载今日 token，会话变化时自动刷新。
-const { todayTokens: aiTodayTokens, refresh: refreshAiUsage, bindAutoRefresh: bindAiUsageRefresh } = useAiUsageBadge();
+const {
+  todayTokens: aiTodayTokens,
+  refresh: refreshAiUsage,
+  bindAutoRefresh: bindAiUsageRefresh,
+} = useAiUsageBadge();
 bindAiUsageRefresh();
 void refreshAiUsage();
 
@@ -400,10 +410,12 @@ onUnmounted(() => {
       :is-sidebar-open="isSidebarOpen"
       :is-outline-open="isOutlineOpen"
       :is-source-mode="isSourceMode"
+      :is-focus-mode="settingsStore.isFocusMode"
       :file-title="titleBarFileTitle"
       @toggle-sidebar="toggleSidebar"
       @toggle-outline="toggleOutline"
       @toggle-source="onToggleSource"
+      @toggle-focus="settingsStore.toggleFocusMode()"
     />
 
     <div ref="panelContainerRef" class="flex-1 flex overflow-hidden">
@@ -453,7 +465,7 @@ onUnmounted(() => {
       >
         <MarkdownEditor
           v-if="activeViewMode === 'editor' && !isSourceMode"
-          :key="fileStore.currentFile.path || ('new-' + newDocSeq)"
+          :key="fileStore.currentFile.path || 'new-' + newDocSeq"
           ref="editorRef"
           :initial-content="fileStore.currentFile.content"
           :initial-line="pendingCursorLine"
@@ -474,6 +486,22 @@ onUnmounted(() => {
           @update-content="fileStore.setContent"
           @cursor="handleSourceCursor"
         />
+
+        <!-- 阅读模式宽度切换：浮动在编辑区右上角（退出阅读模式走标题栏按钮） -->
+        <div
+          v-if="settingsStore.isFocusMode && activeViewMode === 'editor' && !isSourceMode"
+          class="reading-width-switcher"
+        >
+          <button
+            v-for="preset in readingWidthPresets"
+            :key="preset.value"
+            :class="{ 'is-active': settingsStore.settings.readingWidth === preset.value }"
+            :title="preset.label"
+            @click="settingsStore.updateSetting('readingWidth', preset.value)"
+          >
+            {{ preset.short }}
+          </button>
+        </div>
       </main>
 
       <PanelResizer
@@ -496,7 +524,7 @@ onUnmounted(() => {
         }"
       >
         <SidebarOutlinePanel
-          :doc-id="fileStore.currentFile.path || ('new-' + newDocSeq)"
+          :doc-id="fileStore.currentFile.path || 'new-' + newDocSeq"
           :items="outlineItems"
           @scroll-to="scrollToHeading"
         />
@@ -549,3 +577,49 @@ onUnmounted(() => {
     />
   </div>
 </template>
+
+<style scoped>
+/* 阅读模式宽度切换器：浮动在编辑区右上角 */
+.reading-width-switcher {
+  position: absolute;
+  top: 14px;
+  right: 18px;
+  z-index: 20;
+  display: inline-flex;
+  gap: 4px;
+  padding: 3px;
+  border: 1px solid var(--border-color);
+  border-radius: 999px;
+  background-color: var(--sidebar-bg);
+  opacity: 0.65;
+  transition: opacity 0.15s ease;
+}
+
+.reading-width-switcher:hover {
+  opacity: 1;
+}
+
+.reading-width-switcher button {
+  padding: 3px 10px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted-color);
+  font-size: 12px;
+  line-height: 1.4;
+  cursor: pointer;
+  transition:
+    background-color 0.15s,
+    color 0.15s;
+}
+
+.reading-width-switcher button:hover {
+  color: var(--text-color);
+}
+
+.reading-width-switcher button.is-active {
+  background-color: rgba(99, 102, 241, 0.12);
+  color: var(--primary-color);
+  font-weight: 600;
+}
+</style>

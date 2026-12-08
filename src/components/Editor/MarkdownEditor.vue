@@ -33,7 +33,7 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref, shallowRef, onBeforeUnmount } from 'vue';
+import { onMounted, ref, shallowRef, onBeforeUnmount, watch } from 'vue';
 import { debounce } from 'lodash-es';
 import { Editor as TiptapEditor, EditorContent } from '@tiptap/vue-3';
 import { getSchema } from '@tiptap/core';
@@ -49,6 +49,7 @@ import {
   type BubbleMenuActionData,
 } from './tiptap/editor-commands';
 import { createEditorExtensions, type SlashMenuController } from './tiptap/editor-extensions';
+import { refreshLineFocus } from './tiptap/extensions/line-focus';
 import {
   extractEditorOutline,
   getEditorWordCount,
@@ -93,6 +94,14 @@ const slashMenuItems = ref<SlashCommandItem[]>([]);
 const slashMenuCommand = ref<(item: SlashCommandItem) => void>(() => {});
 useEditorAppearance();
 
+// 当前行高亮开关变化时无需重建编辑器，强制刷新装饰即可。
+watch(
+  () => settingsStore.settings.lineFocus,
+  () => {
+    if (editor.value) refreshLineFocus(editor.value.view);
+  },
+);
+
 // ── 创建 TipTap Editor ────────────────────────────────────────
 
 const editor = shallowRef<TiptapEditor | null>(null);
@@ -124,6 +133,7 @@ function createEditor(content: string) {
     slashMenuCommand,
     aiGhostEnabled: () => aiGhostEnabled.value,
     tabWidth: () => settingsStore.settings.tabWidth,
+    lineFocus: () => settingsStore.settings.lineFocus,
     aiGhostRequest: async ({ code, offsetInBlock, language, signal }) => {
       const { aiComplete } = await import('../../services/tauri/ai');
       const { useAiConfigStore } = await import('../../stores/aiConfig');
@@ -268,9 +278,7 @@ function rememberSelection(ed: TiptapEditor) {
  *  选区折叠为空）时回退到最近一次非空选区。
  *  注意：不依赖 ed.isFocused 判断——失焦瞬间该标志可能滞后或残留 true，
  *  只要当前没有实际选区且存在记忆范围，就应当使用记忆范围。 */
-function resolveSelectionRange(
-  ed: TiptapEditor,
-): { from: number; to: number } | null {
+function resolveSelectionRange(ed: TiptapEditor): { from: number; to: number } | null {
   const { from, to, empty } = ed.state.selection;
   if (!empty && from < to) {
     lastNonEmptySelection = { from, to };
@@ -279,7 +287,10 @@ function resolveSelectionRange(
   if (lastNonEmptySelection) {
     // 文档可能已变更，位置超界时放弃回退。
     const docSize = ed.state.doc.content.size;
-    if (lastNonEmptySelection.from <= lastNonEmptySelection.to && lastNonEmptySelection.to <= docSize) {
+    if (
+      lastNonEmptySelection.from <= lastNonEmptySelection.to &&
+      lastNonEmptySelection.to <= docSize
+    ) {
       return { ...lastNonEmptySelection };
     }
     lastNonEmptySelection = null;
@@ -311,9 +322,7 @@ function updateBubbleMenu(ed: TiptapEditor) {
 
   // 获取选区坐标（表格内用光标位置；文本选区用起止中点）
   const coords = ed.view.coordsAtPos(from);
-  const left = empty
-    ? coords.left
-    : (coords.left + ed.view.coordsAtPos(to).left) / 2;
+  const left = empty ? coords.left : (coords.left + ed.view.coordsAtPos(to).left) / 2;
   const top = coords.top;
 
   // 检测当前 marks
@@ -516,10 +525,7 @@ defineExpose({
       ed.chain().focus().insertContentAt({ from, to }, markdown).run();
     } else {
       const parsed = parseMarkdown(ed.schema, markdown);
-      ed.chain()
-        .focus()
-        .insertContentAt({ from, to }, parsed.content.toJSON())
-        .run();
+      ed.chain().focus().insertContentAt({ from, to }, parsed.content.toJSON()).run();
     }
 
     // 记忆范围已消费，清除以免影响后续操作。
