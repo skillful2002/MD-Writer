@@ -8,15 +8,43 @@ export function useEditorSearch(editor: Ref<TiptapEditor | null>) {
   const searchCurrentIndex = ref(0);
   // 标记「查找导航中」：期间由 find 设置的非空选区不应触发编辑器悬浮工具条（BubbleMenu）
   const isSearchNavigating = ref(false);
+  // 正则模式下的编译错误（如括号不闭合），供 UI 提示
+  const searchRegexError = ref(false);
 
   let searchQuery = '';
   let caseSensitive = false;
+  let useRegex = false;
   let currentMatches: SearchMatch[] = [];
 
   function findMatches(query: string): SearchMatch[] {
     if (!editor.value || !query) return [];
     const doc = editor.value.state.doc;
     const results: SearchMatch[] = [];
+
+    if (useRegex) {
+      // 正则模式：编译失败时置错误标记并清空结果，UI 显示「正则错误」
+      let regex: RegExp;
+      try {
+        regex = new RegExp(query, caseSensitive ? 'g' : 'gi');
+      } catch {
+        searchRegexError.value = true;
+        return [];
+      }
+      searchRegexError.value = false;
+
+      doc.descendants((node, pos) => {
+        if (!node.isText || !node.text) return;
+        regex.lastIndex = 0;
+        let m: RegExpExecArray | null;
+        while ((m = regex.exec(node.text)) !== null) {
+          results.push({ from: pos + m.index, to: pos + m.index + m[0].length });
+          // 零宽匹配推进 lastIndex，避免死循环
+          if (m[0].length === 0) regex.lastIndex++;
+        }
+      });
+      return results;
+    }
+
     const searchText = caseSensitive ? query : query.toLowerCase();
 
     doc.descendants((node, pos) => {
@@ -29,6 +57,15 @@ export function useEditorSearch(editor: Ref<TiptapEditor | null>) {
       }
     });
     return results;
+  }
+
+  /** 正则替换时展开 $1..$9 / $& / $$ 捕获组引用 */
+  function expandReplacement(replacement: string, match: RegExpExecArray | string[]): string {
+    return replacement.replace(/\$\$|\$(\d|&)/g, (token, group) => {
+      if (token === '$$') return '$';
+      if (group === '&') return match[0];
+      return match[Number(group)] ?? '';
+    });
   }
 
   // 把当前匹配位置推送给编辑器，渲染常驻高亮 decoration（失焦也可见）。
@@ -64,6 +101,11 @@ export function useEditorSearch(editor: Ref<TiptapEditor | null>) {
     onSearchQuery(searchQuery);
   }
 
+  function onSearchUseRegex(enabled: boolean) {
+    useRegex = enabled;
+    onSearchQuery(searchQuery);
+  }
+
   function onSearchNext() {
     if (searchMatchCount.value === 0) return;
     searchCurrentIndex.value =
@@ -80,6 +122,20 @@ export function useEditorSearch(editor: Ref<TiptapEditor | null>) {
     updateDecorations();
   }
 
+  /** 正则模式下把替换串按该匹配的捕获组展开；普通模式原样返回 */
+  function resolveReplacement(replacement: string, match: SearchMatch): string {
+    if (!useRegex) return replacement;
+    const doc = editor.value!.state.doc;
+    const matchedText = doc.textBetween(match.from, match.to, '\n');
+    let m: RegExpExecArray | null = null;
+    try {
+      m = new RegExp(searchQuery, caseSensitive ? 'g' : 'gi').exec(matchedText);
+    } catch {
+      m = null;
+    }
+    return expandReplacement(replacement, m ?? ['']);
+  }
+
   function onSearchReplace(replacement: string) {
     if (!editor.value || currentMatches.length === 0) return;
     const idx = searchCurrentIndex.value - 1;
@@ -93,7 +149,7 @@ export function useEditorSearch(editor: Ref<TiptapEditor | null>) {
       .chain()
       .setTextSelection(match)
       .deleteSelection()
-      .insertContent(replacement)
+      .insertContent(resolveReplacement(replacement, match))
       .run();
     isSearchNavigating.value = false;
 
@@ -109,10 +165,12 @@ export function useEditorSearch(editor: Ref<TiptapEditor | null>) {
   function onSearchReplaceAll(replacement: string) {
     if (!editor.value || currentMatches.length === 0) return;
     isSearchNavigating.value = true;
-    const matches = [...currentMatches].reverse();
     const chain = editor.value.chain();
-    for (const match of matches) {
-      chain.setTextSelection(match).deleteSelection().insertContent(replacement);
+    for (const match of [...currentMatches].reverse()) {
+      chain
+        .setTextSelection(match)
+        .deleteSelection()
+        .insertContent(resolveReplacement(replacement, match));
     }
     chain.run();
     isSearchNavigating.value = false;
@@ -131,6 +189,7 @@ export function useEditorSearch(editor: Ref<TiptapEditor | null>) {
     isSearchVisible.value = false;
     searchMatchCount.value = 0;
     searchCurrentIndex.value = 0;
+    searchRegexError.value = false;
     searchQuery = '';
     currentMatches = [];
     updateDecorations();
@@ -140,9 +199,11 @@ export function useEditorSearch(editor: Ref<TiptapEditor | null>) {
     isSearchVisible,
     searchMatchCount,
     searchCurrentIndex,
+    searchRegexError,
     isSearchNavigating,
     onSearchQuery,
     onSearchCaseSensitive,
+    onSearchUseRegex,
     onSearchNext,
     onSearchPrev,
     onSearchReplace,

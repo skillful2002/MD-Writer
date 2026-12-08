@@ -21,8 +21,10 @@
       :visible="isSearchVisible"
       :match-count="searchMatchCount"
       :current-index="searchCurrentIndex"
+      :regex-error="searchRegexError"
       @query="onSearchQuery"
       @case-sensitive="onSearchCaseSensitive"
+      @use-regex="onSearchUseRegex"
       @next="onSearchNext"
       @prev="onSearchPrev"
       @replace="onSearchReplace"
@@ -110,9 +112,11 @@ const {
   isSearchVisible,
   searchMatchCount,
   searchCurrentIndex,
+  searchRegexError,
   isSearchNavigating,
   onSearchQuery,
   onSearchCaseSensitive,
+  onSearchUseRegex,
   onSearchNext,
   onSearchPrev,
   onSearchReplace,
