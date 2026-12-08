@@ -1,12 +1,10 @@
 <template>
   <div
     v-show="visible"
-    class="search-bar fixed top-3 left-1/2 -translate-x-1/2 shadow-lg rounded-lg border p-3 z-50 w-[30rem] transition-colors"
-    style="
-      background-color: var(--bg-color);
-      color: var(--text-color);
-      border-color: var(--border-color);
-    "
+    class="search-bar fixed shadow-lg rounded-lg border p-3 z-50 w-[30rem] transition-colors cursor-move"
+    :class="barPos === null ? 'top-3 left-1/2 -translate-x-1/2' : ''"
+    :style="barStyle"
+    @mousedown="onBarMouseDown"
   >
     <!-- 搜索输入行 -->
     <div class="flex items-center gap-2">
@@ -171,6 +169,47 @@ const caseSensitive = ref(false);
 const useRegex = ref(false);
 const showReplace = ref(false);
 
+// ── 拖动定位 ──────────────────────────────────────────────
+// barPos 为 null 时使用默认样式（顶部居中）；拖动后记录左上角坐标
+const barPos = ref<{ x: number; y: number } | null>(null);
+let dragOffset = { dx: 0, dy: 0 };
+
+const barStyle = computed(() => {
+  const style: Record<string, string> = {
+    backgroundColor: 'var(--bg-color)',
+    color: 'var(--text-color)',
+    borderColor: 'var(--border-color)',
+  };
+  if (barPos.value) {
+    style.left = `${barPos.value.x}px`;
+    style.top = `${barPos.value.y}px`;
+  }
+  return style;
+});
+
+/** 面板按下：仅背景区域触发拖动（输入框/按钮/标签不拦截） */
+function onBarMouseDown(e: MouseEvent) {
+  const target = e.target as HTMLElement;
+  if (target.closest('input, button, label')) return;
+  const barEl = e.currentTarget as HTMLElement;
+  const rect = barEl.getBoundingClientRect();
+  dragOffset = { dx: e.clientX - rect.left, dy: e.clientY - rect.top };
+  e.preventDefault();
+
+  const onMove = (ev: MouseEvent) => {
+    barPos.value = {
+      x: Math.min(Math.max(0, ev.clientX - dragOffset.dx), window.innerWidth - rect.width),
+      y: Math.min(Math.max(0, ev.clientY - dragOffset.dy), window.innerHeight - rect.height),
+    };
+  };
+  const onUp = () => {
+    document.removeEventListener('mousemove', onMove);
+    document.removeEventListener('mouseup', onUp);
+  };
+  document.addEventListener('mousemove', onMove);
+  document.addEventListener('mouseup', onUp);
+}
+
 const matchText = computed(() => {
   if (props.regexError) return '正则错误';
   if (!query.value) return '0/0';
@@ -188,9 +227,10 @@ watch(
         searchInputRef.value?.focus();
       });
     } else {
-      // 关闭时清空
+      // 关闭时清空，并复位到默认位置
       query.value = '';
       replacement.value = '';
+      barPos.value = null;
     }
   },
 );
