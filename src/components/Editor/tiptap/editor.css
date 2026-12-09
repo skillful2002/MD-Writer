@@ -710,31 +710,38 @@ html.dark .tiptap-editor pre code {
 }
 
 /* ── 选中状态 ────────────────────────────────────────────────
- * 背景由 SelectionBackground 扩展以 inline decoration 重绘（.mk-selection-bg），
- * ::selection 置为透明避免双重着色（原生高亮绘制在 inline 背景之上，会完全盖住它）。
+ * 整行高亮由 SelectionBackground 插件绘制：
+ *  - inline decoration（.mk-selection-anchor）只作测量锚点，本身不画背景；
+ *  - 插件用锚点的 getClientRects() 量出每个选中行盒，生成 .mk-selection-row，
+ *    从该行选中内容起点一直铺到内容区右缘，相邻行盒首尾相接铺满整行。
  *
- * 为什么需要 decoration：WebKit 的 ::selection 背景只绘制字形内容区，多行选中时
- * 行距空隙露出编辑器底色呈「条纹」。
+ * 为什么不再用 inline 背景重绘：WebKit 的 ::selection 只画字形内容区，早先用
+ * inline 背景配垂直 padding + box-decoration-break:clone 补行距，背景会溢出到
+ * 相邻行盖住文字，并在选中内容后方留下断断续续的色条。改成独立 overlay 后
+ * 每行只有一个矩形、颜色统一，既不遮挡内容也没有条纹。
  *
- * 为什么底色必须不透明：inline 背景从内容区向外扩 padding，半行距 leading 位于
- * 内容区与行盒之间，有效外扩 = padding − 半行距，故 padding = 半行距 + 半块间距
- * （0.5em，覆盖 h1 的 1em 上边距等最大块间距）。而 box-decoration-break: clone 会让
- * 相邻片段（同一段内的相邻行盒、以及相邻两段）的 padding 相互重叠 —— 只要底色带
- * alpha，重叠处就会被叠加两次而变深，看起来就是「行间背景色与选中文字背景色不一致」。
- * 因此这里用 color-mix 调出与主题无关的**不透明**色，重叠处颜色完全相同。
+ * 为什么用半透明色：overlay 挂在 body 上、绘制在编辑器内容之上，半透明才能
+ * 透出文字；::selection 置透明，避免原生高亮与 overlay 在文字区双重着色。
  */
 .tiptap-editor ::selection {
-  background-color: transparent;
+  background: transparent;
   color: inherit;
 }
 
-.tiptap-editor .mk-selection-bg {
-  /* 旧内核兜底（Safari < 16.2 无 color-mix），正常走下一行 */
+.mk-selection-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 5;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.mk-selection-row {
+  position: fixed;
+  /* 旧内核兜底（Safari < 16.2 无 color-mix） */
   background-color: var(--primary-light);
-  background-color: color-mix(in srgb, var(--primary-color) 22%, var(--bg-color));
-  padding: calc((var(--mk-line-height, 1.75) - 1) * 0.5em + 0.5em) 0;
-  -webkit-box-decoration-break: clone;
-  box-decoration-break: clone;
+  background-color: color-mix(in srgb, var(--primary-color) 22%, transparent);
+  pointer-events: none;
 }
 
 /* ── 光标 ──────────────────────────────────────────────────── */

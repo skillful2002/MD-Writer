@@ -1,12 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { Schema } from '@tiptap/pm/model';
 import { EditorState, TextSelection } from '@tiptap/pm/state';
-import { buildSelectionDecorations } from '../selection-background';
+import {
+  SELECTION_ANCHOR_CLASS,
+  buildSelectionDecorations,
+} from '../selection-background';
 
 /**
- * 选中背景扩展单元测试：用最小 schema 验证 decoration 范围为「整块对齐」——
- * 选区相交的文本块（含 codeBlock、frontmatter）各生成一条覆盖整块文本的
- * inline decoration，确保 CSS 能以整行盒重绘选中背景。
+ * 选中背景扩展单元测试：用最小 schema 验证 decoration 范围精确覆盖选区相交的
+ * 文本块（含 codeBlock、frontmatter）。这些 inline decoration 只是「测量锚点」，
+ * 插件据此量出选中行盒并铺满整行（见 .mk-selection-row）。
  *
  * 文档坐标（doc: frontmatter | heading | p1 | codeBlock | p2）：
  *   frontmatter content 1..12   heading content 14..19
@@ -58,14 +61,14 @@ describe('selection background decorations', () => {
     expect(found.length).toBe(4); // heading + p1 + codeBlock + p2（不含 frontmatter）
     for (const d of found) {
       expect((d as unknown as { type: { attrs: { class: string } } }).type.attrs.class).toBe(
-        'mk-selection-bg',
+        SELECTION_ANCHOR_CLASS,
       );
     }
     const ranges = found.map((d) => `${d.from}-${d.to}`);
     expect(ranges).toEqual(['14-19', '21-41', '43-68', '70-87']);
   });
 
-  it('block-aligns a partial intra-paragraph selection to the whole line', () => {
+  it('keeps a partial intra-paragraph selection precise (overlay fills the line)', () => {
     const doc = buildDoc();
     const state = EditorState.create({
       doc,

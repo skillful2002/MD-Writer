@@ -1,17 +1,29 @@
 import { Extension } from '@tiptap/core';
 import { Plugin, PluginKey, type Selection, type Transaction } from '@tiptap/pm/state';
-import { Decoration, DecorationSet } from '@tiptap/pm/view';
+import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view';
 
 const selectionBackgroundKey = new PluginKey<DecorationSet>('selectionBackground');
 
+/** 选中锚点：只用于量出选中内容落在哪些行盒上，本身不绘制任何背景。 */
+export const SELECTION_ANCHOR_CLASS = 'mk-selection-anchor';
+const OVERLAY_CLASS = 'mk-selection-overlay';
+const ROW_CLASS = 'mk-selection-row';
+
 /**
  * 选中背景扩展：
- * WebKit（Tauri 在 macOS 上用的就是 WKWebView）的 ::selection 背景只绘制
- * 字形内容区，行距空隙会露出编辑器底色，多行选中时呈「条纹」。这里以 inline
- * decoration 重绘选区背景——inline 元素背景配合 padding 与
- * box-decoration-break:clone 可覆盖整个行盒（CSS 见 editor.css 的
- * .mk-selection-bg），行间背景与选中内容背景一致。
- * ::selection 的背景在 CSS 中被置为透明，避免与 decoration 双重着色。
+ *
+ * WebKit（Tauri 在 macOS 上用的就是 WKWebView）的 ::selection 背景只绘制字形
+ * 内容区，多行选中时行距空隙会露出编辑器底色。早期实现用 inline decoration 加
+ * 垂直 padding / box-decoration-break:clone 重绘选区，但那类 inline 背景会
+ * 溢出到相邻行、盖住文字，并在选中内容后方留下断断续续的色条。
+ *
+ * 现在改为两步：
+ * 1. inline decoration（.mk-selection-anchor）只做「测量锚点」，不画背景；
+ * 2. 插件用锚点的 getClientRects() 量出每个选中行盒，生成独立 overlay 矩形，
+ *    从该行选中内容起点一直铺到内容区右缘 —— 每行一条、颜色统一、铺满整行。
+ *
+ * overlay 用半透明主题色且 pointer-events:none，铺在文字之上也不会遮挡内容；
+ * ::selection 保持透明，避免原生高亮与 overlay 双重着色。
  */
 export function buildSelectionDecorations(
   doc: import('@tiptap/pm/model').Node,
@@ -30,17 +42,190 @@ export function buildSelectionDecorations(
     const start = Math.max(from, pos + 1);
     const end = Math.min(to, pos + node.nodeSize - 1);
     if (start < end) {
-      decorations.push(Decoration.inline(start, end, { class: 'mk-selection-bg' }));
+      decorations.push(Decoration.inline(start, end, { class: SELECTION_ANCHOR_CLASS }));
     }
     return true;
   });
   return DecorationSet.create(doc, decorations);
 }
 
+interface RowRect {
+  top: number;
+  bottom: number;
+  left: number;
+  right: number;
+}
+
+interface OverlayHandle {
+  view: EditorView;
+  root: HTMLDivElement;
+  raf: number | null;
+  resizeObserver: ResizeObserver | null;
+  classObserver: MutationObserver | null;
+  cleanupListeners: (() => void) | null;
+}
+
+/** 找到编辑器的滚动容器，用来把 fixed 高亮条裁剪到可视区内。 */
+function findScroller(dom: HTMLElement): HTMLElement | null {
+  let el: HTMLElement | null = dom.parentElement;
+  while (el && el !== document.body) {
+    const overflowY = getComputedStyle(el).overflowY;
+    if (overflowY === 'auto' || overflowY === 'scroll') return el;
+    el = el.parentElement;
+  }
+  return null;
+}
+
+/**
+ * 量出每个「选中行盒」并向右铺满到内容区右缘。
+ * 返回值是视口坐标，可直接用于 fixed 定位。
+ */
+function measureRows(view: EditorView): RowRect[] {
+  const dom = view.dom;
+  const anchors = dom.querySelectorAll<HTMLElement>(`.${SELECTION_ANCHOR_CLASS}`);
+  if (!anchors.length) return [];
+
+  const domRect = dom.getBoundingClientRect();
+  const domStyle = getComputedStyle(dom);
+  const contentRight = domRect.right - (parseFloat(domStyle.paddingRight) || 0);
+
+  // 同一视觉行可能被多个 mark（粗体、行内代码…）拆成多个锚点 span，
+  // 先收集全部行盒矩形，按 top 排序后归并，避免同色矩形重叠导致颜色叠加变深。
+  const rects: RowRect[] = [];
+  anchors.forEach((el) => {
+    Array.from(el.getClientRects()).forEach((r) => {
+      if (r.height > 0) {
+        rects.push({ top: r.top, bottom: r.bottom, left: r.left, right: r.right });
+      }
+    });
+  });
+  if (!rects.length) return [];
+  rects.sort((a, b) => a.top - b.top || a.left - b.left);
+
+  const lines: RowRect[] = [];
+  for (const r of rects) {
+    const last = lines[lines.length - 1];
+    // 同一行内不同 mark（上标、行内代码、公式…）字号不同，行盒 top 会差几像素，
+    // 所以阈值取「已有行高度的一半」而不是固定 2px；相邻视觉行的 top 间距
+    // 等于完整行高，不会误并。
+    const sameLineThreshold = last ? Math.max(2, (last.bottom - last.top) * 0.5) : 0;
+    if (last && r.top <= last.top + sameLineThreshold) {
+      last.left = Math.min(last.left, r.left);
+      last.right = Math.max(last.right, r.right);
+      last.bottom = Math.max(last.bottom, r.bottom);
+    } else {
+      lines.push({ ...r });
+    }
+  }
+
+  // 相邻行盒之间常有 1~3px 的行距缝隙，让它们首尾相接，整片高亮才不会
+  // 出现「横条纹」。段落间距（通常 > 8px）保持断开，不强行连成一片。
+  for (let i = 0; i < lines.length - 1; i += 1) {
+    const gap = lines[i + 1].top - lines[i].bottom;
+    if (gap > 0 && gap < 8) lines[i].bottom = lines[i + 1].top;
+  }
+
+  const scroller = findScroller(dom);
+  const clip = scroller
+    ? (() => {
+        const r = scroller.getBoundingClientRect();
+        return {
+          top: r.top + scroller.clientTop,
+          bottom: r.top + scroller.clientTop + scroller.clientHeight,
+          left: r.left + scroller.clientLeft,
+          right: r.left + scroller.clientLeft + scroller.clientWidth,
+        };
+      })()
+    : { top: 0, bottom: window.innerHeight, left: 0, right: window.innerWidth };
+
+  return lines
+    .map((r) => {
+      const top = Math.max(r.top, clip.top);
+      const bottom = Math.min(r.bottom, clip.bottom);
+      // 选中内容起点（代码块横向滚动后可能已滚出可视区，此时从可视区左缘起）
+      const left = Math.max(Math.min(r.left, clip.right), clip.left);
+      // 右侧一律铺到内容区右缘；长行也至少覆盖到文字末尾，最后裁到滚动容器
+      // 可视区，避免 fixed 元素浮到工具栏/侧边栏上。
+      const right = Math.min(Math.max(contentRight, r.right, left), clip.right);
+      return { top, bottom, left, right };
+    })
+    .filter((r) => r.right > r.left + 1 && r.bottom > r.top + 1);
+}
+
+function renderOverlay(handle: OverlayHandle): void {
+  handle.raf = null;
+  const { root, view } = handle;
+  root.replaceChildren();
+  if (view.state.selection.empty || !view.dom.isConnected) return;
+
+  for (const r of measureRows(view)) {
+    const row = document.createElement('div');
+    row.className = ROW_CLASS;
+    row.style.top = `${r.top}px`;
+    row.style.left = `${r.left}px`;
+    row.style.width = `${r.right - r.left}px`;
+    row.style.height = `${r.bottom - r.top}px`;
+    root.appendChild(row);
+  }
+}
+
+function scheduleRender(handle: OverlayHandle): void {
+  if (handle.raf !== null) return;
+  handle.raf = requestAnimationFrame(() => renderOverlay(handle));
+}
+
+function createOverlay(view: EditorView): OverlayHandle {
+  const root = document.createElement('div');
+  root.className = OVERLAY_CLASS;
+  document.body.appendChild(root);
+
+  const handle: OverlayHandle = {
+    view,
+    root,
+    raf: null,
+    resizeObserver: null,
+    classObserver: null,
+    cleanupListeners: null,
+  };
+
+  // 滚动会改变行盒的视口坐标；窗口尺寸、内容高度、阅读模式切换都会让文本
+  // 重排，这些都需要重新量一次。全部走 rAF 合并，避免拖动选区时反复布局。
+  const onLayoutChange = () => scheduleRender(handle);
+  window.addEventListener('scroll', onLayoutChange, { capture: true, passive: true });
+  window.addEventListener('resize', onLayoutChange, { passive: true });
+  handle.resizeObserver = new ResizeObserver(onLayoutChange);
+  handle.resizeObserver.observe(view.dom);
+  handle.classObserver = new MutationObserver(() => {
+    // 阅读模式收窄内容区后布局要等一帧才稳定
+    requestAnimationFrame(() => requestAnimationFrame(onLayoutChange));
+  });
+  handle.classObserver.observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ['class'],
+  });
+  handle.cleanupListeners = () => {
+    window.removeEventListener('scroll', onLayoutChange, { capture: true });
+    window.removeEventListener('resize', onLayoutChange);
+  };
+
+  return handle;
+}
+
+function destroyOverlay(handle: OverlayHandle): void {
+  if (handle.raf !== null) cancelAnimationFrame(handle.raf);
+  handle.raf = null;
+  handle.cleanupListeners?.();
+  handle.resizeObserver?.disconnect();
+  handle.classObserver?.disconnect();
+  handle.root.remove();
+}
+
 export const SelectionBackground = Extension.create({
   name: 'selectionBackground',
 
   addProseMirrorPlugins() {
+    let overlay: OverlayHandle | null = null;
+
     return [
       new Plugin<DecorationSet>({
         key: selectionBackgroundKey,
@@ -50,6 +235,24 @@ export const SelectionBackground = Extension.create({
             if (!tr.selectionSet && !tr.docChanged) return old;
             return buildSelectionDecorations(tr.doc, tr.selection);
           },
+        },
+        view(editorView: EditorView) {
+          overlay = createOverlay(editorView);
+          scheduleRender(overlay);
+          return {
+            update(view, prevState) {
+              if (!overlay) return;
+              overlay.view = view;
+              if (view.state.selection.eq(prevState.selection) && view.state.doc.eq(prevState.doc)) {
+                return;
+              }
+              scheduleRender(overlay);
+            },
+            destroy() {
+              if (overlay) destroyOverlay(overlay);
+              overlay = null;
+            },
+          };
         },
         props: {
           decorations(state) {
