@@ -177,11 +177,7 @@ function applyInitialCursor() {
         @select="emitCursor"
       ></textarea>
 
-      <div
-        v-if="settingsStore.settings.lineFocus"
-        ref="mirrorRef"
-        class="source-line-highlight-layer"
-      >
+      <div ref="mirrorRef" class="source-line-highlight-layer">
         <div
           v-for="(_, index) in sourceLines"
           :key="index"
@@ -210,10 +206,17 @@ function applyInitialCursor() {
 
 .source-line-highlight-layer .source-line {
   line-height: 1.75rem;
+  /* 空 div 仅有 line-height 不会产生高度，必须显式给出行高 */
+  height: 1.75rem;
 }
 
 .source-line-highlight-layer .source-current-line {
   background-color: rgba(99, 102, 241, 0.07);
   border-radius: 6px;
+}
+
+/* 深色模式下高亮提亮，保证在深色背景上的辨识度 */
+html.dark .source-line-highlight-layer .source-current-line {
+  background-color: rgba(129, 140, 248, 0.24);
 }
 </style>

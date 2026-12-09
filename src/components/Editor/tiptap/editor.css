@@ -474,13 +474,19 @@ html.dark .tiptap-editor mark {
 }
 
 /* 代码块内当前行高亮条（绝对定位，随光标行移动） */
-.tiptap-editor .mk-code-line-highlight {
-  position: absolute;
-  left: 0;
-  right: 0;
+/* 代码块内当前行高亮条：fixed 定位挂在 body 上，坐标由 line-focus.ts 计算。
+   放在 body 而非 pre 里，是为了避开 ProseMirror 对 pre 子节点的同步清理；
+   不用 absolute 是因为滚动容器 position: static，会导致定位基准错乱。 */
+.mk-code-line-highlight {
+  position: fixed;
   background-color: rgba(99, 102, 241, 0.07);
   border-radius: 4px;
   pointer-events: none;
+}
+
+/* 深色模式下高亮提亮 */
+html.dark .mk-code-line-highlight {
+  background-color: rgba(129, 140, 248, 0.24);
 }
 
 .tiptap-editor pre code {
@@ -703,9 +709,32 @@ html.dark .tiptap-editor pre code {
   height: 0;
 }
 
-/* ── 选中状态 ──────────────────────────────────────────────── */
+/* ── 选中状态 ────────────────────────────────────────────────
+ * 背景由 SelectionBackground 扩展以 inline decoration 重绘（.mk-selection-bg），
+ * ::selection 置为透明避免双重着色（原生高亮绘制在 inline 背景之上，会完全盖住它）。
+ *
+ * 为什么需要 decoration：WebKit 的 ::selection 背景只绘制字形内容区，多行选中时
+ * 行距空隙露出编辑器底色呈「条纹」。
+ *
+ * 为什么底色必须不透明：inline 背景从内容区向外扩 padding，半行距 leading 位于
+ * 内容区与行盒之间，有效外扩 = padding − 半行距，故 padding = 半行距 + 半块间距
+ * （0.5em，覆盖 h1 的 1em 上边距等最大块间距）。而 box-decoration-break: clone 会让
+ * 相邻片段（同一段内的相邻行盒、以及相邻两段）的 padding 相互重叠 —— 只要底色带
+ * alpha，重叠处就会被叠加两次而变深，看起来就是「行间背景色与选中文字背景色不一致」。
+ * 因此这里用 color-mix 调出与主题无关的**不透明**色，重叠处颜色完全相同。
+ */
 .tiptap-editor ::selection {
-  background-color: rgba(99, 102, 241, 0.2);
+  background-color: transparent;
+  color: inherit;
+}
+
+.tiptap-editor .mk-selection-bg {
+  /* 旧内核兜底（Safari < 16.2 无 color-mix），正常走下一行 */
+  background-color: var(--primary-light);
+  background-color: color-mix(in srgb, var(--primary-color) 22%, var(--bg-color));
+  padding: calc((var(--mk-line-height, 1.75) - 1) * 0.5em + 0.5em) 0;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
 }
 
 /* ── 光标 ──────────────────────────────────────────────────── */

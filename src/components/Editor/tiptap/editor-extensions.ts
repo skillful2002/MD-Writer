@@ -33,6 +33,7 @@ import {
 } from './extensions/slash-commands';
 import { DragHandle } from './extensions/drag-handle';
 import { SearchHighlight } from './extensions/search-highlight';
+import { SelectionBackground } from './extensions/selection-background';
 import { SourceLineNumbers } from './extensions/source-line-numbers';
 import { LineFocus } from './extensions/line-focus';
 
@@ -142,6 +143,7 @@ export function createEditorExtensions(options: EditorExtensionOptions) {
     }),
     DragHandle,
     SearchHighlight,
+    SelectionBackground,
     SourceLineNumbers,
     LineFocus.configure({
       isEnabled: options.lineFocus ? () => options.lineFocus!() : () => true,
