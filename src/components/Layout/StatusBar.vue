@@ -10,10 +10,6 @@
       <div v-if="selectionText" class="text-blue-500 font-medium">
         已选中 {{ selectionText.length }} 字
       </div>
-      <div v-if="aiTokensLabel" class="flex items-center space-x-1" title="今日 AI token 用量（本地统计）">
-        <span>✨</span>
-        <span>{{ aiTokensLabel }}</span>
-      </div>
     </div>
 
     <div class="flex items-center space-x-4">
@@ -39,6 +35,10 @@
           <span>{{ fileStore.currentFile.isDirty ? '未保存' : '已保存' }}</span>
         </div>
       </template>
+      <div v-if="aiTokensLabel" class="flex items-center space-x-1" title="今日 AI token 用量（本地统计）">
+        <span>✨</span>
+        <span>{{ aiTokensLabel }}</span>
+      </div>
     </div>
   </div>
 </template>
