@@ -47,6 +47,7 @@ export const TAURI_COMMANDS = {
   unwatchWorkspace: 'unwatch_workspace',
   watchWorkspace: 'watch_workspace',
   listSystemFonts: 'list_system_fonts',
+  checkUpdate: 'check_update',
 } as const;
 
 export type TauriCommandName = (typeof TAURI_COMMANDS)[keyof typeof TAURI_COMMANDS];

@@ -62,6 +62,24 @@
 
     <!-- 右：面板切换按钮 + 窗口控制按钮（窗口按钮仅 Win/Linux，Mac 用系统红绿灯） -->
     <div class="flex items-center h-full ml-auto" data-tauri-no-drag>
+      <button
+        v-if="hasUpdate"
+        class="update-indicator"
+        type="button"
+        :title="`发现新版本 v${updateInfo?.latestVersion}，点击查看`"
+        @click="$emit('open-about')"
+      >
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            stroke-width="2"
+            d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M12 4v10m0 0l-3-3m3 3l3-3"
+          />
+        </svg>
+        <span class="update-indicator-dot"></span>
+      </button>
+
       <PanelToggleButtons
         :is-sidebar-open="isSidebarOpen"
         :is-outline-open="isOutlineOpen"
@@ -119,11 +137,13 @@ import { useSettingsStore } from '../../stores/settings';
 import { emitMenuEvent, emitWindowCloseRequested } from '../../services/tauri/events';
 import { minimizeCurrentWindow, toggleCurrentWindowMaximize } from '../../services/tauri/window';
 import { isMac } from '../../utils/platform';
+import { useUpdateChecker } from '../../composables/useUpdateChecker';
 import PanelToggleButtons from './PanelToggleButtons.vue';
 
 const activeMenu = ref<string | null>(null);
 const isMenuOpen = ref(false);
 const settingsStore = useSettingsStore();
+const { hasUpdate, info: updateInfo } = useUpdateChecker();
 
 defineProps<{
   isSidebarOpen: boolean;
@@ -137,6 +157,7 @@ defineEmits<{
   (e: 'toggle-outline'): void;
   (e: 'toggle-source'): void;
   (e: 'toggle-focus'): void;
+  (e: 'open-about'): void;
 }>();
 
 onMounted(() => {
@@ -227,5 +248,24 @@ const menus = computed<Menu[]>(() =>
 
 .control-btn {
   @apply w-11 h-full flex items-center justify-center transition-colors duration-150 text-zinc-600;
+}
+
+.update-indicator {
+  @apply relative w-9 h-full flex items-center justify-center transition-colors duration-150;
+  color: var(--primary-color);
+}
+
+.update-indicator:hover {
+  background-color: var(--hover-bg);
+}
+
+.update-indicator-dot {
+  position: absolute;
+  top: 6px;
+  right: 7px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background-color: #ef4444;
 }
 </style>

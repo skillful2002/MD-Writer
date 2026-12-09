@@ -359,6 +359,7 @@ pub fn run() {
             reveal_in_finder,
             set_window_background_color,
             list_system_fonts,
+            check_update,
             read_app_settings_command,
             write_app_settings_command,
             read_app_history_command,

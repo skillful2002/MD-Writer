@@ -1,8 +1,10 @@
 <script setup lang="ts">
+import { watch } from 'vue';
 import pkg from '../../package.json';
 import { openUrl } from '../services/tauri/opener';
+import { useUpdateChecker } from '../composables/useUpdateChecker';
 
-defineProps<{
+const props = defineProps<{
   visible: boolean;
 }>();
 
@@ -11,6 +13,42 @@ const emit = defineEmits<{
 }>();
 
 const appVersion = pkg.version;
+
+const {
+  info,
+  isChecking,
+  error,
+  hasUpdate,
+  hasChecked,
+  autoCheckEnabled,
+  check: checkForUpdate,
+  ignoreCurrentVersion,
+  openReleasePage,
+  setAutoCheckEnabled,
+} = useUpdateChecker();
+
+// 打开关于对话框时触发一次检查（非强制：24 小时内已检查则复用缓存，不发请求）。
+watch(
+  () => props.visible,
+  (visible) => {
+    if (visible) {
+      void checkForUpdate();
+    }
+  },
+);
+
+function onCheckUpdate() {
+  void checkForUpdate(true);
+}
+
+function openRelease() {
+  void openReleasePage();
+}
+
+function toggleAutoCheck(event: Event) {
+  const target = event.target as HTMLInputElement | null;
+  setAutoCheckEnabled(Boolean(target?.checked));
+}
 
 const repositories = [
   { label: 'GitHub', url: 'https://github.com/skillful2002/MD-Writer' },
@@ -66,11 +104,42 @@ function openRepo(url: string) {
           <div class="modal-body">
             <div class="app-brand">
               <div class="app-name">MD Writer AI</div>
-              <div class="app-version">v{{ appVersion }}</div>
+              <div class="app-version">v{{ info?.currentVersion || appVersion }}</div>
+              <button
+                class="version-check-btn"
+                type="button"
+                :disabled="isChecking"
+                @click="onCheckUpdate"
+              >
+                {{ isChecking ? '检查中…' : '检查更新' }}
+              </button>
             </div>
             <p class="app-tagline">
               一款高性能、自研内核的 Markdown 编辑器，集成 AI 助手，支持 AI 对话、智能写作、代码补全与多模型接入，让写作与思考一气呵成。
             </p>
+
+            <div v-if="hasUpdate" class="update-card">
+              <div class="update-card-head">
+                <span class="update-badge">发现新版本</span>
+                <span class="update-version">v{{ info?.latestVersion }}</span>
+                <span v-if="info?.isPrerelease" class="update-prerelease">预览版</span>
+              </div>
+              <p v-if="info?.releaseName" class="update-name">{{ info.releaseName }}</p>
+              <pre v-if="info?.releaseNotes" class="update-notes">{{ info.releaseNotes }}</pre>
+              <div class="update-actions">
+                <button class="update-download" type="button" @click="openRelease">前往下载</button>
+                <button class="update-ignore" type="button" @click="ignoreCurrentVersion">
+                  忽略此版本
+                </button>
+              </div>
+            </div>
+            <div v-else-if="error" class="update-hint update-hint-error">
+              <span>{{ error }}</span>
+              <button class="update-retry" type="button" @click="onCheckUpdate">重试</button>
+            </div>
+            <div v-else-if="hasChecked && !isChecking" class="update-hint">
+              当前已是最新版本
+            </div>
 
             <div class="section-title">开源仓库</div>
             <div class="repo-list">
@@ -81,6 +150,11 @@ function openRepo(url: string) {
                 </button>
               </div>
             </div>
+
+            <label class="auto-check-row">
+              <input type="checkbox" :checked="autoCheckEnabled" @change="toggleAutoCheck" />
+              <span>启动时自动检查更新</span>
+            </label>
 
             <div class="app-copyright">© 2026 newxin.tech</div>
           </div>
@@ -175,6 +249,164 @@ function openRepo(url: string) {
   font-size: 13px;
   color: var(--muted-color);
   font-family: var(--font-mono);
+}
+
+.version-check-btn {
+  margin-left: auto;
+  padding: 3px 12px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--primary-color);
+  background-color: transparent;
+  border: 1px solid var(--border-color);
+  border-radius: 999px;
+  cursor: pointer;
+  transition:
+    background-color 0.15s,
+    border-color 0.15s;
+}
+
+.version-check-btn:hover:not(:disabled) {
+  background-color: var(--hover-bg);
+  border-color: var(--primary-color);
+}
+
+.version-check-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.update-card {
+  margin-top: 16px;
+  padding: 14px 16px;
+  border: 1px solid rgba(99, 102, 241, 0.35);
+  border-radius: var(--radius-md);
+  background-color: rgba(99, 102, 241, 0.08);
+}
+
+.update-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.update-badge {
+  padding: 2px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #fff;
+  background-color: var(--primary-color);
+  border-radius: 999px;
+}
+
+.update-version {
+  font-size: 15px;
+  font-weight: 600;
+  font-family: var(--font-mono);
+  color: var(--text-color);
+}
+
+.update-prerelease {
+  padding: 1px 6px;
+  font-size: 11px;
+  color: var(--muted-color);
+  border: 1px solid var(--border-color);
+  border-radius: 999px;
+}
+
+.update-name {
+  margin: 8px 0 0;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.update-notes {
+  margin: 8px 0 0;
+  max-height: 160px;
+  overflow-y: auto;
+  padding: 10px 12px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+  background-color: var(--bg-secondary);
+  border-radius: var(--radius-sm);
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: inherit;
+}
+
+.update-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.update-download {
+  padding: 6px 18px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--btn-primary-text);
+  background-color: var(--btn-primary-bg);
+  border: none;
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  transition: background-color 0.15s;
+}
+
+.update-download:hover {
+  background-color: var(--btn-primary-hover);
+}
+
+.update-ignore {
+  padding: 6px 16px;
+  font-size: 13px;
+  color: var(--muted-color);
+  background-color: transparent;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  transition: background-color 0.15s;
+}
+
+.update-ignore:hover {
+  background-color: var(--hover-bg);
+}
+
+.update-hint {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  font-size: 12px;
+  color: var(--muted-color);
+}
+
+.update-hint-error {
+  color: #ef4444;
+}
+
+.update-retry {
+  padding: 0;
+  font-size: 12px;
+  color: var(--primary-color);
+  background: none;
+  border: none;
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+.auto-check-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 18px;
+  font-size: 12px;
+  color: var(--muted-color);
+  cursor: pointer;
+}
+
+.auto-check-row input {
+  cursor: pointer;
 }
 
 .app-tagline {

@@ -27,6 +27,7 @@ import SettingsModal from './components/Settings/SettingsModal.vue';
 import SidebarOutlinePanel from './components/Editor/SidebarOutlinePanel.vue';
 import { useFileStore } from './stores/file';
 import { useAiUsageBadge } from './composables/useAiUsage';
+import { useUpdateChecker } from './composables/useUpdateChecker';
 import { useAiConfigStore } from './stores/aiConfig';
 import { useSettingsStore } from './stores/settings';
 import { useRecentFoldersStore } from './stores/recentFolders';
@@ -304,6 +305,9 @@ function showAbout() {
   isAboutModalOpen.value = true;
 }
 
+// 版本更新：启动后延迟静默检查一次，结果通过状态栏 / 标题栏 / 关于对话框呈现。
+const { startAutoCheck: startUpdateCheck } = useUpdateChecker();
+
 const { executeCommand } = useCommandDispatcher({
   editorRef,
   activeViewMode,
@@ -383,6 +387,7 @@ useMenuEvents(async (commandId) => {
 });
 
 onMounted(async () => {
+  startUpdateCheck();
   await settingsStore.init();
   // 容器此时已完成首次布局，按真实宽度再收紧一次面板宽度
   refreshLimits();
@@ -416,6 +421,7 @@ onUnmounted(() => {
       @toggle-outline="toggleOutline"
       @toggle-source="onToggleSource"
       @toggle-focus="settingsStore.toggleFocusMode()"
+      @open-about="showAbout"
     />
 
     <div ref="panelContainerRef" class="flex-1 flex overflow-hidden">
@@ -543,6 +549,7 @@ onUnmounted(() => {
         :image-paste-warning="imagePasteWarning"
         :external-file-warning="externalFileWarning"
         :ai-today-tokens="aiTodayTokens"
+        @open-about="showAbout"
       />
     </div>
 

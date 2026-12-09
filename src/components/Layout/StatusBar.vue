@@ -39,6 +39,16 @@
         <span>✨</span>
         <span>{{ aiTokensLabel }}</span>
       </div>
+      <button
+        v-if="hasUpdate"
+        type="button"
+        class="update-badge"
+        :title="`发现新版本 v${updateInfo?.latestVersion}，点击查看详情`"
+        @click="emit('open-about')"
+      >
+        <span class="update-dot"></span>
+        <span>新版本 v{{ updateInfo?.latestVersion }}</span>
+      </button>
     </div>
   </div>
 </template>
@@ -46,6 +56,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useFileStore } from '../../stores/file';
+import { useUpdateChecker } from '../../composables/useUpdateChecker';
 import type { AutoSaveStatus } from '../../composables/useDocumentSession';
 
 const props = defineProps<{
@@ -58,7 +69,12 @@ const props = defineProps<{
   aiTodayTokens?: number;
 }>();
 
+const emit = defineEmits<{
+  (e: 'open-about'): void;
+}>();
+
 const fileStore = useFileStore();
+const { hasUpdate, info: updateInfo } = useUpdateChecker();
 
 const readingTime = computed(() => {
   return Math.max(1, Math.ceil(props.wordCount / 400));
@@ -76,3 +92,45 @@ const aiTokensLabel = computed(() => {
   return `AI ${value} tokens`;
 });
 </script>
+
+<style scoped>
+.update-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 16px;
+  padding: 0 8px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--primary-color);
+  background-color: rgba(99, 102, 241, 0.12);
+  border: none;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background-color 0.15s;
+}
+
+.update-badge:hover {
+  background-color: rgba(99, 102, 241, 0.22);
+}
+
+.update-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background-color: #ef4444;
+  animation: update-pulse 1.8s ease-out infinite;
+}
+
+@keyframes update-pulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.5);
+  }
+  70% {
+    box-shadow: 0 0 0 4px rgba(239, 68, 68, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(239, 68, 68, 0);
+  }
+}
+</style>
