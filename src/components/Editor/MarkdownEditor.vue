@@ -62,6 +62,8 @@ import { handleEditorImageDrop, isEditorImageDragOver } from './tiptap/editor-im
 import { handleEditorImagePaste, isPastedImage } from './tiptap/editor-image-paste';
 import { useEditorAppearance } from './tiptap/useEditorAppearance';
 import { useEditorSearch } from './tiptap/useEditorSearch';
+import { applySpellcheck, resolveSpellcheckAttribute } from './tiptap/editor-spellcheck';
+import { handleEditorLinkClick } from './tiptap/editor-link-click';
 import { useSettingsStore } from '../../stores/settings';
 import { writeText } from '../../services/tauri/clipboard';
 import BubbleMenuComponent from './views/BubbleMenu.vue';
@@ -102,6 +104,15 @@ watch(
   () => settingsStore.settings.lineFocus,
   () => {
     if (editor.value) refreshLineFocus(editor.value.view);
+  },
+);
+
+// 拼写检查开关变化时同样无需重建编辑器：`attributes` 只在创建时写入一次，
+// 后续切换必须直接改 view.dom，否则要重开文档才生效。
+watch(
+  () => settingsStore.settings.spellCheck,
+  (enabled) => {
+    applySpellcheck(editor.value?.view.dom, enabled);
   },
 );
 
@@ -200,12 +211,16 @@ function createEditor(content: string) {
     editorProps: {
       attributes: {
         class: 'tiptap-editor',
+        // 拼写检查设置此前只存在于设置面板，从未下发到编辑区，开关实际无效。
+        spellcheck: resolveSpellcheckAttribute(settingsStore.settings.spellCheck),
       },
       handlePaste: (view, event) => {
         if (!isPastedImage(event)) return false;
         void handleEditorImagePaste(view, event);
         return true;
       },
+      // 编辑器内链接：⌘/Ctrl+单击交给系统浏览器；普通单击仍用于定位光标。
+      handleClick: (_view, _pos, event) => handleEditorLinkClick(event),
     },
     onUpdate: ({ editor: ed }) => {
       debouncedUpdate(ed as unknown as TiptapEditor);

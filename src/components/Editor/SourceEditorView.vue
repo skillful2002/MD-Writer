@@ -168,6 +168,7 @@ function applyInitialCursor() {
           background-color: var(--bg-color);
         "
         :value="content"
+        :spellcheck="settingsStore.settings.spellCheck"
         placeholder="在此输入 Markdown 源码..."
         @input="handleInput"
         @keydown="handleTabKeydown"
