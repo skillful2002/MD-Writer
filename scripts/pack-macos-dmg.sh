@@ -3,7 +3,9 @@
 #
 # 用途: 在本机(Apple Silicon)上打包 MD Writer 的 dmg 安装包, 支持两种架构:
 #   bash scripts/pack-macos-dmg.sh                                  # Apple Silicon (默认)
-#   MD_ED_MAC_ARCH=x86_64-apple-darwin bash scripts/pack-macos-dmg.sh  # Intel (交叉编译)
+#   bash scripts/pack-macos-dmg.sh x86_64-apple-darwin              # Intel (交叉编译)
+#   MD_ED_MAC_ARCH=x86_64-apple-darwin bash scripts/pack-macos-dmg.sh  # 等价, 环境变量兼容旧用法
+# 位置参数优先于环境变量; 也接受 aarch64 / x86_64 / x64 / intel 简写。
 #
 # 对应 npm 脚本: npm run pack:mac / npm run pack:mac:intel
 #
@@ -20,7 +22,23 @@ cd "$(dirname "$0")/.." || exit 1
 ROOT="$(pwd)"
 
 # ---- 变量区 (对齐 build-win.bat 的 SET) ----
-MAC_ARCH="${MD_ED_MAC_ARCH:-aarch64-apple-darwin}"                # 对应 bat 的 TAURI_TARGET
+# 位置参数 > 环境变量 > 默认值。此前只认环境变量, 传位置参数会被静默忽略并打出 arm64 包。
+RAW_ARCH="${1:-${MD_ED_MAC_ARCH:-aarch64-apple-darwin}}"
+case "$RAW_ARCH" in
+  aarch64|aarch64-apple-darwin|arm64)        MAC_ARCH="aarch64-apple-darwin" ;;
+  x86_64|x86_64-apple-darwin|x64|intel)      MAC_ARCH="x86_64-apple-darwin" ;;
+  *)
+    echo "[ERROR] unknown target '$RAW_ARCH'. Use aarch64-apple-darwin or x86_64-apple-darwin."
+    exit 1
+    ;;
+esac
+if [ -n "${1:-}" ]; then
+  echo "       target from CLI argument: $1"
+elif [ -n "${MD_ED_MAC_ARCH:-}" ]; then
+  echo "       target from MD_ED_MAC_ARCH: $MD_ED_MAC_ARCH"
+else
+  echo "       target from default: $MAC_ARCH"
+fi
 VERSION="$(node -p "require('./package.json').version")"
 PRODUCT_NAME="$(node -p "require('./src-tauri/tauri.conf.json').productName")"
 # 注意: 显式传 --target 时产物落在 target/<triple>/release/bundle, 不是 target/release/bundle
