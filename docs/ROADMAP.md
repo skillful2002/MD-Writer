@@ -1,12 +1,12 @@
 # MD Writer Roadmap
 
-更新时间：2026-12-01
+更新时间：2026-12-10（对应版本 v2.1.0）
 
 ## 项目定位
 
 MD Writer 是一款跨平台 Markdown 编辑器，目标是用桌面原生边界和结构化编辑器内核，提供稳定、快速、可扩展的本地优先写作体验。
 
-## 当前阶段
+## 已完成阶段
 
 ### P0：架构基线重建 ✅
 
@@ -42,8 +42,6 @@ MD Writer 是一款跨平台 Markdown 编辑器，目标是用桌面原生边界
 - [x] 多窗口状态持久化
 - [x] 目录树过滤规则固定在 Rust
 
-## 进行中
-
 ### P5：AI 能力集成 ✅（2026-11-30 完成）
 
 - [x] 多模型 Provider 配置（8 预设，本地 Ollama + OpenAI-compatible 远程）
@@ -57,17 +55,82 @@ MD Writer 是一款跨平台 Markdown 编辑器，目标是用桌面原生边界
 - [x] 选区悬浮菜单「AI 解析」下拉（复用理解选区/改写/翻译）；
       新增 `global.enabled` AI 总开关，未启用或未配置模型时 AI 入口禁用
 
-### P4：产品完善
+### P5.5：编辑手感（v2.1.0 补齐）✅
 
-- [ ] 快捷键自定义体验继续增强
-- [ ] 导出能力增强（Word / 模板化导出）
-- [ ] 流程图或可视块级编辑能力
-- [ ] 更完整的工作区行为测试与 Rust 单元测试
-- [ ] 更细粒度的 capability 收敛与原生能力审计
+- [x] 查找替换增强：正则模式、大小写敏感、结果计数、上一个/下一个、面板可拖动定位
+- [x] 阅读模式三档宽度（窄 60vw / 中 75vw / 宽 95vw）与当前行聚焦
+- [x] 代码块行号显示与一键复制
+- [x] Tab 键缩进语义修复
+- [x] 选区悬浮菜单剪切 / 复制
+- [x] 选区整行背景高亮、代码块当前行高亮（fixed 定位，跟随滚动）
+- [x] 状态栏：行/列、选区字数、总字数、预计阅读时长、保存状态、AI token、新版本徽标
+- [x] 更新检查（GitHub / Gitee 版本比对，24h 间隔，可忽略版本、可关闭自动检查）
 
-## 长期方向
+## 进行中
 
-- 更强的插件化或扩展点设计
-- 更丰富的导出模板和主题体系
-- 更稳定的多窗口协同体验
-- 更完整的文档资源管理能力
+### P4：产品完善（v2.1.0 后原地复活，重新定级）
+
+原 P4 的五项在 v2.0 / v2.1 期间已被部分消化，逐项重估后不再是同一优先级：
+
+- [x] 快捷键自定义体验 — 已具备冲突检测（`useShortcutSettings.ts` `conflictWarning`）、
+      单项 / 全部重置、录制态高亮；`src/commands/registry.ts` 已注册 59 个命令
+  - [ ] 剩余：快捷键面板搜索过滤、分组折叠、配置导入 / 导出
+- [ ] 导出能力增强（Word / 模板化导出）→ 移入 P8
+- [x] 流程图或可视块级编辑 — Mermaid 已支持双击进入源码编辑（`mermaid-block.ts` textarea 编辑区）
+  - [ ] 剩余：图形化拖拽式节点编辑（低优先级，投入产出比差）
+- [x] 更完整的工作区行为测试与 Rust 单元测试 — Rust 侧已有 79 个 `#[test]`（8 个模块），
+      前端 50 个 spec（381 个用例）
+  - [ ] 剩余：`workspace.rs` / `document` 边界仍缺端到端场景
+- [x] 更细粒度的 capability 收敛与原生能力审计 — 已收敛为 `main-window` / `secondary-window`
+      两份 capability，权限按需裁剪
+
+## 后续规划（v2.2 起）
+
+排序原则：先修「成本极低但明显硌手」的缺口，再补「每天都要用一次」的结构性能力，
+最后才做内容形态与导出这类锦上添花项。
+
+### P6：编辑体验补齐（低成本、高确定）
+
+- [x] 拼写检查真正接线（2026-12-09 完成，批次 0）
+      `src/components/Editor/tiptap/editor-spellcheck.ts` 统一「设置 → `spellcheck` 属性」映射，
+      编辑器创建时写入 `editorProps.attributes`，运行期切换由 `MarkdownEditor.vue` 的 watch
+      直接改 `view.dom`（`attributes` 只在创建时生效），源码模式 textarea 同步绑定
+- [x] 编辑器内链接可直接打开（2026-12-09 完成，批次 0）
+      `src/components/Editor/tiptap/editor-link-click.ts`：⌘/Ctrl+单击经
+      `services/tauri/opener.ts` 交给系统浏览器；仅放行 `http(s)`/`mailto`，锚点与相对路径不拦截。
+      普通单击仍留给光标定位——本应用的阅读模式只是放宽留白，编辑器始终可编辑
+- [ ] 脚注 / 缩写 / 定义列表接入：`markdown-it-footnote`、`-abbr`、`-deflist` 三个依赖已安装
+      但零引用，按 `markdown/plugins/` 现有插件模式接入并补 round-trip
+- [x] 转到行（Ctrl/Cmd+G）— 编辑 / 阅读 / 源码三模式共用 `GotoLineDialog.vue`，
+      TipTap 与 textarea 分别把目标行滚到视口约 40% 处
+- [ ] 打字机滚动（当前行垂直居中）
+- [ ] 自动配对括号 / 引号
+- [x] 纯文本粘贴（Ctrl/Cmd+Shift+V）— 默认快捷键走原生 paste 事件读取 `text/plain`，
+      自定义快捷键 / 菜单 / 命令面板走 dispatcher 异步读取剪贴板；源码模式沿用 textarea 原生粘贴，
+      编辑 / 阅读模式复用 `insertMarkdown` 按 Markdown 结构插入
+
+### P7：文档组织（当前与 Typora 差距最大的一块）
+
+- [ ] 多标签页：`src/stores/file.ts` 由单文档模型改为 `tabs[] + activeTabId`，
+      标题栏下方新增标签栏，支持拖拽排序、中键关闭、未保存标记
+- [ ] 跨文件全文搜索：Rust 新增 `workspace.search`，结果面板按文件分组、显示行号与上下文
+- [ ] 标题折叠：编辑器 gutter 折叠 + 折叠状态随文档保存
+- [ ] 大纲滚动反向高亮：`SidebarOutlinePanel.vue` 增加 active 状态，滚动节流取最近标题
+- [ ] 文件树内拖动移动 / 重命名（目前只有图片能拖进编辑器）
+
+### P8：内容形态与导出
+
+- [ ] `[TOC]` 支持 + 导出 HTML 标题锚点 id（`export/renderers/html.ts` 现无 id）
+- [ ] Word（docx）导出：建议前端生成，复用 HTML 渲染器产出的 AST
+- [ ] 长图导出：截阅读视图输出单张 PNG
+- [ ] 导出模板化（自定义 HTML 模板 + 主题变量注入）
+- [ ] 表格增强：列宽可拖拽（现 `resizable: false`）、单元格对齐、合并单元格
+- [ ] Emoji 短码（`:smile:` 输入即渲染）
+
+### P9：长期方向
+
+- [ ] 图床上传（PicGo 协议），解决「必须先保存文档才能插图」的限制
+- [ ] 文档历史版本：保存时写入 `.history/` 快照 + Diff 视图
+- [ ] 更强的插件化或扩展点设计
+- [ ] 更稳定的多窗口协同体验
+- [ ] 更完整的文档资源管理能力
