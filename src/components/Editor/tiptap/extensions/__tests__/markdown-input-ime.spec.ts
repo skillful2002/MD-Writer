@@ -262,3 +262,121 @@ describe('真定时器层：真实 EditorView 执行 window.setTimeout', () => {
     expect(v.state.doc.firstChild!.textContent).toBe('你好');
   });
 });
+
+/** 读取顶层列表结构，供 pending list 断言使用。 */
+function listInfo(doc: PMNode) {
+  const list = doc.firstChild!;
+  return {
+    docChildCount: doc.childCount,
+    type: list.type.name,
+    start: list.attrs.start,
+    itemCount: list.childCount,
+    text: list.textContent,
+    items: list.content.content.map((item: PMNode) => item.textContent),
+  };
+}
+
+describe('状态机层：pending list 的 IME 编排不变量', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(0);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('(e1) `1. ` 后开始中文 composition：不生成空 listItem，段落保持 pending', () => {
+    let state = stateWith(docOf(paragraph('1. ')), 4);
+
+    state = dispatch(state, (tr) => metaCompositionStart(tr));
+    state = dispatch(state, (tr) => tr.insertText('中华人民共和国', state.selection.from));
+
+    expect(state.doc.childCount).toBe(1);
+    expect(state.doc.firstChild!.type.name).toBe('paragraph');
+    expect(state.doc.firstChild!.textContent).toBe('1. 中华人民共和国');
+  });
+
+  it('(e2) compositionend settle 后转成单个有序列表项，中文完整、无第二项', () => {
+    let state = stateWith(docOf(paragraph('1. ')), 4);
+
+    state = dispatch(state, (tr) => metaCompositionStart(tr));
+    state = dispatch(state, (tr) => tr.insertText('中华人民共和国', state.selection.from));
+    state = dispatch(state, (tr) => metaCompositionEnd(tr, Date.now() + 50));
+    // 抑制窗内仍不转换。
+    expect(state.doc.firstChild!.type.name).toBe('paragraph');
+
+    vi.advanceTimersByTime(50);
+    state = dispatch(state, (tr) => metaForceCheck(tr));
+
+    const info = listInfo(state.doc);
+    expect(info.docChildCount).toBe(1);
+    expect(info.type).toBe('orderedList');
+    expect(info.start).toBe(1);
+    expect(info.itemCount).toBe(1); // 关键：截图里的「2. 中华人民共和国」不再出现
+    expect(info.items).toEqual(['中华人民共和国']);
+  });
+
+  it('(e3) 回归：`1. kwwl` 拼音串 + IME 中文上屏，仍只产生一个列表项', () => {
+    let state = stateWith(docOf(paragraph('1. kwwl')), 8);
+
+    state = dispatch(state, (tr) => metaCompositionStart(tr));
+    state = dispatch(state, (tr) => tr.insertText('中华人民共和国', state.selection.from));
+    // composition 期间始终只有一个块。
+    expect(state.doc.childCount).toBe(1);
+
+    state = dispatch(state, (tr) => metaCompositionEnd(tr, Date.now() + 50));
+    vi.advanceTimersByTime(50);
+    state = dispatch(state, (tr) => metaForceCheck(tr));
+
+    const info = listInfo(state.doc);
+    expect(info.docChildCount).toBe(1);
+    expect(info.type).toBe('orderedList');
+    expect(info.itemCount).toBe(1);
+  });
+
+  it('(e4) 非 IME 输入 `1. abc`：docChanged 即时转成有序列表，不等 settle', () => {
+    let state = stateWith(docOf(paragraph('1. ')), 4);
+    state = dispatch(state, (tr) => tr.insertText('abc', 4));
+
+    const info = listInfo(state.doc);
+    expect(info.type).toBe('orderedList');
+    expect(info.itemCount).toBe(1);
+    expect(info.items).toEqual(['abc']);
+  });
+
+  it('(e5) `3. ` 起始编号在转换后保持', () => {
+    let state = stateWith(docOf(paragraph('3. 内容')), 6);
+    state = dispatch(state, (tr) => tr.insertText('!', 6));
+
+    const info = listInfo(state.doc);
+    expect(info.type).toBe('orderedList');
+    expect(info.start).toBe(3);
+    expect(info.items).toEqual(['内容!']);
+  });
+
+  it('(e6) `- ` + 中文：转成 bulletList 单项', () => {
+    let state = stateWith(docOf(paragraph('- ')), 3);
+
+    state = dispatch(state, (tr) => metaCompositionStart(tr));
+    state = dispatch(state, (tr) => tr.insertText('中文', state.selection.from));
+    state = dispatch(state, (tr) => metaCompositionEnd(tr, Date.now() + 50));
+    vi.advanceTimersByTime(50);
+    state = dispatch(state, (tr) => metaForceCheck(tr));
+
+    const info = listInfo(state.doc);
+    expect(info.type).toBe('bulletList');
+    expect(info.itemCount).toBe(1);
+    expect(info.items).toEqual(['中文']);
+  });
+
+  it('(e7) 只有 `1. ` 前缀（无内容）：保持 pending 段落，不生成空 listItem', () => {
+    let state = stateWith(docOf(paragraph('1. ')), 4);
+
+    vi.advanceTimersByTime(300);
+    state = dispatch(state, (tr) => metaForceCheck(tr));
+
+    expect(state.doc.childCount).toBe(1);
+    expect(state.doc.firstChild!.type.name).toBe('paragraph');
+    expect(state.doc.firstChild!.textContent).toBe('1. ');
+  });
+});

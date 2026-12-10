@@ -184,6 +184,22 @@
   font-weight: normal;
 }
 
+/*
+ * Pending list（输入 `1. ` / `- ` 时尚未转成真列表的段落）。
+ * 与 pending heading 同一套视觉语言：字面前缀淡化显示、段落缩进贴近列表，
+ * 不用 transparent / font-size: 0，避免影响光标与 IME 预编辑文本。
+ */
+.tiptap-editor .mk-pending-list {
+  padding-left: 1.5em;
+}
+
+.tiptap-editor .mk-pending-list-prefix {
+  color: var(--muted-color);
+  opacity: 0.45;
+  font-size: 0.6em;
+  font-weight: normal;
+}
+
 .tiptap-editor h1 {
   font-size: 1.875em;
   font-weight: 700;

@@ -1,5 +1,6 @@
 import type { Ref } from 'vue';
 import StarterKit from '@tiptap/starter-kit';
+import { BulletList, OrderedList } from '@tiptap/extension-list';
 import Highlight from '@tiptap/extension-highlight';
 import Link from '@tiptap/extension-link';
 import TaskList from '@tiptap/extension-task-list';
@@ -45,6 +46,20 @@ export interface SlashMenuController {
   onKeyDown: (event: KeyboardEvent) => boolean;
 }
 
+/**
+ * 列表的 Markdown 输入规则改由 MarkdownInput 的 pending list 机制接管。
+ *
+ * StarterKit 原生 input rule 在输入 `1. ` / `- ` 时会立即创建一个**空的** listItem，
+ * 若紧接着开始中文 IME，composition 正好落在这个空文本块上，ProseMirror 的
+ * readDOMChange 会把上屏文字解析成新的列表项，出现「1. 拼音」「2. 中文」两个项。
+ * 这与历史上「`# ` + 拼音上屏后中文掉到下一行」同源，后者已由 pending heading 修复：
+ * 段落先保留 `# ` 字面前缀，等输入稳定后再转成真 heading。
+ *
+ * 这里清空 input rules（节点、keymap、命令全部保留），让列表也走同一套编排。
+ */
+const ImeSafeBulletList = BulletList.extend({ addInputRules: () => [] });
+const ImeSafeOrderedList = OrderedList.extend({ addInputRules: () => [] });
+
 interface EditorExtensionOptions {
   slashMenuRef: Ref<SlashMenuController | null>;
   slashMenuItems: Ref<SlashCommandItem[]>;
@@ -73,7 +88,13 @@ export function createEditorExtensions(options: EditorExtensionOptions) {
       codeBlock: false,
       link: false,
       heading: false,
+      // 列表容器改用下面的 ImeSafe* 版本（清空 input rules）；listItem 与
+      // ListKeymap 仍由 StarterKit 提供，Tab/Enter/Backspace 行为不变。
+      orderedList: false,
+      bulletList: false,
     }),
+    ImeSafeOrderedList,
+    ImeSafeBulletList,
     // 注册在表格与 AI ghost 之前：表格单元格内与 ghost 补全存在时自行让位。
     TabIndent.configure(options.tabWidth ? { tabWidth: options.tabWidth } : {}),
     SemanticHeading,

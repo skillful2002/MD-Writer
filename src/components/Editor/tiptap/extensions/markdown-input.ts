@@ -6,7 +6,7 @@
  * 全部由**这一个**插件、**一份** composition 状态驱动，杜绝多插件抢 composition
  * 状态的竞态（这正是历史上行内标记在 IME 下失效的根因）。
  *
- * 三类转换：
+ * 四类转换：
  *
  *   1. 行内标记 —— 路径 A：StarterKit/Highlight/sub-sup/wikilink 各自的原生
  *      input rules 负责非 IME 即时转换；路径 B：本插件在非 composition 的文档变更后、
@@ -16,7 +16,11 @@
  *      模拟标题外观；等输入稳定（非 composition、settle 之后）再转换为真正的 heading。
  *      绝不在空 heading 上让 IME composition 发生，从根本上规避 readDOMChange 错位。
  *
- *   3. 块级 —— 数学块（$$）、Mermaid（```mermaid）的 input rules。
+ *   3. 列表（pending list）—— 同 2：`1. ` / `- ` 后段落保留字面前缀，输入稳定后
+ *      才转成真正的 orderedList/bulletList。StarterKit 的列表 input rules 已在
+ *      editor-extensions.ts 中清空，否则会立即生成空 listItem，成为 IME 错位的温床。
+ *
+ *   4. 块级 —— 数学块（$$）、Mermaid（```mermaid）的 input rules。
  */
 import { Extension, InputRule } from '@tiptap/vue-3';
 import { inputRegex as highlightInputRegex } from '@tiptap/extension-highlight';
@@ -239,7 +243,10 @@ function markdownInputPlugin(): Plugin<MarkdownInputState> {
       },
 
       decorations(state) {
-        return buildPendingHeadingDecorations(state.doc);
+        return buildPendingHeadingDecorations(state.doc).add(
+          state.doc,
+          buildPendingListDecorations(state.doc),
+        );
       },
     },
 
@@ -256,6 +263,12 @@ function markdownInputPlugin(): Plugin<MarkdownInputState> {
         const revert = revertEmptyHeading(newState.tr, newState.doc);
         if (revert) return revert;
       }
+
+      // 1.5 pending list → 真列表：`1. ` / `- ` 前缀后已有内容且输入稳定时转换。
+      //     非 IME 走 docChanged 即时；IME 期间被 composing / suppressUntil 挡住，
+      //     由 compositionend 的 forceCheck 兜底，保证上屏中文全部落在同一个列表项里。
+      const list = convertPendingList(newState.tr, newState.doc);
+      if (list) return list;
 
       // 2. pending heading → 真正 heading：仅在 settle 之后（forceCheck）转换，
       //    避免连续输入时频繁转换、以及空 heading 上的 IME 错位。
@@ -523,4 +536,115 @@ function buildPendingHeadingDecorations(doc: PMNode): DecorationSet {
   });
 
   return DecorationSet.create(doc, decorations);
+}
+
+// ── 列表（pending list）转换 ───────────────────────────────────
+
+// 与 pending heading 同构：输入 `1. ` / `- ` 后段落先保留字面前缀，等「前缀后已有
+// 内容」且输入稳定（非 composition，或 compositionend settle 之后）再转成真列表。
+// 绝不在刚创建的空 listItem 上让 IME composition 发生。
+// 末尾的 (\S) 保证前缀后已有内容：只有 `1. ` 时保持 pending，不生成空列表项。
+const orderedListPrefixRegex = /^(\d+)\. (\S)/;
+const bulletListPrefixRegex = /^([-+*]) (\S)/;
+
+type PendingList = {
+  kind: 'ordered' | 'bullet';
+  start: number;
+  marker: string;
+  paragraphPos: number;
+  prefixLength: number;
+};
+
+function readPendingListPrefix(text: string): Omit<PendingList, 'paragraphPos'> | null {
+  const ordered = orderedListPrefixRegex.exec(text);
+  if (ordered) {
+    const start = Number(ordered[1]);
+    return {
+      kind: 'ordered',
+      start,
+      marker: `${start}.`,
+      prefixLength: ordered[1].length + 2,
+    };
+  }
+
+  const bullet = bulletListPrefixRegex.exec(text);
+  if (bullet) {
+    return { kind: 'bullet', start: 1, marker: '•', prefixLength: 2 };
+  }
+
+  return null;
+}
+
+function findPendingList(doc: PMNode): PendingList | null {
+  let pending: PendingList | null = null;
+
+  doc.descendants((node, pos) => {
+    if (pending || node.type.name !== 'paragraph') return true;
+    const prefix = readPendingListPrefix(node.textContent);
+    if (!prefix) return false;
+    pending = { ...prefix, paragraphPos: pos };
+    return false;
+  });
+
+  return pending;
+}
+
+/**
+ * 把 `1. 内容` / `- 内容` 的 pending 段落转成真列表：删掉字面前缀，再把段落
+ * 包成 listItem > orderedList/bulletList。选区由 Transform 自动映射。
+ * 导出供单测直接驱动；运行时只经 appendTransaction 调用。
+ */
+export function convertPendingList(tr: Transaction, doc: PMNode): Transaction | null {
+  const pending = findPendingList(doc);
+  if (!pending) return null;
+
+  const { paragraphPos, prefixLength, kind, start } = pending;
+  const para = doc.nodeAt(paragraphPos);
+  if (!para || para.type.name !== 'paragraph') return null;
+
+  const { orderedList, bulletList, listItem } = doc.type.schema.nodes;
+  const listType = kind === 'ordered' ? orderedList : bulletList;
+  if (!listType || !listItem) return null;
+
+  tr.delete(paragraphPos + 1, paragraphPos + 1 + prefixLength);
+
+  const $from = tr.doc.resolve(paragraphPos);
+  const $to = tr.doc.resolve(paragraphPos + para.nodeSize - prefixLength);
+  const range = $from.blockRange($to);
+  if (!range) return null;
+
+  // Transform.wrap 的 wrappers 从外到内：list → listItem → paragraph。
+  tr.wrap(range, [
+    { type: listType, attrs: kind === 'ordered' ? { start } : {} },
+    { type: listItem },
+  ]);
+
+  return tr.docChanged ? tr : null;
+}
+
+function buildPendingListDecorations(doc: PMNode): Decoration[] {
+  const decorations: Decoration[] = [];
+
+  doc.descendants((node, pos) => {
+    if (node.type.name !== 'paragraph') return true;
+
+    const prefix = readPendingListPrefix(node.textContent);
+    if (!prefix) return false;
+
+    decorations.push(
+      Decoration.node(pos, pos + node.nodeSize, {
+        class: 'mk-pending-list',
+        'data-pending-list-marker': prefix.marker,
+      }),
+    );
+    decorations.push(
+      Decoration.inline(pos + 1, pos + 1 + prefix.prefixLength, {
+        class: 'mk-pending-list-prefix',
+      }),
+    );
+
+    return false;
+  });
+
+  return decorations;
 }
