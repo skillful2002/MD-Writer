@@ -79,7 +79,7 @@ MD Writer 是一款跨平台 Markdown 编辑器，目标是用桌面原生边界
 - [x] 流程图或可视块级编辑 — Mermaid 已支持双击进入源码编辑（`mermaid-block.ts` textarea 编辑区）
   - [ ] 剩余：图形化拖拽式节点编辑（低优先级，投入产出比差）
 - [x] 更完整的工作区行为测试与 Rust 单元测试 — Rust 侧已有 79 个 `#[test]`（8 个模块），
-      前端 50 个 spec（381 个用例）
+      前端 51 个 spec（392 个用例）
   - [ ] 剩余：`workspace.rs` / `document` 边界仍缺端到端场景
 - [x] 更细粒度的 capability 收敛与原生能力审计 — 已收敛为 `main-window` / `secondary-window`
       两份 capability，权限按需裁剪
@@ -115,7 +115,10 @@ MD Writer 是一款跨平台 Markdown 编辑器，目标是用桌面原生边界
       标题栏下方新增标签栏，支持拖拽排序、中键关闭、未保存标记
 - [ ] 跨文件全文搜索：Rust 新增 `workspace.search`，结果面板按文件分组、显示行号与上下文
 - [ ] 标题折叠：编辑器 gutter 折叠 + 折叠状态随文档保存
-- [ ] 大纲滚动反向高亮：`SidebarOutlinePanel.vue` 增加 active 状态，滚动节流取最近标题
+- [x] 大纲滚动反向高亮（2026-12-10 完成）：编辑器滚动容器 rAF 节流采样各标题 DOM 顶部，
+      取判定线（容器顶下方约 4 行）之上最近的标题作为 active，经 `useAppEditorState` 上报；
+      `SidebarOutlinePanel.vue` 加 active 高亮、自动展开激活项祖先并把它滚到面板可视区。
+      判定与祖先展开抽为 `outline-active.ts` 纯函数并配 11 个单测
 - [ ] 文件树内拖动移动 / 重命名（目前只有图片能拖进编辑器）
 
 ### P8：内容形态与导出
