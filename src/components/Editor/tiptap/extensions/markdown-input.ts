@@ -6,7 +6,7 @@
  * 全部由**这一个**插件、**一份** composition 状态驱动，杜绝多插件抢 composition
  * 状态的竞态（这正是历史上行内标记在 IME 下失效的根因）。
  *
- * 四类转换：
+ * 五类转换：
  *
  *   1. 行内标记 —— 路径 A：StarterKit/Highlight/sub-sup/wikilink 各自的原生
  *      input rules 负责非 IME 即时转换；路径 B：本插件在非 composition 的文档变更后、
@@ -20,7 +20,11 @@
  *      才转成真正的 orderedList/bulletList。StarterKit 的列表 input rules 已在
  *      editor-extensions.ts 中清空，否则会立即生成空 listItem，成为 IME 错位的温床。
  *
- *   4. 块级 —— 数学块（$$）、Mermaid（```mermaid）的 input rules。
+ *   4. 定义列表（pending definition list）—— 同 2/3：`术语` 之后的 `: 内容` 段落
+ *      先保留字面 `: ` 前缀，输入稳定后才一次转成 dl > dt + dd。因 `: ` 是从属标记，
+ *      必须向上配最近的术语段落，故用 replaceWith 重建三个节点而非单独 wrap。
+ *
+ *   5. 块级 —— 数学块（$$）、Mermaid（```mermaid）的 input rules。
  */
 import { Extension, InputRule } from '@tiptap/vue-3';
 import { inputRegex as highlightInputRegex } from '@tiptap/extension-highlight';
@@ -243,10 +247,9 @@ function markdownInputPlugin(): Plugin<MarkdownInputState> {
       },
 
       decorations(state) {
-        return buildPendingHeadingDecorations(state.doc).add(
-          state.doc,
-          buildPendingListDecorations(state.doc),
-        );
+        return buildPendingHeadingDecorations(state.doc)
+          .add(state.doc, buildPendingListDecorations(state.doc))
+          .add(state.doc, buildPendingDeflistDecorations(state.doc));
       },
     },
 
@@ -269,6 +272,13 @@ function markdownInputPlugin(): Plugin<MarkdownInputState> {
       //     由 compositionend 的 forceCheck 兜底，保证上屏中文全部落在同一个列表项里。
       const list = convertPendingList(newState.tr, newState.doc);
       if (list) return list;
+
+      // 1.6 pending definition list → dl > dt + dd：同为「前缀后有内容即转」，
+      //     IME 期间被 composing / suppressUntil 挡住，由 compositionend 的
+      //     forceCheck 兜底。pending 期间只有普通 paragraph，不存在空 dt/dd
+      //     承载 composition，从根本上规避 readDOMChange 错位。
+      const deflist = convertPendingDefinitionList(newState.tr, newState.doc);
+      if (deflist) return deflist;
 
       // 2. pending heading → 真正 heading：仅在 settle 之后（forceCheck）转换，
       //    避免连续输入时频繁转换、以及空 heading 上的 IME 错位。
@@ -645,6 +655,114 @@ function buildPendingListDecorations(doc: PMNode): Decoration[] {
 
     return false;
   });
+
+  return decorations;
+}
+
+// ── 定义列表（pending definition list）转换 ────────────────────
+
+// `: ` 是从属标记，必须向上配最近的术语段落；末尾 (\S) 保证前缀后已有内容，
+// 只有 `: ` 时保持 pending，绝不生成空 dt/dd 让 IME composition 落上去。
+const definitionListPrefixRegex = /^: (\S)/;
+const definitionListDecorationRegex = /^: /;
+
+type PendingDefinitionList = {
+  termPos: number;
+  descPos: number;
+  prefixLength: number;
+};
+
+type TopLevelBlock = { node: PMNode; pos: number };
+
+/** 收集顶层块（定义列表是块级结构，只在顶层配对，避免误伤引用/表格内的文本）。 */
+function topLevelBlocks(doc: PMNode): TopLevelBlock[] {
+  const blocks: TopLevelBlock[] = [];
+  doc.forEach((node, pos) => blocks.push({ node, pos }));
+  return blocks;
+}
+
+/** 找相邻的两个顶层 paragraph：前者为术语，后者以 `: ` 开头且前缀后有内容。 */
+function findPendingDefinitionList(doc: PMNode): PendingDefinitionList | null {
+  if (!doc.type.schema.nodes.definitionList) return null;
+
+  const blocks = topLevelBlocks(doc);
+  for (let i = 1; i < blocks.length; i += 1) {
+    const prev = blocks[i - 1];
+    const cur = blocks[i];
+    if (prev.node.type.name !== 'paragraph' || cur.node.type.name !== 'paragraph') continue;
+    if (prev.node.textContent.trim().length === 0) continue;
+    if (!definitionListPrefixRegex.test(cur.node.textContent)) continue;
+    return { termPos: prev.pos, descPos: cur.pos, prefixLength: 2 };
+  }
+
+  return null;
+}
+
+/**
+ * 把 `术语` + `: 定义` 两个 pending 段落转换成 dl > dt + dd。
+ *
+ * 用一次 replaceWith 重建三个节点，避免连续 wrap 的位置映射出错；选区由
+ * Transform 自动映射。dt 的 content 是 inline*，可直接复用术语段落内容；
+ * dd 的 content 是 paragraph block*，首块必须是 paragraph。
+ *
+ * 导出供单测直接驱动；运行时只经 appendTransaction 调用（其外层已有
+ * composing / suppressUntil 闸门与 compositionend 的 forceCheck 兜底）。
+ */
+export function convertPendingDefinitionList(
+  tr: Transaction,
+  doc: PMNode,
+): Transaction | null {
+  const pending = findPendingDefinitionList(doc);
+  if (!pending) return null;
+
+  const { termPos, descPos, prefixLength } = pending;
+  const termPara = doc.nodeAt(termPos);
+  const descPara = doc.nodeAt(descPos);
+  if (!termPara || !descPara) return null;
+  // 前缀必须是刚输入的纯文本；带 mark 或首个 child 非文本时不接管。
+  if (!descPara.firstChild?.isText || !descPara.firstChild.text?.startsWith(': ')) return null;
+
+  const { definitionList, definitionTerm, definitionDescription, paragraph } =
+    doc.type.schema.nodes;
+  if (!definitionList || !definitionTerm || !definitionDescription || !paragraph) return null;
+
+  const descContent = descPara.content.cut(prefixLength);
+  if (descContent.size === 0) return null;
+
+  const dt = definitionTerm.create(null, termPara.content);
+  const dd = definitionDescription.create(null, paragraph.create(null, descContent));
+  const dl = definitionList.create(null, [dt, dd]);
+
+  tr.replaceWith(termPos, descPos + descPara.nodeSize, dl);
+  return tr.docChanged ? tr : null;
+}
+
+/** 只输入 `: `（还没有内容）时就给出视觉反馈，但 DOM 仍是 paragraph。 */
+function buildPendingDeflistDecorations(doc: PMNode): Decoration[] {
+  const decorations: Decoration[] = [];
+  const blocks = topLevelBlocks(doc);
+
+  for (let i = 1; i < blocks.length; i += 1) {
+    const prev = blocks[i - 1];
+    const cur = blocks[i];
+    if (prev.node.type.name !== 'paragraph' || cur.node.type.name !== 'paragraph') continue;
+    if (prev.node.textContent.trim().length === 0) continue;
+    const match = definitionListDecorationRegex.exec(cur.node.textContent);
+    if (!match) continue;
+
+    decorations.push(
+      Decoration.node(prev.pos, prev.pos + prev.node.nodeSize, {
+        class: 'mk-pending-deflist-term',
+      }),
+      Decoration.node(cur.pos, cur.pos + cur.node.nodeSize, {
+        class: 'mk-pending-deflist-desc',
+      }),
+      Decoration.inline(cur.pos + 1, cur.pos + 1 + match[0].length, {
+        class: 'mk-pending-deflist-prefix',
+      }),
+    );
+    break;
+  }
 
   return decorations;
 }

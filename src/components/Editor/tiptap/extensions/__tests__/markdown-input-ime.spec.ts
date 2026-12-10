@@ -380,3 +380,86 @@ describe('状态机层：pending list 的 IME 编排不变量', () => {
     expect(state.doc.firstChild!.textContent).toBe('1. ');
   });
 });
+
+/** 读取顶层定义列表结构，供 pending definition list 断言使用。 */
+function deflistInfo(doc: PMNode) {
+  const dl = doc.firstChild!;
+  return {
+    docChildCount: doc.childCount,
+    type: dl.type.name,
+    term: dl.firstChild?.textContent,
+    descs: dl.content.content.slice(1).map((n: PMNode) => n.textContent),
+  };
+}
+
+describe('状态机层：pending definition list 的 IME 编排不变量', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(0);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('(f1) `术语` + `: ` 后开始中文 composition：不生成空 dt/dd，保持两个 paragraph', () => {
+    let state = stateWith(docOf(paragraph('术语'), paragraph(': ')), 7);
+
+    state = dispatch(state, (tr) => metaCompositionStart(tr));
+    state = dispatch(state, (tr) => tr.insertText('中华人民共和国', state.selection.from));
+
+    expect(state.doc.childCount).toBe(2);
+    expect(state.doc.child(0).type.name).toBe('paragraph');
+    expect(state.doc.child(1).type.name).toBe('paragraph');
+    expect(state.doc.child(1).textContent).toBe(': 中华人民共和国');
+  });
+
+  it('(f2) compositionend settle 后一次转成 dl > dt + dd，中文完整、无重复项', () => {
+    let state = stateWith(docOf(paragraph('术语'), paragraph(': ')), 7);
+
+    state = dispatch(state, (tr) => metaCompositionStart(tr));
+    state = dispatch(state, (tr) => tr.insertText('中华人民共和国', state.selection.from));
+    state = dispatch(state, (tr) => metaCompositionEnd(tr, Date.now() + 50));
+    // 抑制窗内仍不转换。
+    expect(state.doc.firstChild!.type.name).toBe('paragraph');
+
+    vi.advanceTimersByTime(50);
+    state = dispatch(state, (tr) => metaForceCheck(tr));
+
+    const info = deflistInfo(state.doc);
+    expect(info.docChildCount).toBe(1);
+    expect(info.type).toBe('definitionList');
+    expect(info.term).toBe('术语');
+    expect(info.descs).toEqual(['中华人民共和国']);
+  });
+
+  it('(f3) 非 IME 输入 `: abc`：docChanged 即时转成定义列表', () => {
+    let state = stateWith(docOf(paragraph('术语'), paragraph(': ')), 7);
+    state = dispatch(state, (tr) => tr.insertText('abc', 7));
+
+    const info = deflistInfo(state.doc);
+    expect(info.type).toBe('definitionList');
+    expect(info.term).toBe('术语');
+    expect(info.descs).toEqual(['abc']);
+  });
+
+  it('(f4) 只有 `: ` 前缀（无内容）：保持两个 paragraph，不生成空 dd', () => {
+    let state = stateWith(docOf(paragraph('术语'), paragraph(': ')), 7);
+
+    vi.advanceTimersByTime(300);
+    state = dispatch(state, (tr) => metaForceCheck(tr));
+
+    expect(state.doc.childCount).toBe(2);
+    expect(state.doc.child(1).type.name).toBe('paragraph');
+    expect(state.doc.child(1).textContent).toBe(': ');
+  });
+
+  it('(f5) 前一个块是 heading：保持字面文本，不误转成定义列表', () => {
+    let state = stateWith(docOf(heading(2, '标题'), paragraph(': 定义')), 9);
+    state = dispatch(state, (tr) => metaForceCheck(tr));
+
+    expect(state.doc.childCount).toBe(2);
+    expect(state.doc.child(0).type.name).toBe('heading');
+    expect(state.doc.child(1).type.name).toBe('paragraph');
+    expect(state.doc.child(1).textContent).toBe(': 定义');
+  });
+});
