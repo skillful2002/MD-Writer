@@ -39,6 +39,7 @@ function createDispatcher() {
   const openSettings = vi.fn();
   const openCommandPalette = vi.fn();
   const openShortcuts = vi.fn();
+  const openGotoLine = vi.fn();
   const toggleFocusMode = vi.fn();
   const showAbout = vi.fn();
   const toggleFullscreen = vi.fn();
@@ -68,6 +69,7 @@ function createDispatcher() {
     openSettings,
     openCommandPalette,
     openShortcuts,
+    openGotoLine,
     toggleFocusMode,
     showAbout,
     toggleFullscreen,
@@ -100,6 +102,7 @@ function createDispatcher() {
       openSettings,
       openCommandPalette,
       openShortcuts,
+      openGotoLine,
       toggleFocusMode,
       showAbout,
       toggleFullscreen,
@@ -202,6 +205,7 @@ describe('useCommandDispatcher', () => {
       openSettings: vi.fn(),
       openCommandPalette: vi.fn(),
       openShortcuts: vi.fn(),
+      openGotoLine: vi.fn(),
       toggleFocusMode: vi.fn(),
       showAbout: vi.fn(),
       toggleFullscreen: vi.fn(),
@@ -240,6 +244,7 @@ describe('useCommandDispatcher', () => {
       openSettings: vi.fn(),
       openCommandPalette: vi.fn(),
       openShortcuts: vi.fn(),
+      openGotoLine: vi.fn(),
       toggleFocusMode: vi.fn(),
       showAbout: vi.fn(),
       toggleFullscreen: vi.fn(),

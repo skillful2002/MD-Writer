@@ -531,11 +531,46 @@ function scrollToLine(line: number) {
   });
 }
 
+// 「跳转到行」：把光标放到指定源码行，并把该行滚动到视口约 40% 高度处。
+// 与 scrollToLine 的区别是滚动落点：这里按容器高度比例定位，而不是顶部留固定行数，
+// 长文档跳转时视线更容易落在屏幕中部（与 VS Code / Typora 的跳转手感一致）。
+function gotoLine(line: number) {
+  if (!editor.value || !line || line < 1) return;
+  const doc = editor.value.state.doc;
+  const map = serializeWithMap(doc);
+  const pos = lineToPmPos(map, line);
+  const view = editor.value.view;
+  const wrap = editorWrapRef.value;
+  if (!wrap) return;
+
+  editor.value.commands.setTextSelection(pos);
+  view.dom.focus({ preventScroll: true });
+
+  requestAnimationFrame(() => {
+    const d = view.domAtPos(pos);
+    let node: Node | null = d.node;
+    if (!(node instanceof HTMLElement)) node = node.parentElement;
+    while (node && node.parentElement && node.parentElement !== view.dom) {
+      node = node.parentElement;
+    }
+    if (!(node instanceof HTMLElement) || node.parentElement !== view.dom) return;
+
+    const nodeRect = node.getBoundingClientRect();
+    const wrapRect = wrap.getBoundingClientRect();
+    const delta = nodeRect.top - wrapRect.top;
+    // 目标行落在可视区 40% 高度处
+    const targetOffset = wrap.clientHeight * 0.4;
+    const maxScroll = Math.max(0, wrap.scrollHeight - wrap.clientHeight);
+    wrap.scrollTop = Math.max(0, Math.min(wrap.scrollTop + delta - targetOffset, maxScroll));
+  });
+}
+
 // ── Expose ────────────────────────────────────────────────────
 
 defineExpose({
   scrollToPos: (pos: number) => scrollToPosition(pos),
   scrollToLine: (line: number) => scrollToLine(line),
+  gotoLine: (line: number) => gotoLine(line),
   getContent: () => {
     if (!editor.value) return '';
     return serializeMarkdown(editor.value.state.doc);

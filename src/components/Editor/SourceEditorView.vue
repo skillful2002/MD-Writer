@@ -134,6 +134,38 @@ function applyInitialCursor() {
   }
   emitCursor();
 }
+
+// 「跳转到行」（源码模式）：把光标放到目标行首，并让该行落在可视区约 40% 高度处。
+// 行高/内边距从 textarea 计算样式读取，避免与模板里的 1.75rem / 1rem 重复硬编码。
+function gotoLine(line: number) {
+  const ta = textareaRef.value;
+  if (!ta || !line || line < 1) return;
+  const lines = props.content.split('\n');
+  const target = Math.min(line - 1, lines.length - 1);
+  let offset = 0;
+  for (let i = 0; i < target; i++) offset += lines[i].length + 1;
+
+  ta.focus({ preventScroll: true });
+  ta.setSelectionRange(offset, offset);
+  currentLine.value = target + 1;
+
+  const style = getComputedStyle(ta);
+  const lineHeight = parseFloat(style.lineHeight) || 28;
+  const paddingTop = parseFloat(style.paddingTop) || 16;
+  const lineTop = paddingTop + target * lineHeight;
+  const targetOffset = ta.clientHeight * 0.4;
+  const maxScroll = Math.max(0, ta.scrollHeight - ta.clientHeight);
+  ta.scrollTop = Math.max(0, Math.min(lineTop - targetOffset, maxScroll));
+
+  syncScroll();
+  emitCursor();
+}
+
+defineExpose({
+  gotoLine: (line: number) => gotoLine(line),
+  getTotalLines: () => Math.max(1, props.content.split('\n').length),
+  getCurrentLine: () => currentLine.value,
+});
 </script>
 
 <template>

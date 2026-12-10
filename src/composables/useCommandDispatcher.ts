@@ -31,6 +31,8 @@ export interface CommandDispatcherOptions {
   openSettings: () => void;
   openCommandPalette: () => void;
   openShortcuts: () => void;
+  /** 打开「跳转到行」输入框（编辑 / 阅读 / 源码三种模式共用同一入口）。 */
+  openGotoLine: () => void;
   toggleFocusMode: () => void | Promise<void>;
   showAbout: () => void | Promise<void>;
   toggleFullscreen: () => void | Promise<void>;
@@ -142,6 +144,9 @@ export function useCommandDispatcher(options: CommandDispatcherOptions) {
           return true;
         }
         return false;
+      case 'edit.gotoLine':
+        options.openGotoLine();
+        return true;
       case 'edit.commandPalette':
         options.openCommandPalette();
         return true;

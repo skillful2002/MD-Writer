@@ -20,6 +20,7 @@ import ShortcutsModal from './components/Editor/ShortcutsModal.vue';
 import AboutModal from './components/AboutModal.vue';
 import Sidebar from './components/Editor/Sidebar.vue';
 import SourceEditorView from './components/Editor/SourceEditorView.vue';
+import GotoLineDialog from './components/Editor/GotoLineDialog.vue';
 import PanelResizer from './components/Layout/PanelResizer.vue';
 import StatusBar from './components/Layout/StatusBar.vue';
 import TitleBar from './components/Layout/TitleBar.vue';
@@ -301,6 +302,41 @@ const windowSession = useAppWindowSession({
 
 const isAboutModalOpen = ref(false);
 
+// ── 跳转到行（Ctrl/Cmd+G）─────────────────────────────────────
+// 三种模式共用一个输入框：编辑 / 阅读模式走 TipTap 的 gotoLine，
+// 源码模式走 textarea 的 gotoLine；行数与当前行按当前模式取。
+const isGotoLineOpen = ref(false);
+const sourceEditorRef = ref<InstanceType<typeof SourceEditorView> | null>(null);
+
+function openGotoLine() {
+  isGotoLineOpen.value = true;
+}
+
+function closeGotoLine() {
+  isGotoLineOpen.value = false;
+}
+
+function getGotoLineTotal() {
+  if (isSourceMode.value) {
+    return sourceEditorRef.value?.getTotalLines() ?? 1;
+  }
+  const content = fileStore.currentFile.content ?? '';
+  return Math.max(1, content.split('\n').length);
+}
+
+function getGotoLineCurrent() {
+  return Math.max(1, stats.cursor.line || 1);
+}
+
+function confirmGotoLine(line: number) {
+  isGotoLineOpen.value = false;
+  if (isSourceMode.value) {
+    sourceEditorRef.value?.gotoLine(line);
+    return;
+  }
+  editorRef.value?.gotoLine?.(line);
+}
+
 function showAbout() {
   isAboutModalOpen.value = true;
 }
@@ -326,6 +362,7 @@ const { executeCommand } = useCommandDispatcher({
   openSettings: () => settingsStore.openModal(),
   openCommandPalette,
   openShortcuts: openShortcutsModal,
+  openGotoLine,
   toggleFocusMode: () => settingsStore.toggleFocusMode(),
   toggleOutline,
   showAbout,
@@ -487,6 +524,7 @@ onUnmounted(() => {
 
         <SourceEditorView
           v-else
+          ref="sourceEditorRef"
           :content="fileStore.currentFile.content"
           :initial-line="pendingCursorLine"
           @update-content="fileStore.setContent"
@@ -552,6 +590,14 @@ onUnmounted(() => {
         @open-about="showAbout"
       />
     </div>
+
+    <GotoLineDialog
+      :visible="isGotoLineOpen"
+      :total-lines="getGotoLineTotal()"
+      :current-line="getGotoLineCurrent()"
+      @close="closeGotoLine"
+      @confirm="confirmGotoLine"
+    />
 
     <SettingsModal />
 

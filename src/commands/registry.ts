@@ -377,6 +377,17 @@ export const COMMANDS: CommandDefinition[] = [
     palette: true,
   },
   {
+    id: 'edit.gotoLine',
+    title: '跳转到行',
+    description: '按行号跳转并把该行滚动到视口约 40% 高度',
+    icon: '🎯',
+    scope: 'app',
+    group: 'edit',
+    defaultShortcut: 'Mod-g',
+    menuSection: 'edit',
+    palette: true,
+  },
+  {
     id: 'edit.commandPalette',
     title: '命令面板',
     description: '打开命令面板',
@@ -613,7 +624,15 @@ export const WINDOW_TITLEBAR_MENUS: Array<{
   {
     id: 'edit',
     label: '编辑',
-    items: ['editor.undo', 'editor.redo', 'separator', 'edit.find', 'edit.replace', 'edit.commandPalette'],
+    items: [
+      'editor.undo',
+      'editor.redo',
+      'separator',
+      'edit.find',
+      'edit.replace',
+      'edit.gotoLine',
+      'edit.commandPalette',
+    ],
   },
   {
     id: 'view',

@@ -8,6 +8,8 @@ export type OutlineItem = SidebarOutlineItem;
 export type AppEditorExpose = {
   scrollToPos: (pos: number) => void;
   openSearch: (showReplace?: boolean) => void;
+  /** 按源码行号定位光标，并把该行滚动到视口约 40% 高度处。 */
+  gotoLine?: (line: number) => void;
   getContent?: () => string;
   getDoc?: () => PMNode | null;
   getSelectionMarkdown?: () => string;
