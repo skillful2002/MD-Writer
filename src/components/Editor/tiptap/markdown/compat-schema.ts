@@ -55,6 +55,25 @@ export function createMarkdownCompatSchema(): Schema {
         parseDOM: [{ tag: 'li[data-type="task-item"]' }],
         toDOM: () => ['li', { 'data-type': 'task-item' }, 0],
       },
+      definitionList: {
+        group: 'block',
+        content: '(definitionTerm definitionDescription+)+',
+        defining: true,
+        parseDOM: [{ tag: 'dl' }],
+        toDOM: () => ['dl', 0],
+      },
+      definitionTerm: {
+        content: 'inline*',
+        defining: true,
+        parseDOM: [{ tag: 'dt' }],
+        toDOM: () => ['dt', 0],
+      },
+      definitionDescription: {
+        content: 'paragraph block*',
+        defining: true,
+        parseDOM: [{ tag: 'dd' }],
+        toDOM: () => ['dd', 0],
+      },
       codeBlock: {
         group: 'block',
         content: 'text*',

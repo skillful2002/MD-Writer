@@ -16,6 +16,11 @@ import {
   CustomTableHeader,
   CustomTableCell,
 } from './extensions/table';
+import {
+  DefinitionList,
+  DefinitionTerm,
+  DefinitionDescription,
+} from './extensions/definition-list';
 import { CustomImage } from './extensions/image';
 import { MathBlock } from './extensions/math-block';
 import { MathInline } from './extensions/math-inline';
@@ -103,6 +108,9 @@ export function createEditorExtensions(options: EditorExtensionOptions) {
     CustomTableRow,
     CustomTableHeader,
     CustomTableCell,
+    DefinitionList,
+    DefinitionTerm,
+    DefinitionDescription,
     CustomImage,
     Highlight.configure({ multicolor: false }),
     Link.configure({

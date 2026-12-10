@@ -3,6 +3,7 @@ import type Token from 'markdown-it/lib/token.mjs';
 import type { MarkdownParseState, TokenHandler } from '../parser';
 import type { NodeSerializer } from '../serializer';
 import { calloutMarkdownPlugin } from './callout';
+import { deflistMarkdownPlugin } from './deflist';
 import { frontmatterMarkdownPlugin } from './frontmatter';
 import { mathMarkdownPlugin } from './math';
 import { mermaidMarkdownPlugin } from './mermaid';
@@ -52,6 +53,7 @@ export const markdownSyntaxPlugins = [
   mathMarkdownPlugin,
   mermaidMarkdownPlugin,
   wikilinkMarkdownPlugin,
+  deflistMarkdownPlugin,
 ] satisfies MarkdownSyntaxPlugin[];
 
 export function getPluginTokenHandlers(schema: Schema): Record<string, TokenHandler> {

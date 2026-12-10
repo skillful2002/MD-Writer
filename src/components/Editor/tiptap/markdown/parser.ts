@@ -11,6 +11,7 @@ import type { Schema, Node as PMNode, MarkType, NodeType } from '@tiptap/pm/mode
 
 // markdown-it 插件
 import markdownItTaskLists from 'markdown-it-task-lists';
+import markdownItDeflist from 'markdown-it-deflist';
 import markdownItMark from 'markdown-it-mark';
 import markdownItSub from 'markdown-it-sub';
 import markdownItSup from 'markdown-it-sup';
@@ -30,6 +31,7 @@ function createMarkdownIt(): MarkdownIt {
     .enable(['table', 'strikethrough']);
 
   md.use(markdownItTaskLists, { enabled: true, label: false });
+  md.use(markdownItDeflist);
   md.use(markdownItMark);
   md.use(markdownItSub);
   md.use(markdownItSup);

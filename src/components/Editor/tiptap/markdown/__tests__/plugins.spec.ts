@@ -21,6 +21,7 @@ describe('markdown syntax plugin registry', () => {
       'math',
       'mermaid',
       'wikilink',
+      'deflist',
     ]);
   });
 
@@ -32,12 +33,21 @@ describe('markdown syntax plugin registry', () => {
     expect(getPluginFenceHandlers(schema)).toHaveLength(1);
     expect(getPluginTokenInterceptors(schema)).toHaveLength(1);
     expect(Object.keys(getPluginTokenHandlers(schema)).sort()).toEqual([
+      'dd_close',
+      'dd_open',
+      'dl_close',
+      'dl_open',
+      'dt_close',
+      'dt_open',
       'math_block',
       'math_inline',
       'text',
     ]);
     expect(Object.keys(getPluginNodeSerializers()).sort()).toEqual([
       'callout',
+      'definitionDescription',
+      'definitionList',
+      'definitionTerm',
       'frontmatter',
       'mathBlock',
       'mathInline',

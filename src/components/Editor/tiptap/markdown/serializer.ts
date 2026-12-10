@@ -212,6 +212,18 @@ export class MarkdownSerializerState {
     });
     this.inTightList = prevTight;
   }
+
+  /**
+   * 在独立的子状态中渲染节点并返回源码文本，供插件序列化器逐行加前缀
+   * （如定义列表 dd 的 `: ` 首行与 4 空格缩进续行）。
+   * textblock 走行内渲染，块容器走块级渲染；尾部空白统一裁掉。
+   */
+  renderSubNode(node: PMNode): string {
+    const inner = new MarkdownSerializerState();
+    if (node.isTextblock) inner.renderInline(node);
+    else inner.renderContent(node);
+    return inner.output.replace(/\s+$/, '');
+  }
 }
 
 // ── 节点序列化器 ──────────────────���─────────────────────────────
