@@ -41,10 +41,12 @@ function createTestSchema(): Schema {
       },
       tableHeader: {
         content: 'paragraph+', tableRole: 'header_cell', isolating: true,
+        attrs: { align: { default: null } },
         parseDOM: [{ tag: 'th' }], toDOM: () => ['th', 0],
       },
       tableCell: {
         content: 'paragraph+', tableRole: 'cell', isolating: true,
+        attrs: { align: { default: null } },
         parseDOM: [{ tag: 'td' }], toDOM: () => ['td', 0],
       },
       text: { group: 'inline' },
@@ -91,5 +93,62 @@ describe('表格列数变化后的 round-trip', () => {
     const out = serializeMarkdown(parseMarkdown(schema, md));
     const dataRows = out.split('\n').filter((l) => l.trim().startsWith('|') && !l.includes('---'));
     expect(dataRows.length).toBe(3); // 表头 + 2 数据行
+  });
+});
+
+/** 取序列化结果的分隔行，按 | 切成各列的对齐标记。 */
+function separatorCells(md: string): string[] {
+  const line = md.split('\n')[1].trim();
+  return line.slice(1, -1).split('|').map((s) => s.trim());
+}
+
+describe('表格列对齐的 round-trip', () => {
+  const alignedMd = '| A | B | C |\n| :--- | :---: | ---: |\n| 1 | 2 | 3 |\n';
+
+  it('解析器把列对齐写到表头与数据行每个单元格的 align 属性', () => {
+    const table = parseMarkdown(schema, alignedMd).firstChild!;
+    const readRowAligns = (index: number): (string | null)[] => {
+      const aligns: (string | null)[] = [];
+      table.child(index).forEach((cell) => aligns.push(cell.attrs.align ?? null));
+      return aligns;
+    };
+    expect(readRowAligns(0)).toEqual(['left', 'center', 'right']);
+    expect(readRowAligns(1)).toEqual(['left', 'center', 'right']);
+  });
+
+  it('左/中/右三种列对齐在往返后保持', () => {
+    const out = serializeMarkdown(parseMarkdown(schema, alignedMd));
+    const cells = separatorCells(out);
+    expect(cells).toHaveLength(3);
+    expect(cells[0].startsWith(':')).toBe(true);
+    expect(cells[0].endsWith(':')).toBe(false);
+    expect(cells[1].startsWith(':')).toBe(true);
+    expect(cells[1].endsWith(':')).toBe(true);
+    expect(cells[2].startsWith(':')).toBe(false);
+    expect(cells[2].endsWith(':')).toBe(true);
+    // 二次往返仍稳定
+    expect(separatorCells(serializeMarkdown(parseMarkdown(schema, out)))).toEqual(cells);
+  });
+
+  it('无对齐标记的表往返后分隔行保持纯 ---（不引入冒号）', () => {
+    const md = '| A | B |\n| --- | --- |\n| 1 | 2 |\n';
+    const out = serializeMarkdown(parseMarkdown(schema, md));
+    expect(out.split('\n')[1]).not.toContain(':');
+    expect(separatorCells(out)).toEqual(['---', '---']);
+  });
+
+  it('长表头列（列宽 > 3）的对齐标记仍合法且长度与列宽一致', () => {
+    const md = '| LongHeader | B |\n| :--- | ---: |\n| 1 | 2 |\n';
+    const out = serializeMarkdown(parseMarkdown(schema, md));
+    const cells = separatorCells(out);
+    expect(cells[0].startsWith(':')).toBe(true);
+    expect(cells[0]).toHaveLength('LongHeader'.length);
+    expect(cells[1].endsWith(':')).toBe(true);
+    expect(cells[1]).toHaveLength(3);
+    // 输出能被解析器重新识别
+    const reparsed = parseMarkdown(schema, out);
+    const aligns: (string | null)[] = [];
+    reparsed.firstChild!.firstChild!.forEach((cell) => aligns.push(cell.attrs.align ?? null));
+    expect(aligns).toEqual(['left', 'right']);
   });
 });

@@ -156,6 +156,39 @@
       >
         ⤓头行
       </button>
+      <div class="bubble-menu-divider"></div>
+      <button
+        class="bubble-menu-btn"
+        title="列左对齐（:---）"
+        :disabled="!can('table.setColumnAlign.left')"
+        @click="exec('table.setColumnAlign.left')"
+      >
+        左齐
+      </button>
+      <button
+        class="bubble-menu-btn"
+        title="列居中对齐（:---:）"
+        :disabled="!can('table.setColumnAlign.center')"
+        @click="exec('table.setColumnAlign.center')"
+      >
+        中齐
+      </button>
+      <button
+        class="bubble-menu-btn"
+        title="列右对齐（---:）"
+        :disabled="!can('table.setColumnAlign.right')"
+        @click="exec('table.setColumnAlign.right')"
+      >
+        右齐
+      </button>
+      <button
+        class="bubble-menu-btn"
+        title="清除列对齐"
+        :disabled="!can('table.setColumnAlign.none')"
+        @click="exec('table.setColumnAlign.none')"
+      >
+        清齐
+      </button>
     </div>
 
     <!-- 链接输入区 -->

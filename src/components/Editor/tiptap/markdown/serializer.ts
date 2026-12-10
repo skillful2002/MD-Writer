@@ -340,6 +340,11 @@ const nodeSerializers: Record<string, NodeSerializer> = {
     // 收集列数
     const colCount = rows[0].childCount;
 
+    // 列对齐是 Markdown 的列级语义，由分隔行 `:---` / `:---:` / `---:` 表达；
+    // ProseMirror 无列节点，故存于单元格 align 属性，序列化时读表头行还原。
+    const columnAligns: (string | null)[] = [];
+    rows[0].forEach((cell) => columnAligns.push((cell.attrs.align as string) || null));
+
     // 计算每列最大宽度
     const colWidths: number[] = Array(colCount).fill(3); // 最小3（分隔行 ---）
     for (const row of rows) {
@@ -359,9 +364,15 @@ const nodeSerializers: Record<string, NodeSerializer> = {
       });
       state.writeLine('| ' + cells.join(' | ') + ' |');
 
-      // 在第一行（表头）后插入分隔行
+      // 在第一行（表头）后插入分隔行；冒号占一个字符，保持与列宽等长
       if (r === 0) {
-        const sep = colWidths.map(w => '-'.repeat(w));
+        const sep = colWidths.map((w, i) => {
+          const align = columnAligns[i];
+          if (align === 'left') return ':' + '-'.repeat(Math.max(w - 1, 2));
+          if (align === 'right') return '-'.repeat(Math.max(w - 1, 2)) + ':';
+          if (align === 'center') return ':' + '-'.repeat(Math.max(w - 2, 1)) + ':';
+          return '-'.repeat(w);
+        });
         state.writeLine('| ' + sep.join(' | ') + ' |');
       }
     }

@@ -556,6 +556,22 @@ html.dark .tiptap-editor pre code {
   background-color: var(--bg-color);
 }
 
+/* 列对齐：对应 Markdown 分隔行的 :--- / :---: / ---: */
+.tiptap-editor th[data-align='left'],
+.tiptap-editor td[data-align='left'] {
+  text-align: left;
+}
+
+.tiptap-editor th[data-align='center'],
+.tiptap-editor td[data-align='center'] {
+  text-align: center;
+}
+
+.tiptap-editor th[data-align='right'],
+.tiptap-editor td[data-align='right'] {
+  text-align: right;
+}
+
 .tiptap-editor tr:nth-child(even) td {
   background-color: var(--sidebar-bg);
 }

@@ -208,6 +208,17 @@ function getTokenHandlers(schema: Schema): Record<string, TokenHandler> {
 
   // ── 表格 ──
 
+  /**
+   * markdown-it 给带对齐的表格单元格输出 `style="text-align:left|center|right"`，
+   * 分隔行 `| :--- | :---: | ---: |` 会让该列每一个 th/td 都带上对应 style。
+   * 把列对齐写到每个单元格的 align 属性上（列级语义由序列化器读表头行还原）。
+   */
+  const cellAlignAttrs = (token: Token): Record<string, unknown> => {
+    const style = token.attrGet('style') || '';
+    const match = /text-align\s*:\s*(left|center|right)/.exec(style);
+    return match ? { align: match[1] } : {};
+  };
+
   handlers.table_open = (state) => {
     state.openNode(schema.nodes.table);
   };
@@ -227,8 +238,8 @@ function getTokenHandlers(schema: Schema): Record<string, TokenHandler> {
     state.closeNode();
   };
 
-  handlers.th_open = (state) => {
-    state.openNode(schema.nodes.tableHeader);
+  handlers.th_open = (state, token) => {
+    state.openNode(schema.nodes.tableHeader, cellAlignAttrs(token));
     state.openNode(schema.nodes.paragraph);
   };
   handlers.th_close = (state) => {
@@ -236,8 +247,8 @@ function getTokenHandlers(schema: Schema): Record<string, TokenHandler> {
     state.closeNode(); // tableHeader
   };
 
-  handlers.td_open = (state) => {
-    state.openNode(schema.nodes.tableCell);
+  handlers.td_open = (state, token) => {
+    state.openNode(schema.nodes.tableCell, cellAlignAttrs(token));
     state.openNode(schema.nodes.paragraph);
   };
   handlers.td_close = (state) => {

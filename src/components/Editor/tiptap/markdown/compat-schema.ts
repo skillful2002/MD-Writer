@@ -146,15 +146,25 @@ export function createMarkdownCompatSchema(): Schema {
         content: 'block+',
         tableRole: 'header_cell',
         isolating: true,
+        attrs: { align: { default: null } },
         parseDOM: [{ tag: 'th' }],
-        toDOM: () => ['th', 0],
+        toDOM: (node: PMNode) => [
+          'th',
+          node.attrs.align ? { 'data-align': node.attrs.align } : {},
+          0,
+        ],
       },
       tableCell: {
         content: 'block+',
         tableRole: 'cell',
         isolating: true,
+        attrs: { align: { default: null } },
         parseDOM: [{ tag: 'td' }],
-        toDOM: () => ['td', 0],
+        toDOM: (node: PMNode) => [
+          'td',
+          node.attrs.align ? { 'data-align': node.attrs.align } : {},
+          0,
+        ],
       },
       wikilink: {
         inline: true,

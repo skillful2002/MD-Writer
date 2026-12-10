@@ -72,6 +72,76 @@ function convertSelectionToCodeBlock(editor: TiptapEditor): boolean {
   return true;
 }
 
+type ColumnAlign = 'left' | 'center' | 'right' | null;
+
+/** 光标是否位于表格单元格内（table > row > header/cell）。 */
+function isInTableCell(editor: TiptapEditor): boolean {
+  const { $from } = editor.state.selection;
+  for (let d = $from.depth; d > 0; d--) {
+    const name = $from.node(d).type.name;
+    if (name === 'tableHeader' || name === 'tableCell') return true;
+  }
+  return false;
+}
+
+/**
+ * 设置光标所在**整列**的对齐。
+ *
+ * Markdown 的对齐是列级语义（由分隔行 `:---` / `:---:` / `---:` 决定），而 TipTap
+ * 的 setCellAttribute 只作用于当前单元格。这里遍历表格每一行，把同一列索引的
+ * 单元格 align 一起更新，保证编辑器视觉与序列化出的分隔行一致。
+ */
+function setColumnAlign(editor: TiptapEditor, align: ColumnAlign): boolean {
+  const { state } = editor;
+  const { $from } = state.selection;
+
+  let tableDepth = -1;
+  for (let d = $from.depth; d > 0; d--) {
+    if ($from.node(d).type.name === 'table') {
+      tableDepth = d;
+      break;
+    }
+  }
+  if (tableDepth < 0 || $from.depth < tableDepth + 2) return false;
+
+  const tableStart = $from.before(tableDepth);
+  const tableNode = $from.node(tableDepth);
+  const rowStart = $from.before(tableDepth + 1);
+  const rowNode = $from.node(tableDepth + 1);
+  const cellPos = $from.before(tableDepth + 2);
+
+  // 当前单元格在所在行内的列索引
+  let colIndex = -1;
+  let cellIdx = 0;
+  let cellOffset = 0;
+  rowNode.forEach((cell) => {
+    if (colIndex < 0 && rowStart + 1 + cellOffset === cellPos) colIndex = cellIdx;
+    cellIdx += 1;
+    cellOffset += cell.nodeSize;
+  });
+  if (colIndex < 0) return false;
+
+  const tr = state.tr;
+  let rowOffset = 0;
+  tableNode.forEach((row) => {
+    let idx = 0;
+    let offset = 0;
+    row.forEach((cell) => {
+      if (idx === colIndex) {
+        const pos = tableStart + 1 + rowOffset + 1 + offset;
+        tr.setNodeMarkup(pos, undefined, { ...cell.attrs, align });
+      }
+      idx += 1;
+      offset += cell.nodeSize;
+    });
+    rowOffset += row.nodeSize;
+  });
+
+  if (!tr.docChanged) return false;
+  editor.view.dispatch(tr);
+  return true;
+}
+
 export function runBubbleMenuAction(
   editor: TiptapEditor | null,
   type: string,
@@ -146,6 +216,19 @@ export function runBubbleMenuAction(
     case 'table.toggleHeaderRow':
       chain.toggleHeaderRow().run();
       break;
+    // ── 列对齐（Markdown :--- / :---: / ---:）──
+    case 'table.setColumnAlign.left':
+      setColumnAlign(editor, 'left');
+      break;
+    case 'table.setColumnAlign.center':
+      setColumnAlign(editor, 'center');
+      break;
+    case 'table.setColumnAlign.right':
+      setColumnAlign(editor, 'right');
+      break;
+    case 'table.setColumnAlign.none':
+      setColumnAlign(editor, null);
+      break;
   }
 }
 
@@ -172,6 +255,11 @@ export function canRunTableCommand(editor: TiptapEditor | null, commandId: strin
       return editor.can().toggleHeaderColumn();
     case 'table.toggleHeaderRow':
       return editor.can().toggleHeaderRow();
+    case 'table.setColumnAlign.left':
+    case 'table.setColumnAlign.center':
+    case 'table.setColumnAlign.right':
+    case 'table.setColumnAlign.none':
+      return isInTableCell(editor);
     default:
       return false;
   }
