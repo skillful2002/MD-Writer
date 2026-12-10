@@ -66,7 +66,7 @@ import { applySpellcheck, resolveSpellcheckAttribute } from './tiptap/editor-spe
 import { handleEditorLinkClick } from './tiptap/editor-link-click';
 import { useSettingsStore } from '../../stores/settings';
 import { writeText } from '../../services/tauri/clipboard';
-import { findActiveOutlinePos } from './outline-active';
+import { findActiveOutlinePos, findOutlinePosForCursor } from './outline-active';
 import BubbleMenuComponent from './views/BubbleMenu.vue';
 import SlashMenu from './views/SlashMenu.vue';
 import SearchBar from './SearchBar.vue';
@@ -233,6 +233,7 @@ function createEditor(content: string) {
     onSelectionUpdate: ({ editor: ed }) => {
       updateBubbleMenu(ed as unknown as TiptapEditor);
       emitCursorInfo(ed as unknown as TiptapEditor);
+      reportActiveOutlineFromCursor(ed as unknown as TiptapEditor);
     },
   });
 
@@ -479,6 +480,15 @@ onBeforeUnmount(() => {
 
 let activeScrollFrame = 0;
 let lastActiveOutlinePos: number | null = null;
+
+/** 选区变化（点击标题 / 拖动选区 / 键盘移动光标）时按光标所在章节上报高亮。 */
+function reportActiveOutlineFromCursor(ed: TiptapEditor) {
+  const activePos = findOutlinePosForCursor(extractEditorOutline(ed), ed.state.selection.from);
+  if (activePos !== lastActiveOutlinePos) {
+    lastActiveOutlinePos = activePos;
+    emit('update', { activeOutlinePos: activePos });
+  }
+}
 
 function measureAndReportActiveOutline() {
   activeScrollFrame = 0;

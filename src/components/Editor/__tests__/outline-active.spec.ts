@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { ancestorsToExpand, findActiveOutlinePos } from '../outline-active';
+import {
+  ancestorsToExpand,
+  findActiveOutlinePos,
+  findOutlinePosForCursor,
+} from '../outline-active';
 
 describe('findActiveOutlinePos', () => {
   const headings = [
@@ -28,6 +32,37 @@ describe('findActiveOutlinePos', () => {
 
   it('滚到底部、所有标题都在判定线上方时取最后一个', () => {
     expect(findActiveOutlinePos(headings, 9999)).toBe(60);
+  });
+});
+
+describe('findOutlinePosForCursor', () => {
+  const headings = [
+    { pos: 1 },
+    { pos: 20 },
+    { pos: 40 },
+    { pos: 60 },
+  ];
+
+  it('无标题时返回 null', () => {
+    expect(findOutlinePosForCursor([], 50)).toBeNull();
+  });
+
+  it('光标在首个标题之前时取第一个', () => {
+    expect(findOutlinePosForCursor(headings, 0)).toBe(1);
+  });
+
+  it('光标落在标题内部时选中该标题', () => {
+    expect(findOutlinePosForCursor(headings, 22)).toBe(20);
+    expect(findOutlinePosForCursor(headings, 40)).toBe(40);
+  });
+
+  it('光标在两个标题之间时选中前一个（所在章节）', () => {
+    expect(findOutlinePosForCursor(headings, 30)).toBe(20);
+    expect(findOutlinePosForCursor(headings, 59)).toBe(40);
+  });
+
+  it('光标越过最后一个标题时仍选中最后一个', () => {
+    expect(findOutlinePosForCursor(headings, 999)).toBe(60);
   });
 });
 

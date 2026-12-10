@@ -43,6 +43,29 @@ export function findActiveOutlinePos(
 }
 
 /**
+ * 依据光标位置求当前所在章节的标题 pos（供点击标题 / 移动选区时反向高亮）。
+ *
+ * headings 按文档顺序传入（pos 单调递增）。规则：取最后一个 pos <= cursorPos 的标题，
+ * 即光标所在标题或光标之前最近的标题；光标在首个标题之前时取第一个；无标题返回 null。
+ */
+export function findOutlinePosForCursor(
+  headings: ReadonlyArray<{ pos: number }>,
+  cursorPos: number,
+): number | null {
+  if (headings.length === 0) return null;
+
+  let activePos = headings[0].pos;
+  for (const heading of headings) {
+    if (heading.pos <= cursorPos) {
+      activePos = heading.pos;
+    } else {
+      break;
+    }
+  }
+  return activePos;
+}
+
+/**
  * 求激活标题处于折叠子树中时需要展开的祖先 pos 列表。
  *
  * items 按文档顺序、level 为标题层级。沿层级栈回溯激活项，把栈中仍在
