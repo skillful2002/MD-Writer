@@ -2,6 +2,18 @@
 
 本文档记录 MD Writer 各版本的变更内容，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/)。
 
+## [v2.2.1]
+
+> 修复大纲反向高亮上线后发现的点击跳转失效问题。
+
+### 修复
+- **大纲点击不跳转**：修复 `updateBubbleMenu` 在光标停在块末尾（gap position）时越界崩溃的问题。
+  - wikilink 源码检测的 `child()` 在 `index() === childCount` 时抛 `RangeError`，异常沿 `onSelectionUpdate` 冒泡杀死 `scrollToPosition` 的滚动逻辑；程序化选区（如大纲跳转设到标题行尾）常落在这种位置。
+  - 修复为 `childIndex < childCount` 才取 child，gap 位置直接跳过检测。
+
+### 优化
+- 路线图补充 P6.5「数据安全（保存前快照 / 文档历史）」规划，合并原 P9 文档历史版本项。
+
 ## [v2.2.0]
 
 > 编辑体验补齐：新增定义列表与表格列对齐两类 Markdown 语法，接通转到行、纯文本粘贴、拼写检查与链接点击，大纲支持随光标与滚动反向高亮；同时修复中文输入法下列表被拆成两个空列表项的问题。

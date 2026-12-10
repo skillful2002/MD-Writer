@@ -118,6 +118,31 @@ MD Writer 是一款跨平台 Markdown 编辑器，目标是用桌面原生边界
       自定义快捷键 / 菜单 / 命令面板走 dispatcher 异步读取剪贴板；源码模式沿用 textarea 原生粘贴，
       编辑 / 阅读模式复用 `insertMarkdown` 按 Markdown 结构插入
 
+### P6.5：数据安全（保存前快照 / 文档历史）
+
+背景：`src-tauri/src/commands/document.rs:188` 的 `atomic_write` 已是「临时文件 + `sync_all` +
+`rename`」，macOS / Linux 上不会写出半截文件，但**覆盖即销毁**旧内容——没有 `.bak`、没有快照、
+没有恢复入口。`autoSave` 默认关闭、间隔 30 秒（`src/stores/settings.ts:64`），一旦开启，误改会在
+30 秒内被写盘固化。另外 Windows 分支是 `remove_file` 后再 `rename`，两步之间留有非原子窗口期。
+结论：自动备份与 P9 原「文档历史版本」是同一件事，合并为这一项，优先级提到多标签页之前。
+
+- [ ] S1 保存前快照 + 历史列表 + 另存为（先落地，够用）
+  - 存储：文档同目录 `.md-writer-history/<文件名>.<YYYYMMDD-HHmmss>.md`；隐藏目录，后续可配全局目录
+  - 触发：`save_document` 内、`atomic_write` 之前快照**磁盘上的旧内容**（不是内存新内容）；
+    新旧内容相同则跳过；自动保存按「距上次快照 ≥ 5 分钟」节流，手动保存可强制快照
+  - 命令：`list_document_history` / `read_document_history` / `restore_document_history` /
+    `clear_document_history`；`restore` 默认另存为（`<名>.restored.md`），不直接覆盖当前文档
+  - 前端：菜单「文件 → 历史版本…」+ `src/components/History/HistoryPanel.vue`
+    （列表按时间倒序、只读预览、另存为、单份删除、空态提示）
+  - 设置：`保留历史版本` 开关 + 保留份数（默认 30）+ 保留天数（默认 7）+ 备份位置（同目录 / 全局）
+  - 清理：保存时按份数 / 天数清理旧快照；清理失败只记日志，不阻断保存
+  - 配套必做：`workspace.rs` 的 `list_directory` 过滤以 `.` 开头的隐藏目录（否则 `.md-writer-history`
+    会出现在文件树里）；文件 watcher 忽略该目录，避免快照写入触发树刷新抖动
+- [ ] S2 增强：历史版本 Diff 视图（复用 AI Dock 已有版本对比）、全局备份目录索引、保留策略设置页
+- [ ] 顺手修 Windows `atomic_write` 窗口期：`rename` 失败再 `remove` 重试，或改用 `ReplaceFileW`
+- [ ] 测试：Rust 侧快照生成 / 内容去重 / 节流 / 保留清理（含只读磁盘旧内容的断言）；
+      前端 `HistoryPanel` 渲染、另存为调用、空态
+
 ### P7：文档组织（当前与 Typora 差距最大的一块）
 
 - [ ] 多标签页：`src/stores/file.ts` 由单文档模型改为 `tabs[] + activeTabId`，
@@ -146,7 +171,7 @@ MD Writer 是一款跨平台 Markdown 编辑器，目标是用桌面原生边界
 ### P9：长期方向
 
 - [ ] 图床上传（PicGo 协议），解决「必须先保存文档才能插图」的限制
-- [ ] 文档历史版本：保存时写入 `.history/` 快照 + Diff 视图
+- 文档历史版本 → 已并入 P6.5（保存前快照 / 文档历史），不再单列
 - [ ] 更强的插件化或扩展点设计
 - [ ] 更稳定的多窗口协同体验
 - [ ] 更完整的文档资源管理能力
