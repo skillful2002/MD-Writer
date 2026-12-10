@@ -127,7 +127,7 @@ export function useEditorSearch(editor: Ref<TiptapEditor | null>) {
     if (!useRegex) return replacement;
     const doc = editor.value!.state.doc;
     const matchedText = doc.textBetween(match.from, match.to, '\n');
-    let m: RegExpExecArray | null = null;
+    let m: RegExpExecArray | null;
     try {
       m = new RegExp(searchQuery, caseSensitive ? 'g' : 'gi').exec(matchedText);
     } catch {
