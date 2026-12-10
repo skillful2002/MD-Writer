@@ -337,6 +337,30 @@ function confirmGotoLine(line: number) {
   editorRef.value?.gotoLine?.(line);
 }
 
+// 源码模式的 textarea 输入都是用户编辑：先写回内容，再补脏状态。
+// setContent 本身只在 hasUserEdit 后标脏，这里显式标记，避免「已输入但未保存」。
+function handleSourceContentUpdate(content: string) {
+  fileStore.setContent(content);
+  fileStore.markUserEdit();
+}
+
+// ── 纯文本粘贴（Ctrl/Cmd+Shift+V）──────────────────────────────
+// 编辑 / 阅读模式把纯文本按 Markdown 结构解析后插入（复用 insertMarkdown），
+// 源码模式直接替换 textarea 选区；脏状态由 handleSourceContentUpdate 统一处理。
+async function insertPlainText(text: string): Promise<boolean> {
+  if (!text) {
+    return false;
+  }
+  if (isSourceMode.value) {
+    if (!sourceEditorRef.value) {
+      return false;
+    }
+    sourceEditorRef.value.insertPlainText(text);
+    return true;
+  }
+  return (await editorRef.value?.insertMarkdown?.(text)) ?? false;
+}
+
 function showAbout() {
   isAboutModalOpen.value = true;
 }
@@ -363,6 +387,7 @@ const { executeCommand } = useCommandDispatcher({
   openCommandPalette,
   openShortcuts: openShortcutsModal,
   openGotoLine,
+  insertPlainText,
   toggleFocusMode: () => settingsStore.toggleFocusMode(),
   toggleOutline,
   showAbout,
@@ -392,6 +417,7 @@ useAppDomEvents({
   },
   toggleFocusMode: () => settingsStore.toggleFocusMode(),
   showImagePasteWarning,
+  insertPlainText,
 });
 
 watch(
@@ -527,7 +553,7 @@ onUnmounted(() => {
           ref="sourceEditorRef"
           :content="fileStore.currentFile.content"
           :initial-line="pendingCursorLine"
-          @update-content="fileStore.setContent"
+          @update-content="handleSourceContentUpdate"
           @cursor="handleSourceCursor"
         />
 

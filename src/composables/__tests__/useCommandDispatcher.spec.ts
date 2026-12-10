@@ -11,6 +11,12 @@ vi.mock('../../services/tauri/window', () => ({
   revealStartupOpenLog: vi.fn(),
 }));
 
+// 菜单 / 命令面板路径没有原生 paste 事件，只能异步读剪贴板；
+// 单测里固定给出一段纯文本，验证「读到的内容交给 insertPlainText」。
+vi.mock('../../services/tauri/clipboard', () => ({
+  readText: vi.fn(async () => '粘贴的文本'),
+}));
+
 function createDispatcher() {
   const activeViewMode = ref<'editor' | 'image'>('editor');
   const isSourceMode = ref(false);
@@ -40,11 +46,11 @@ function createDispatcher() {
   const openCommandPalette = vi.fn();
   const openShortcuts = vi.fn();
   const openGotoLine = vi.fn();
+  const insertPlainText = vi.fn(async () => true);
   const toggleFocusMode = vi.fn();
   const showAbout = vi.fn();
   const toggleFullscreen = vi.fn();
   const handleQuit = vi.fn();
-
 
   const dispatcher = useCommandDispatcher({
     editorRef: ref({
@@ -70,6 +76,7 @@ function createDispatcher() {
     openCommandPalette,
     openShortcuts,
     openGotoLine,
+    insertPlainText,
     toggleFocusMode,
     showAbout,
     toggleFullscreen,
@@ -103,6 +110,7 @@ function createDispatcher() {
       openCommandPalette,
       openShortcuts,
       openGotoLine,
+      insertPlainText,
       toggleFocusMode,
       showAbout,
       toggleFullscreen,
@@ -206,6 +214,7 @@ describe('useCommandDispatcher', () => {
       openCommandPalette: vi.fn(),
       openShortcuts: vi.fn(),
       openGotoLine: vi.fn(),
+      insertPlainText: vi.fn(async () => true),
       toggleFocusMode: vi.fn(),
       showAbout: vi.fn(),
       toggleFullscreen: vi.fn(),
@@ -245,6 +254,7 @@ describe('useCommandDispatcher', () => {
       openCommandPalette: vi.fn(),
       openShortcuts: vi.fn(),
       openGotoLine: vi.fn(),
+      insertPlainText: vi.fn(async () => true),
       toggleFocusMode: vi.fn(),
       showAbout: vi.fn(),
       toggleFullscreen: vi.fn(),

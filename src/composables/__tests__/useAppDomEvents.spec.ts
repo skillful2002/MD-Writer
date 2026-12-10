@@ -18,10 +18,7 @@ describe('useAppDomEvents.onCopy', () => {
       slashMenuItems: ref([]),
       slashMenuCommand: ref(() => {}),
     });
-    const doc = parseMarkdown(
-      getSchema(extensions),
-      '```json\n{\n  "msg": "hi"\n}\n```\n',
-    );
+    const doc = parseMarkdown(getSchema(extensions), '```json\n{\n  "msg": "hi"\n}\n```\n');
     const editor = new Editor({ extensions, content: doc.toJSON() as never });
     const view = editor.view;
     vi.spyOn(view, 'hasFocus').mockReturnValue(true);
@@ -55,6 +52,7 @@ describe('useAppDomEvents.onCopy', () => {
       clearFullscreenPreview: () => {},
       toggleFocusMode: () => {},
       showImagePasteWarning: () => {},
+      insertPlainText: async () => true,
     });
 
     // 构造一个落在编辑器 DOM 内的选区，让 isSelectionInsideEditor 通过。
@@ -106,6 +104,7 @@ describe('useAppDomEvents.onCopy', () => {
       clearFullscreenPreview: () => {},
       toggleFocusMode: () => {},
       showImagePasteWarning: () => {},
+      insertPlainText: async () => true,
     });
 
     const textNode = view.dom.querySelector('h1')?.firstChild ?? view.dom.firstChild;
@@ -122,5 +121,133 @@ describe('useAppDomEvents.onCopy', () => {
     expect(preventDefault).toHaveBeenCalled();
     expect(setData).toHaveBeenCalledWith('text/plain', '# 标题\n\n普通 **加粗** 文本\n');
     editor.destroy();
+  });
+});
+
+/**
+ * 纯文本粘贴（Ctrl/Cmd+Shift+V）回归：
+ * keydown 阶段不能 preventDefault（否则原生 paste 不会触发、拿不到 clipboardData），
+ * 只能「上膛」；由捕获阶段的 paste 处理器读 text/plain 后交给 insertPlainText。
+ */
+describe('useAppDomEvents plain-text paste', () => {
+  function setup(
+    options: {
+      isSourceMode?: boolean;
+      executeCommand?: (commandId: string, source: 'shortcut') => Promise<boolean>;
+    } = {},
+  ) {
+    const insertPlainText = vi.fn(async () => true);
+    const isSourceMode = ref(options.isSourceMode ?? false);
+    const pastePlain = { id: 'edit.pastePlainText' } as never;
+    const executeCommand = options.executeCommand ?? vi.fn(async () => false);
+
+    const api = useAppDomEvents({
+      editorRef: ref(null),
+      activeViewMode: ref<'editor' | 'image'>('editor'),
+      isSourceMode,
+      isFullscreenPreview: ref(false),
+      isFocusMode: () => false,
+      customShortcuts: () => ({}),
+      findCommandByShortcut: () => pastePlain,
+      executeCommand,
+      clearFullscreenPreview: () => {},
+      toggleFocusMode: () => {},
+      showImagePasteWarning: () => {},
+      insertPlainText,
+    });
+    return { api, insertPlainText, executeCommand, isSourceMode };
+  }
+
+  // 编辑器 DOM 带有 .tiptap-editor，paste 处理器据此判断事件来自编辑器内部。
+  function createEditorContainer() {
+    const container = document.createElement('div');
+    container.className = 'tiptap-editor';
+    document.body.appendChild(container);
+    return container;
+  }
+
+  function fakePasteEvent(text: string, target: EventTarget) {
+    const preventDefault = vi.fn();
+    const event = {
+      clipboardData: { getData: vi.fn((type: string) => (type === 'text/plain' ? text : '')) },
+      preventDefault,
+      target,
+    } as unknown as ClipboardEvent;
+    return { event, preventDefault };
+  }
+
+  it('inserts plain text read from clipboard after the shortcut arms paste', async () => {
+    const { api, insertPlainText } = setup();
+    const container = createEditorContainer();
+    const keydown = {
+      key: 'v',
+      metaKey: true,
+      shiftKey: true,
+      ctrlKey: false,
+      altKey: false,
+      target: container,
+      preventDefault: vi.fn(),
+    } as unknown as KeyboardEvent;
+
+    await api.handleKeyDown(keydown);
+    // 交给原生 paste：不得在 keydown 阶段拦掉默认行为。
+    expect(keydown.preventDefault).not.toHaveBeenCalled();
+
+    const { event, preventDefault } = fakePasteEvent('# 标题\n\n- 列表项', container);
+    api.onPaste(event);
+
+    expect(preventDefault).toHaveBeenCalled();
+    expect(insertPlainText).toHaveBeenCalledWith('# 标题\n\n- 列表项');
+  });
+
+  it('ignores ordinary paste that was not armed by the shortcut', () => {
+    const { api, insertPlainText } = setup();
+    const { event, preventDefault } = fakePasteEvent('普通粘贴', createEditorContainer());
+
+    api.onPaste(event);
+
+    expect(preventDefault).not.toHaveBeenCalled();
+    expect(insertPlainText).not.toHaveBeenCalled();
+  });
+
+  it('lets the source textarea handle plain-text paste natively', async () => {
+    const { api, insertPlainText } = setup({ isSourceMode: true });
+    const container = createEditorContainer();
+    const keydown = {
+      key: 'v',
+      metaKey: true,
+      shiftKey: true,
+      ctrlKey: false,
+      altKey: false,
+      target: container,
+      preventDefault: vi.fn(),
+    } as unknown as KeyboardEvent;
+
+    await api.handleKeyDown(keydown);
+    api.onPaste(fakePasteEvent('code', container).event);
+
+    expect(insertPlainText).not.toHaveBeenCalled();
+  });
+
+  it('falls back to the command dispatcher for a customized shortcut', async () => {
+    const executeCommand = vi.fn(async () => true);
+    const { api, insertPlainText } = setup({ executeCommand });
+    const container = createEditorContainer();
+    const keydown = {
+      key: 'v',
+      metaKey: true,
+      shiftKey: false,
+      ctrlKey: false,
+      altKey: true,
+      target: container,
+      preventDefault: vi.fn(),
+    } as unknown as KeyboardEvent;
+
+    await api.handleKeyDown(keydown);
+
+    expect(keydown.preventDefault).toHaveBeenCalled();
+    expect(executeCommand).toHaveBeenCalledWith('edit.pastePlainText', 'shortcut');
+    api.onPaste(fakePasteEvent('text', container).event);
+    expect(insertPlainText).not.toHaveBeenCalled();
   });
 });

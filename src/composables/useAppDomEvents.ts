@@ -1,6 +1,6 @@
 import type { Ref } from 'vue';
 import { onMounted, onUnmounted } from 'vue';
-import type { CommandDefinition } from '../commands/registry';
+import { eventToKeyString, type CommandDefinition } from '../commands/registry';
 import { isRangeInCodeBlock } from '../components/Editor/tiptap/selection-context';
 
 export interface AppDomEditorApi {
@@ -35,6 +35,8 @@ export interface AppDomEventsOptions {
   clearFullscreenPreview: () => void;
   toggleFocusMode: () => void | Promise<void>;
   showImagePasteWarning: (message: string) => void;
+  /** 把一段纯文本按 Markdown 结构插入当前视图（编辑 / 阅读 / 源码）。 */
+  insertPlainText: (text: string) => boolean | Promise<boolean>;
 }
 
 export function useAppDomEvents(options: AppDomEventsOptions) {
@@ -105,6 +107,37 @@ export function useAppDomEvents(options: AppDomEventsOptions) {
     }
   };
 
+  // ── 纯文本粘贴（Ctrl/Cmd+Shift+V）────────────────────────────
+  // keydown 阶段不能 preventDefault，否则原生 paste 事件不会触发、
+  // 也就拿不到 clipboardData。这里只「上膛」，真正的插入交给捕获阶段的 paste。
+  let plainPasteArmed = false;
+  let plainPasteTimer = 0;
+
+  function disarmPlainPaste() {
+    plainPasteArmed = false;
+    if (plainPasteTimer) {
+      window.clearTimeout(plainPasteTimer);
+      plainPasteTimer = 0;
+    }
+  }
+
+  function onPaste(event: ClipboardEvent) {
+    if (!plainPasteArmed) return;
+    disarmPlainPaste();
+
+    if (options.activeViewMode.value !== 'editor') return;
+    // 源码视图的 textarea 原生粘贴本就是纯文本，放行即可。
+    if (options.isSourceMode.value) return;
+
+    const target = event.target as HTMLElement | null;
+    if (!target?.closest('.tiptap-editor')) return;
+
+    const text = event.clipboardData?.getData('text/plain') ?? '';
+    event.preventDefault();
+    if (!text) return;
+    void options.insertPlainText(text);
+  }
+
   async function handleKeyDown(event: KeyboardEvent) {
     const target = event.target as HTMLElement | null;
     if (target?.closest('[data-shortcut-capture="true"]')) {
@@ -112,6 +145,22 @@ export function useAppDomEvents(options: AppDomEventsOptions) {
     }
 
     const command = options.findCommandByShortcut(event, options.customShortcuts());
+    if (command?.id === 'edit.pastePlainText') {
+      // 只有默认 Cmd/Ctrl+Shift+V 会产生原生 paste 事件，才能从 clipboardData
+      // 同步取到 text/plain。用户若把这个命令改成别的快捷键，就没有对应的
+      // paste 事件，必须继续走下面的 dispatcher 路径异步读剪贴板，否则命令失效。
+      if (eventToKeyString(event) === 'Mod-Shift-v') {
+        // 交给原生 paste：编辑/阅读视图稍后由 onPaste 读取 text/plain，
+        // 源码视图直接沿用浏览器默认粘贴。菜单/命令面板路径走 dispatcher。
+        disarmPlainPaste();
+        if (options.activeViewMode.value === 'editor' && !options.isSourceMode.value) {
+          plainPasteArmed = true;
+          plainPasteTimer = window.setTimeout(disarmPlainPaste, 800);
+        }
+        return;
+      }
+    }
+
     if (command) {
       if (
         target?.closest('.tiptap-editor') &&
@@ -138,12 +187,15 @@ export function useAppDomEvents(options: AppDomEventsOptions) {
 
   onMounted(() => {
     document.addEventListener('copy', onCopy);
+    document.addEventListener('paste', onPaste, true);
     window.addEventListener('image-paste-warning', handleImagePasteWarning as EventListener);
     window.addEventListener('keydown', handleKeyDown);
   });
 
   onUnmounted(() => {
     document.removeEventListener('copy', onCopy);
+    document.removeEventListener('paste', onPaste, true);
+    disarmPlainPaste();
     window.removeEventListener('keydown', handleKeyDown);
     window.removeEventListener('image-paste-warning', handleImagePasteWarning as EventListener);
   });
@@ -151,5 +203,6 @@ export function useAppDomEvents(options: AppDomEventsOptions) {
   return {
     handleKeyDown,
     onCopy,
+    onPaste,
   };
 }

@@ -161,8 +161,25 @@ function gotoLine(line: number) {
   emitCursor();
 }
 
+// 「纯文本粘贴」（源码模式）：textarea 自身粘贴本就是纯文本，
+// 这里供菜单项 / 命令面板在键盘路径之外触发时使用：
+// 有选区替换选区，无选区插入到光标处，并把光标移到插入内容之后。
+function insertPlainText(text: string) {
+  const ta = textareaRef.value;
+  if (!ta || !text) return;
+  const start = ta.selectionStart;
+  const end = ta.selectionEnd;
+  ta.setRangeText(text, start, end, 'end');
+  ta.focus({ preventScroll: true });
+  emit('update-content', ta.value);
+  currentLine.value = ta.value.slice(0, ta.selectionStart).split('\n').length;
+  syncScroll();
+  emitCursor();
+}
+
 defineExpose({
   gotoLine: (line: number) => gotoLine(line),
+  insertPlainText: (text: string) => insertPlainText(text),
   getTotalLines: () => Math.max(1, props.content.split('\n').length),
   getCurrentLine: () => currentLine.value,
 });

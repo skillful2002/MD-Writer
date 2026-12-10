@@ -35,6 +35,7 @@ fn build_menu(
     let redo_accel = accelerator(shortcuts, "editor.redo", Some("CmdOrCtrl+Shift+Z"));
     let find_accel = accelerator(shortcuts, "edit.find", Some("CmdOrCtrl+F"));
     let replace_accel = accelerator(shortcuts, "edit.replace", Some("CmdOrCtrl+H"));
+    let paste_plain_accel = accelerator(shortcuts, "edit.pastePlainText", Some("CmdOrCtrl+Shift+V"));
     let goto_line_accel = accelerator(shortcuts, "edit.gotoLine", Some("CmdOrCtrl+G"));
     let palette_accel = accelerator(shortcuts, "edit.commandPalette", Some("CmdOrCtrl+K"));
 
@@ -173,6 +174,7 @@ fn build_menu(
             &PredefinedMenuItem::separator(app)?,
             &MenuItem::with_id(app, "edit.find", "查找", true, find_accel.as_deref())?,
             &MenuItem::with_id(app, "edit.replace", "替换", true, replace_accel.as_deref())?,
+            &MenuItem::with_id(app, "edit.pastePlainText", "纯文本粘贴", true, paste_plain_accel.as_deref())?,
             &MenuItem::with_id(app, "edit.gotoLine", "跳转到行", true, goto_line_accel.as_deref())?,
             &PredefinedMenuItem::separator(app)?,
             &MenuItem::with_id(

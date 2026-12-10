@@ -377,6 +377,17 @@ export const COMMANDS: CommandDefinition[] = [
     palette: true,
   },
   {
+    id: 'edit.pastePlainText',
+    title: '纯文本粘贴',
+    description: '按 Markdown 结构解析剪贴板纯文本后插入，丢弃原有格式',
+    icon: '📋',
+    scope: 'app',
+    group: 'edit',
+    defaultShortcut: 'Mod-Shift-v',
+    menuSection: 'edit',
+    palette: true,
+  },
+  {
     id: 'edit.gotoLine',
     title: '跳转到行',
     description: '按行号跳转并把该行滚动到视口约 40% 高度',
@@ -630,6 +641,7 @@ export const WINDOW_TITLEBAR_MENUS: Array<{
       'separator',
       'edit.find',
       'edit.replace',
+      'edit.pastePlainText',
       'edit.gotoLine',
       'edit.commandPalette',
     ],
@@ -667,7 +679,10 @@ export function getCommand(commandId: string): CommandDefinition | undefined {
   return COMMAND_LOOKUP.get(commandId);
 }
 
-export function getShortcut(command: CommandDefinition, customShortcuts: Record<string, string> = {}): string | null {
+export function getShortcut(
+  command: CommandDefinition,
+  customShortcuts: Record<string, string> = {},
+): string | null {
   return customShortcuts[command.id] ?? command.defaultShortcut ?? null;
 }
 
@@ -675,8 +690,9 @@ export function getShortcutCommands(
   customShortcuts: Record<string, string> = {},
   options: { includePaletteOnly?: boolean } = {},
 ): ShortcutCommand[] {
-  return COMMANDS
-    .filter((command) => (options.includePaletteOnly ? command.palette !== false : true))
+  return COMMANDS.filter((command) =>
+    options.includePaletteOnly ? command.palette !== false : true,
+  )
     .map((command) => {
       const shortcut = getShortcut(command, customShortcuts);
       if (!shortcut) return null;
@@ -802,7 +818,9 @@ export function toTauriAccelerator(shortcut: string): string {
   return key ? [...modifiers, key].join('+') : modifiers.join('+');
 }
 
-export function getMenuShortcuts(customShortcuts: Record<string, string> = {}): Record<string, string> {
+export function getMenuShortcuts(
+  customShortcuts: Record<string, string> = {},
+): Record<string, string> {
   return COMMANDS.reduce<Record<string, string>>((acc, command) => {
     if (!command.menuSection) {
       return acc;

@@ -3,6 +3,7 @@ import type { CommandSource } from '../commands/registry';
 import { getCommand, isAiCommand } from '../commands/registry';
 import { openUrl } from '../services/tauri/opener';
 import { revealStartupOpenLog } from '../services/tauri/window';
+import { readText } from '../services/tauri/clipboard';
 
 type ViewMode = 'editor' | 'image';
 
@@ -33,6 +34,9 @@ export interface CommandDispatcherOptions {
   openShortcuts: () => void;
   /** 打开「跳转到行」输入框（编辑 / 阅读 / 源码三种模式共用同一入口）。 */
   openGotoLine: () => void;
+  /** 把一段纯文本按 Markdown 结构插入当前视图（编辑 / 阅读 / 源码）。
+   *  菜单与命令面板无法同步读取剪贴板，由这里异步读取后调用。 */
+  insertPlainText: (text: string) => boolean | Promise<boolean>;
   toggleFocusMode: () => void | Promise<void>;
   showAbout: () => void | Promise<void>;
   toggleFullscreen: () => void | Promise<void>;
@@ -48,11 +52,7 @@ export interface CommandDispatcherOptions {
 }
 
 export function useCommandDispatcher(options: CommandDispatcherOptions) {
-  const {
-    editorRef,
-    activeViewMode,
-    isSourceMode,
-  } = options;
+  const { editorRef, activeViewMode, isSourceMode } = options;
 
   function canRunEditorShortcut() {
     if (activeViewMode.value !== 'editor' || isSourceMode.value) {
@@ -61,7 +61,10 @@ export function useCommandDispatcher(options: CommandDispatcherOptions) {
     return editorRef.value?.hasFocus?.() ?? false;
   }
 
-  async function executeCommand(commandId: string, source: CommandSource = 'menu'): Promise<boolean> {
+  async function executeCommand(
+    commandId: string,
+    source: CommandSource = 'menu',
+  ): Promise<boolean> {
     // 动态历史菜单项：file.openRecent.<index>（文件夹）与 file.openRecentFile.<index>（文件）
     if (commandId.startsWith('file.openRecentFile.')) {
       const index = Number.parseInt(commandId.slice('file.openRecentFile.'.length), 10);
@@ -147,6 +150,13 @@ export function useCommandDispatcher(options: CommandDispatcherOptions) {
       case 'edit.gotoLine':
         options.openGotoLine();
         return true;
+      case 'edit.pastePlainText': {
+        const text = await readText();
+        if (!text) {
+          return false;
+        }
+        return await options.insertPlainText(text);
+      }
       case 'edit.commandPalette':
         options.openCommandPalette();
         return true;
