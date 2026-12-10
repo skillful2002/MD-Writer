@@ -66,6 +66,7 @@ import { applySpellcheck, resolveSpellcheckAttribute } from './tiptap/editor-spe
 import { handleEditorLinkClick } from './tiptap/editor-link-click';
 import { useSettingsStore } from '../../stores/settings';
 import { writeText } from '../../services/tauri/clipboard';
+import { findActiveOutlinePos } from './outline-active';
 import BubbleMenuComponent from './views/BubbleMenu.vue';
 import SlashMenu from './views/SlashMenu.vue';
 import SearchBar from './SearchBar.vue';
@@ -78,6 +79,8 @@ type EditorUpdatePayload = {
   cursor?: { line: number; col: number };
   selectionText?: string;
   outline?: EditorOutlineItem[];
+  /** 大纲反向高亮：当前视口顶部对应的标题 pos（编辑器滚动时更新）。 */
+  activeOutlinePos?: number | null;
 };
 
 const props = defineProps<{ initialContent?: string; initialLine?: number | null }>();
@@ -142,6 +145,8 @@ function createEditor(content: string) {
   }
   // 新编辑器实例 = 文档内容可能整体替换，旧选区范围不再有效。
   lastNonEmptySelection = null;
+  // 新文档的大纲位置从头计算，清掉上一文档的缓存避免漏报首次高亮
+  lastActiveOutlinePos = null;
 
   const extensions = createEditorExtensions({
     slashMenuRef,
@@ -267,6 +272,8 @@ const debouncedUpdate = debounce((ed: TiptapEditor) => {
   const outline = extractEditorOutline(ed);
 
   emit('update', { wordCount, outline });
+  // 编辑导致标题位置变化后重新测量当前高亮，避免旧 pos 失效后高亮空窗
+  scheduleActiveOutlineUpdate();
 }, 300);
 
 function emitCursorInfo(ed: TiptapEditor) {
@@ -438,6 +445,8 @@ onMounted(() => {
     // 捕获阶段监听，先于 ProseMirror 内层监听处理图片拖放
     wrap.addEventListener('dragover', onEditorDragOver, true);
     wrap.addEventListener('drop', onEditorDrop, true);
+    // 大纲反向高亮：滚动容器被动监听 scroll，rAF 节流计算当前标题
+    wrap.addEventListener('scroll', scheduleActiveOutlineUpdate, { passive: true });
   }
   // 源码/编辑模式切换后，把光标恢复到切换前所在的源码行
   // 同步调用：editor 已在本 onMounted 创建完成，滚动在 scrollToPosition 内部 rAF 异步完成，
@@ -445,6 +454,9 @@ onMounted(() => {
   const initialLine = props.initialLine;
   if (initialLine && initialLine > 0) {
     scrollToLine(initialLine);
+  } else {
+    // 初次打开文档也要高亮首个标题（scroll 事件此时通常尚未触发）
+    scheduleActiveOutlineUpdate();
   }
 });
 
@@ -453,13 +465,61 @@ onBeforeUnmount(() => {
   if (wrap) {
     wrap.removeEventListener('dragover', onEditorDragOver, true);
     wrap.removeEventListener('drop', onEditorDrop, true);
+    wrap.removeEventListener('scroll', scheduleActiveOutlineUpdate);
   }
+  if (activeScrollFrame) cancelAnimationFrame(activeScrollFrame);
   debouncedUpdate.cancel();
   editor.value?.destroy();
   editor.value = null;
 });
 
-// ── 位置/滚动辅助 ────────────────────────────────────────────
+// ── 大纲反向高亮 ──────────────────────────────────────────────
+// 编辑器滚动时，取视口判定线（容器顶部下方约 4 行）之上最近的标题作为当前标题，
+// 通过 update 事件上报给大纲面板高亮。用 rAF 节流，避免高频 scroll 触发布局抖动。
+
+let activeScrollFrame = 0;
+let lastActiveOutlinePos: number | null = null;
+
+function measureAndReportActiveOutline() {
+  activeScrollFrame = 0;
+  const ed = editor.value;
+  const wrap = editorWrapRef.value;
+  if (!ed || !wrap) return;
+
+  const headings = extractEditorOutline(ed);
+  if (headings.length === 0) {
+    if (lastActiveOutlinePos !== null) {
+      lastActiveOutlinePos = null;
+      emit('update', { activeOutlinePos: null });
+    }
+    return;
+  }
+
+  const wrapTop = wrap.getBoundingClientRect().top;
+  const view = ed.view;
+  const positioned = headings
+    .map((h) => {
+      const dom = view.nodeDOM(h.pos);
+      if (!(dom instanceof HTMLElement)) return null;
+      return { pos: h.pos, top: dom.getBoundingClientRect().top - wrapTop };
+    })
+    .filter((h): h is { pos: number; top: number } => h !== null);
+
+  if (positioned.length === 0) return;
+
+  const lineHeight = parseFloat(getComputedStyle(view.dom).lineHeight);
+  const threshold = Number.isFinite(lineHeight) && lineHeight > 0 ? lineHeight * 4 : 96;
+  const activePos = findActiveOutlinePos(positioned, threshold);
+  if (activePos !== lastActiveOutlinePos) {
+    lastActiveOutlinePos = activePos;
+    emit('update', { activeOutlinePos: activePos });
+  }
+}
+
+function scheduleActiveOutlineUpdate() {
+  if (activeScrollFrame) return;
+  activeScrollFrame = requestAnimationFrame(measureAndReportActiveOutline);
+}
 
 // 在 doc 中设置光标并滚动到目标位置（靠顶部留 3-4 行）
 function scrollToPosition(pos: number) {

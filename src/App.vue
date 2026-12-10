@@ -58,7 +58,7 @@ const recentFoldersForSidebar = computed(() =>
 const recentFilesForSidebar = computed(() =>
   recentFilesStore.displayFiles(settings.value.recentFilesInSidebar),
 );
-const { editorRef, stats, outlineItems, handleEditorUpdate, scrollToHeading } = useAppEditorState();
+const { editorRef, stats, outlineItems, activeOutlinePos, handleEditorUpdate, scrollToHeading } = useAppEditorState();
 
 const {
   activeViewMode,
@@ -254,6 +254,7 @@ async function handleCloseFolder() {
   resetToEditor();
   // 关闭文件夹后当前文档已不存在，清空侧栏大纲（编辑器重挂载时不会主动回发黄框大纲）
   outlineItems.value = [];
+  activeOutlinePos.value = null;
 }
 
 async function handleOpenNewWindow(path?: string) {
@@ -596,6 +597,7 @@ onUnmounted(() => {
         <SidebarOutlinePanel
           :doc-id="fileStore.currentFile.path || 'new-' + newDocSeq"
           :items="outlineItems"
+          :active-pos="activeOutlinePos"
           @scroll-to="scrollToHeading"
         />
       </aside>

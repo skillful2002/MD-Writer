@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
 import { useSettingsStore } from '../../stores/settings';
+import { ancestorsToExpand } from './outline-active';
 
 export interface SidebarOutlineItem {
   text: string;
@@ -11,6 +12,8 @@ export interface SidebarOutlineItem {
 const props = defineProps<{
   items: SidebarOutlineItem[];
   docId: string;
+  /** 当前视口对应的标题 pos，由编辑器滚动反向高亮上报。 */
+  activePos?: number | null;
 }>();
 
 const emit = defineEmits<{
@@ -127,6 +130,42 @@ watch(
 
 // 设置「大纲默认展开」切换时实时套用默认
 watch(() => settingsStore.settings.outlineExpanded, applyDefault);
+
+// ── 反向高亮：跟随激活标题 ──────────────────────────────────
+const scrollContainerRef = ref<HTMLElement | null>(null);
+
+// 把激活项滚到面板可视区：只在完全不可见时才调整，避免每次滚动都把列表顶来顶去。
+function revealActiveItem(pos: number | null) {
+  if (pos === null) return;
+  const container = scrollContainerRef.value;
+  if (!container) return;
+  const el = container.querySelector<HTMLElement>(`[data-outline-pos="${pos}"]`);
+  if (!el) return;
+  const rect = el.getBoundingClientRect();
+  const box = container.getBoundingClientRect();
+  if (rect.top < box.top) {
+    container.scrollTop += rect.top - box.top - 4;
+  } else if (rect.bottom > box.bottom) {
+    container.scrollTop += rect.bottom - box.bottom + 4;
+  }
+}
+
+watch(
+  () => props.activePos,
+  async (pos) => {
+    if (pos === null || pos === undefined) return;
+    // 若激活项处在折叠子树内，先展开其祖先，否则该项不可见也无法高亮
+    const toExpand = ancestorsToExpand(props.items, collapsed.value, pos);
+    if (toExpand.length > 0) {
+      const next = new Set(collapsed.value);
+      toExpand.forEach((p) => next.delete(p));
+      collapsed.value = next;
+      await nextTick();
+    }
+    revealActiveItem(pos);
+  },
+  { immediate: true, flush: 'post' },
+);
 </script>
 
 <template>
@@ -165,14 +204,16 @@ watch(() => settingsStore.settings.outlineExpanded, applyDefault);
       </div>
     </div>
 
-    <div class="flex-1 overflow-x-hidden overflow-y-auto p-4">
+    <div ref="scrollContainerRef" class="flex-1 overflow-x-hidden overflow-y-auto p-4">
       <div v-if="items.length === 0" class="text-xs text-gray-400 px-2 italic dark:text-[var(--muted-color)]">暂无标题</div>
       <nav class="space-y-0.5">
         <div
           v-for="item in visibleItems"
           :key="item.pos"
+          :data-outline-pos="item.pos"
           :style="{ paddingLeft: `${(item.level - 1) * 12 + 8}px` }"
           class="outline-item group flex items-center py-1 pl-2 pr-2 rounded-md text-gray-600 hover:bg-blue-50 hover:text-blue-600 dark:text-[var(--muted-color)] dark:hover:bg-[var(--active-bg)] dark:hover:text-[var(--text-color)] cursor-pointer transition-colors"
+          :class="{ 'outline-item-active': item.pos === activePos }"
           @click="emit('scroll-to', item.pos)"
         >
           <span v-if="hasChildrenSet.has(item.pos)" class="mr-0.5 inline-flex w-3 shrink-0 justify-center text-[0.65rem] leading-none text-gray-400 select-none hover:text-gray-600" @click.stop="toggle(item.pos)">{{ collapsed.has(item.pos) ? '▸' : '▾' }}</span>
@@ -191,6 +232,15 @@ watch(() => settingsStore.settings.outlineExpanded, applyDefault);
     'PingFang SC', 'Microsoft YaHei', sans-serif;
   font-size: var(--mk-font-size, 14px);
   line-height: var(--mk-line-height, 1.5);
+}
+
+/* 反向高亮：当前视口所在标题，用主题主色区分于 hover 态 */
+.outline-item-active {
+  color: var(--primary-color) !important;
+  /* 旧版 WebView 不支持 color-mix 时回退到通用激活底色 */
+  background-color: var(--active-bg) !important;
+  background-color: color-mix(in srgb, var(--primary-color) 12%, transparent) !important;
+  font-weight: 600;
 }
 
 .outline-header-btn {

@@ -26,6 +26,8 @@ export type AppEditorUpdatePayload = {
   cursor?: { line: number; col: number };
   selectionText?: string;
   outline?: OutlineItem[];
+  /** 大纲反向高亮：当前视口顶部对应的标题 pos。 */
+  activeOutlinePos?: number | null;
 };
 
 export function useAppEditorState() {
@@ -36,15 +38,24 @@ export function useAppEditorState() {
     selectionText: '',
   });
   const outlineItems = ref<OutlineItem[]>([]);
+  const activeOutlinePos = ref<number | null>(null);
 
   function handleEditorUpdate(data: AppEditorUpdatePayload) {
     if (data.wordCount !== undefined) stats.wordCount = data.wordCount;
     if (data.cursor) stats.cursor = data.cursor;
     if (data.selectionText !== undefined) stats.selectionText = data.selectionText;
-    if (data.outline) outlineItems.value = data.outline;
+    if (data.outline) {
+      outlineItems.value = data.outline;
+      // 切换文档或删除标题后旧 pos 已失效，清掉避免高亮残留；后续滚动会上报新的值
+      if (activeOutlinePos.value !== null && !data.outline.some((i) => i.pos === activeOutlinePos.value)) {
+        activeOutlinePos.value = null;
+      }
+    }
+    if (data.activeOutlinePos !== undefined) activeOutlinePos.value = data.activeOutlinePos;
   }
 
   function scrollToHeading(pos: number) {
+    activeOutlinePos.value = pos;
     editorRef.value?.scrollToPos(pos);
   }
 
@@ -52,6 +63,7 @@ export function useAppEditorState() {
     editorRef,
     stats,
     outlineItems,
+    activeOutlinePos,
     handleEditorUpdate,
     scrollToHeading,
   };
