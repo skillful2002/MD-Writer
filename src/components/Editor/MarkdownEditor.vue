@@ -349,10 +349,15 @@ function updateBubbleMenu(ed: TiptapEditor) {
     const $cursor = ed.state.selection.$anchor;
     if ($cursor.parent.isTextblock) {
       const childIndex = $cursor.index();
-      const child = $cursor.parent.child(childIndex);
-      if (child?.isText && /^\[\[([^\]|]+)(?:\|([^\]]*))?\]\]$/.test(child.text ?? '')) {
-        bubbleMenuRef.value?.update(false, 0, 0, {});
-        return;
+      // 光标停在块末尾（gap position）时 index() === childCount，
+      // 此时 child() 会越界抛 RangeError。大纲跳转等程序化选区常落在
+      // 标题行尾这种 gap 位置，视为「不在 wikilink 源码里」直接跳过检测。
+      if (childIndex < $cursor.parent.childCount) {
+        const child = $cursor.parent.child(childIndex);
+        if (child?.isText && /^\[\[([^\]|]+)(?:\|([^\]]*))?\]\]$/.test(child.text ?? '')) {
+          bubbleMenuRef.value?.update(false, 0, 0, {});
+          return;
+        }
       }
     }
   }
