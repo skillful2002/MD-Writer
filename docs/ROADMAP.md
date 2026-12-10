@@ -79,7 +79,7 @@ MD Writer 是一款跨平台 Markdown 编辑器，目标是用桌面原生边界
 - [x] 流程图或可视块级编辑 — Mermaid 已支持双击进入源码编辑（`mermaid-block.ts` textarea 编辑区）
   - [ ] 剩余：图形化拖拽式节点编辑（低优先级，投入产出比差）
 - [x] 更完整的工作区行为测试与 Rust 单元测试 — Rust 侧已有 79 个 `#[test]`（8 个模块），
-      前端 53 个 spec（417 个用例）
+      前端 56 个 spec（457 个用例）
   - [ ] 剩余：`workspace.rs` / `document` 边界仍缺端到端场景
 - [x] 更细粒度的 capability 收敛与原生能力审计 — 已收敛为 `main-window` / `secondary-window`
       两份 capability，权限按需裁剪
@@ -99,8 +99,17 @@ MD Writer 是一款跨平台 Markdown 编辑器，目标是用桌面原生边界
       `src/components/Editor/tiptap/editor-link-click.ts`：⌘/Ctrl+单击经
       `services/tauri/opener.ts` 交给系统浏览器；仅放行 `http(s)`/`mailto`，锚点与相对路径不拦截。
       普通单击仍留给光标定位——本应用的阅读模式只是放宽留白，编辑器始终可编辑
-- [ ] 脚注 / 缩写 / 定义列表接入：`markdown-it-footnote`、`-abbr`、`-deflist` 三个依赖已安装
-      但零引用，按 `markdown/plugins/` 现有插件模式接入并补 round-trip
+- [x] 定义列表接入（2026-12-10 完成）：`markdown-it-deflist` 按
+      `markdown/plugins/deflist.ts` 插件模式接入（dl/dt/dd 三个节点 + 6 个 token handler
+      + 3 个序列化器），`compat-schema.ts` 与真实 Editor 扩展
+      `extensions/definition-list.ts` 同步注册；支持一术语多定义（平级 dd）、dd 内块级
+      缩进续行、行内标记与完整往返。同日补输入期实时转换：`markdown-input.ts` 新增
+      pending definition list 编排，`: ` 段落先保留字面前缀并用 CSS 装饰模拟外观，
+      前缀后有内容且输入稳定时才一次 replaceWith 重建 dl > dt + dd；复用同一份
+      composition 状态机（composing / suppressUntil 闸门 + compositionend 的
+      forceCheck 兜底），组合输入期间不建任何空 dt/dd。Enter 续行 / 空 dd 跳出留待后续
+  - [ ] 剩余：脚注（`markdown-it-footnote`）、缩写（`markdown-it-abbr`）两个依赖仍零引用，
+        按同一插件模式接入并补 round-trip
 - [x] 转到行（Ctrl/Cmd+G）— 编辑 / 阅读 / 源码三模式共用 `GotoLineDialog.vue`，
       TipTap 与 textarea 分别把目标行滚到视口约 40% 处
 - [ ] 打字机滚动（当前行垂直居中）
