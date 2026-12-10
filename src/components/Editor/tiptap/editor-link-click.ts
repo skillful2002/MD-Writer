@@ -1,17 +1,18 @@
 /**
  * 编辑器内链接点击。
  *
- * 此前 `Link` 配置为 `openOnClick: false` 且没有任何 click 处理，导致正文里的链接
- * 在编辑器内点击毫无反应，只能手动复制地址。这里把「什么情况下打开、打开哪个地址」
- * 收拢成两个可独立测试的判定函数，DOM 事件接线放在编辑器里。
+ * 处理两类可点击元素：
+ * 1. 标准 Markdown 链接 `<a href>` → ⌘/Ctrl+单击交给系统浏览器
+ * 2. Wikilink `span[data-wikilink]` → 普通单击按 basename 解析并打开文件
  *
  * 交互取舍：
- * - 一律要求 ⌘/Ctrl + 单击才打开。
- * - 本应用的「阅读模式」只是放宽留白并淡化其它行，编辑器仍可编辑，没有只读预览态；
- *   若在阅读模式下让普通单击打开，就会抢走「点一下放光标」这个高频操作。
- *   因此不按模式分流，始终保留普通单击用于定位光标。
+ * - 标准链接要求 ⌘/Ctrl + 单击，避免抢走「点一下放光标」的高频操作。
+ * - Wikilink 是内部导航，普通单击即跳转（Obsidian 风格）；⌘/Ctrl+单击进入源码编辑。
+ * - Wikilink 跳转前检查当前文件是否有未保存的更改（单窗口编辑，需先保存）。
  */
 import { openUrl } from '../../../services/tauri/opener';
+import { wikilinkResolver } from '../../../services/wikilink-resolver';
+import { openDocument } from '../../../services/tauri/document';
 
 /** 只有能交给系统浏览器的协议才外开；`#锚点`、相对路径、javascript: 一律不处理。 */
 export function isExternalHref(href: string): boolean {
@@ -42,20 +43,54 @@ export function findLinkHref(target: EventTarget | null): string | null {
   return href ? href : null;
 }
 
+/** 从事件目标向上找到最近的 wikilink span，返回 data-wikilink 值，找不到返回 null。 */
+export function findWikilinkTarget(target: EventTarget | null): string | null {
+  if (!(target instanceof Element)) return null;
+  const span = target.closest('span[data-wikilink]');
+  const value = span?.getAttribute('data-wikilink');
+  return value ? value : null;
+}
+
 /**
  * 处理编辑器内的一次点击。
  *
+ * @param onWikilinkOpen wikilink 解析成功后的回调（用于调用方做 dirty 检查、保存确认等）
  * @returns 是否已接管（true 表示不该再让 ProseMirror 处理该点击）
  */
-export function handleEditorLinkClick(event: MouseEvent): boolean {
+export function handleEditorLinkClick(
+  event: MouseEvent,
+  onWikilinkOpen?: (resolvedPath: string) => void | Promise<void>,
+): boolean {
+  // 1. 标准链接：⌘/Ctrl+单击才打开
   const href = findLinkHref(event.target);
-  if (!href) return false;
-  if (!shouldOpenLink({ href, metaKey: event.metaKey, ctrlKey: event.ctrlKey })) {
-    return false;
+  if (href) {
+    if (!shouldOpenLink({ href, metaKey: event.metaKey, ctrlKey: event.ctrlKey })) {
+      return false;
+    }
+    void openUrl(href).catch((error: unknown) => {
+      console.warn('[Editor] 打开链接失败:', href, error);
+    });
+    return true;
   }
-  void openUrl(href).catch((error: unknown) => {
-    // 非 Tauri 环境（如纯浏览器里跑 dev server）没有 IPC，静默降级即可。
-    console.warn('[Editor] 打开链接失败:', href, error);
-  });
-  return true;
+
+  // 2. Wikilink：普通单击跳转（⌘/Ctrl+单击由 wikilink 插件 handleClick 接管进入编辑）
+  const target = findWikilinkTarget(event.target);
+  if (target) {
+    // 有修饰键时交给 wikilink 插件的 handleClick 处理编辑
+    if (event.metaKey || event.ctrlKey) return false;
+
+    const resolved = wikilinkResolver.resolve(target);
+    if (resolved) {
+      if (onWikilinkOpen) {
+        void Promise.resolve(onWikilinkOpen(resolved));
+      } else {
+        void openDocument(resolved).catch((error: unknown) => {
+          console.warn('[Editor] 打开 wikilink 失败:', target, error);
+        });
+      }
+      return true;
+    }
+  }
+
+  return false;
 }

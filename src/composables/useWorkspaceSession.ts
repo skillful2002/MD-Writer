@@ -13,6 +13,7 @@ import {
   type WorkspaceEntry,
 } from '../services/tauri/workspace';
 import { useFileStore } from '../stores/file';
+import { wikilinkResolver } from '../services/wikilink-resolver';
 
 export interface TreeNode {
   name: string;
@@ -44,6 +45,11 @@ function workspaceEntryToTreeNode(entry: WorkspaceEntry): TreeNode {
     expanded: false,
     children: entry.kind === 'directory' ? null : [],
   };
+}
+
+/** 从当前树重建 wikilink basename 索引 */
+function rebuildWikilinkIndex(nodes: TreeNode[]) {
+  wikilinkResolver.buildFromTree(nodes);
 }
 
 function findNode(nodes: TreeNode[], path: string): TreeNode | null {
@@ -123,6 +129,7 @@ export function useWorkspaceSession(options: WorkspaceSessionOptions) {
       const entries = await listWorkspaceEntries(rootPath);
       rootFolder.value = rootPath;
       treeNodes.value = entries.map(workspaceEntryToTreeNode);
+      rebuildWikilinkIndex(treeNodes.value);
 
       if (watchedFolder.value && watchedFolder.value !== rootPath) {
         await unwatchWorkspace(watchedFolder.value);
@@ -168,6 +175,7 @@ export function useWorkspaceSession(options: WorkspaceSessionOptions) {
       }
     }
     node.expanded = true;
+    rebuildWikilinkIndex(treeNodes.value);
   }
 
   async function refreshTree() {
@@ -179,6 +187,7 @@ export function useWorkspaceSession(options: WorkspaceSessionOptions) {
       const entries = await listWorkspaceEntries(rootFolder.value);
       treeNodes.value = mergeChildren(entries, treeNodes.value);
       await refreshExpandedNodes(treeNodes.value);
+      rebuildWikilinkIndex(treeNodes.value);
     } catch {
       return;
     }
@@ -293,6 +302,7 @@ export function useWorkspaceSession(options: WorkspaceSessionOptions) {
     }
     rootFolder.value = null;
     treeNodes.value = [];
+    wikilinkResolver.clear();
   }
 
   function cleanup() {

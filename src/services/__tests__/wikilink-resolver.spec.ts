@@ -1,0 +1,129 @@
+import { describe, it, expect, beforeEach } from 'vitest';
+import { wikilinkResolver } from '../wikilink-resolver';
+
+describe('WikilinkResolver', () => {
+  beforeEach(() => {
+    wikilinkResolver.clear();
+  });
+
+  describe('buildFromTree', () => {
+    it('builds index from flat file list', () => {
+      wikilinkResolver.buildFromTree([
+        { is_dir: false, is_md: true, path: '/root/My Page.md', children: null },
+        { is_dir: false, is_md: true, path: '/root/Other.md', children: null },
+        { is_dir: false, is_md: false, path: '/root/image.png', children: null },
+      ]);
+
+      expect(wikilinkResolver.size).toBe(2);
+    });
+
+    it('recursively collects from nested directories', () => {
+      wikilinkResolver.buildFromTree([
+        {
+          is_dir: true,
+          is_md: false,
+          path: '/root/sub',
+          children: [
+            { is_dir: false, is_md: true, path: '/root/sub/Nested.md', children: null },
+          ],
+        },
+        { is_dir: false, is_md: true, path: '/root/Top.md', children: null },
+      ]);
+
+      expect(wikilinkResolver.size).toBe(2);
+    });
+
+    it('skips non-markdown files', () => {
+      wikilinkResolver.buildFromTree([
+        { is_dir: false, is_md: false, path: '/root/file.txt', children: null },
+        { is_dir: false, is_md: false, path: '/root/code.ts', children: null },
+      ]);
+
+      expect(wikilinkResolver.size).toBe(0);
+    });
+  });
+
+  describe('resolve', () => {
+    it('resolves by exact basename match', () => {
+      wikilinkResolver.buildFromTree([
+        { is_dir: false, is_md: true, path: '/root/My Page.md', children: null },
+      ]);
+
+      expect(wikilinkResolver.resolve('My Page')).toBe('/root/My Page.md');
+    });
+
+    it('resolves target with .md extension', () => {
+      wikilinkResolver.buildFromTree([
+        { is_dir: false, is_md: true, path: '/root/LLM专题.md', children: null },
+      ]);
+
+      expect(wikilinkResolver.resolve('LLM专题.md')).toBe('/root/LLM专题.md');
+    });
+
+    it('resolves target with .markdown extension', () => {
+      wikilinkResolver.buildFromTree([
+        { is_dir: false, is_md: true, path: '/root/My Page.markdown', children: null },
+      ]);
+
+      expect(wikilinkResolver.resolve('My Page.markdown')).toBe('/root/My Page.markdown');
+    });
+
+    it('returns null for unmatched basename', () => {
+      wikilinkResolver.buildFromTree([
+        { is_dir: false, is_md: true, path: '/root/Existing.md', children: null },
+      ]);
+
+      expect(wikilinkResolver.resolve('Missing Page')).toBeNull();
+    });
+
+    it('returns null for empty target', () => {
+      wikilinkResolver.buildFromTree([
+        { is_dir: false, is_md: true, path: '/root/Page.md', children: null },
+      ]);
+
+      expect(wikilinkResolver.resolve('')).toBeNull();
+      expect(wikilinkResolver.resolve('   ')).toBeNull();
+    });
+
+    it('passes through relative paths', () => {
+      expect(wikilinkResolver.resolve('./Other.md')).toBe('./Other.md');
+      expect(wikilinkResolver.resolve('../sibling.md')).toBe('../sibling.md');
+    });
+
+    it('passes through absolute paths', () => {
+      expect(wikilinkResolver.resolve('/absolute/path.md')).toBe('/absolute/path.md');
+    });
+
+    it('passes through paths containing slashes', () => {
+      expect(wikilinkResolver.resolve('sub/Page.md')).toBe('sub/Page.md');
+    });
+
+    it('is case-sensitive for basename matching', () => {
+      wikilinkResolver.buildFromTree([
+        { is_dir: false, is_md: true, path: '/root/My Page.md', children: null },
+      ]);
+
+      expect(wikilinkResolver.resolve('My Page')).toBe('/root/My Page.md');
+      expect(wikilinkResolver.resolve('my page')).toBeNull();
+    });
+
+    it('returns null when index is empty', () => {
+      expect(wikilinkResolver.resolve('Any Page')).toBeNull();
+    });
+  });
+
+  describe('clear', () => {
+    it('clears the index', () => {
+      wikilinkResolver.buildFromTree([
+        { is_dir: false, is_md: true, path: '/root/Page.md', children: null },
+      ]);
+
+      expect(wikilinkResolver.size).toBe(1);
+
+      wikilinkResolver.clear();
+
+      expect(wikilinkResolver.size).toBe(0);
+      expect(wikilinkResolver.resolve('Page')).toBeNull();
+    });
+  });
+});

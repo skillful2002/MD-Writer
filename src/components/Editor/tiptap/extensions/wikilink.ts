@@ -1,10 +1,39 @@
 /**
  * Wikilink 内联节点扩展
  *
- * 支持 Obsidian 风格 [[page]] 和 [[page|display]] 语法。
- * 渲染为带有特殊样式的内联链接。
+ * 编辑交互：
+ * - 普通状态：atom 节点，样式化显示
+ * - 普通单击：跳转打开文件（由 DOM click handler 处理）
+ * - ⌘/Ctrl+单击：替换为源码文本 [[target|alias]]，光标落入可编辑
+ * - 光标离开后：自动将匹配 [[...]] 模式的文本还原回 wikilink 节点
  */
 import { Node, mergeAttributes, InputRule } from '@tiptap/vue-3';
+import { Plugin, PluginKey } from '@tiptap/pm/state';
+import { TextSelection } from '@tiptap/pm/state';
+import type { Node as PMNode } from '@tiptap/pm/model';
+
+function wikilinkToSource(node: PMNode): string {
+  const target = (node.attrs.target as string) || '';
+  const alias = (node.attrs.alias as string) || '';
+  return alias ? `[[${target}|${alias}]]` : `[[${target}]]`;
+}
+
+function parseWikilinkSource(text: string): { target: string; alias: string } | null {
+  const m = /^\[\[([^\]|]+)(?:\|([^\]]*))?\]\]$/.exec(text);
+  if (!m) return null;
+  const target = m[1].trim();
+  if (!target) return null;
+  return { target, alias: (m[2] || '').trim() };
+}
+
+interface WikilinkEditState {
+  /** 是否正在编辑 wikilink 源码文本 */
+  editing: boolean;
+  /** 光标离开后待还原 */
+  shouldRevert: boolean;
+}
+
+const editKey = new PluginKey<WikilinkEditState>('wikilinkEdit');
 
 export const Wikilink = Node.create({
   name: 'wikilink',
@@ -41,16 +70,110 @@ export const Wikilink = Node.create({
 
   addInputRules() {
     return [
-      // [[page|alias]] 或 [[page]]
       new InputRule({
         find: /\[\[([^\]|]+)(?:\|([^\]]*))?\]\]$/,
         handler: ({ state, range, match }) => {
           const target = match[1]?.trim() || '';
           const alias = match[2]?.trim() || '';
           if (!target) return;
-
           const node = this.type.create({ target, alias });
           state.tr.replaceWith(range.from, range.to, node);
+        },
+      }),
+    ];
+  },
+
+  addProseMirrorPlugins() {
+    return [
+      new Plugin<WikilinkEditState>({
+        key: editKey,
+        state: {
+          init() {
+            return { editing: false, shouldRevert: false };
+          },
+          apply(tr, prev) {
+            // handleClick 标记编辑开始
+            if (tr.getMeta(editKey)?.startEdit !== undefined) {
+              return { editing: true, shouldRevert: false };
+            }
+            // 还原完成
+            if (tr.getMeta(editKey)?.revertDone) {
+              return { editing: false, shouldRevert: false };
+            }
+
+            if (!tr.docChanged && !tr.selectionSet) return prev;
+
+            // 正在编辑中，检查光标是否还在 [[...]] 文本内
+            if (prev.editing) {
+              const $head = tr.selection.$head;
+              // 找到光标所在的文本子节点
+              let cursorInWikilinkText = false;
+              $head.parent.forEach((child, offset) => {
+                if (cursorInWikilinkText) return;
+                if (child.isText && offset <= $head.parentOffset && offset + child.nodeSize >= $head.parentOffset) {
+                  // 光标在这个文本子节点内
+                  // 检查该文本节点是否是 [[...]] 的一部分（可能是拆分的多个节点之一）
+                  // 简单判断：光标所在文本节点的前后相邻文本拼接后是否匹配 [[...]]
+                  // 更简单：直接检查光标是否在一个包含 [[ 或 ]] 的文本附近
+                  const text = child.text ?? '';
+                  if (text.includes('[[') || text.includes(']]') || text.includes('|')) {
+                    cursorInWikilinkText = true;
+                  }
+                }
+              });
+
+              if (cursorInWikilinkText) {
+                return prev; // 光标还在编辑中
+              }
+              // 光标离开了，标记待还原
+              return { editing: false, shouldRevert: true };
+            }
+
+            return prev;
+          },
+        },
+        props: {
+          handleClick(view, pos, event) {
+            // 普通单击：跳转，交给 DOM click handler 处理
+            if (!event.metaKey && !event.ctrlKey) return false;
+
+            const node = view.state.doc.nodeAt(pos);
+            if (!node || node.type.name !== 'wikilink') return false;
+
+            const source = wikilinkToSource(node);
+            const tr = view.state.tr.replaceWith(pos, pos + node.nodeSize, view.state.schema.text(source));
+            tr.setSelection(TextSelection.near(tr.doc.resolve(pos)));
+            tr.setMeta(editKey, { startEdit: pos });
+            view.dispatch(tr);
+            return true;
+          },
+        },
+        appendTransaction(_transactions, _oldState, newState) {
+          const ps = editKey.getState(newState);
+          if (!ps || !ps.shouldRevert) return null;
+
+          const wikilinkType = newState.schema.nodes.wikilink;
+          if (!wikilinkType) return null;
+
+          const tr = newState.tr;
+          let found = false;
+
+          // 扫描整个文档，把匹配 [[...]] 模式的纯文本节点还原回 wikilink
+          newState.doc.descendants((node, pos) => {
+            if (found || !node.isText) return true;
+
+            const parsed = parseWikilinkSource(node.text || '');
+            if (!parsed) return true;
+
+            tr.replaceWith(pos, pos + node.nodeSize, wikilinkType.create(parsed));
+            found = true;
+            return false;
+          });
+
+          if (found) {
+            tr.setMeta(editKey, { revertDone: true });
+          }
+          return found ? tr : null;
         },
       }),
     ];

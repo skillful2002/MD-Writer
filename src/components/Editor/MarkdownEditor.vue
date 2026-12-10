@@ -88,6 +88,8 @@ const emit = defineEmits<{
   (e: 'update', data: EditorUpdatePayload): void;
   /** 悬浮菜单触发的 AI 命令（id 来自 command registry），由 App 转发给 AI Dock。 */
   (e: 'ai-command', commandId: string): void;
+  /** ⌘/Ctrl+单击 wikilink，通知 App 层打开文件（App 负责 dirty 检查）。 */
+  (e: 'wikilink-open', path: string): void;
 }>();
 
 const fileStore = useFileStore();
@@ -224,8 +226,6 @@ function createEditor(content: string) {
         void handleEditorImagePaste(view, event);
         return true;
       },
-      // 编辑器内链接：⌘/Ctrl+单击交给系统浏览器；普通单击仍用于定位光标。
-      handleClick: (_view, _pos, event) => handleEditorLinkClick(event),
     },
     onUpdate: ({ editor: ed }) => {
       debouncedUpdate(ed as unknown as TiptapEditor);
@@ -339,6 +339,23 @@ function updateBubbleMenu(ed: TiptapEditor) {
     bubbleMenuRef.value?.update(false, 0, 0, {});
     return;
   }
+  // 选中 wikilink 节点时：浮动工具条对 wikilink 无意义，不弹出
+  if (ed.isActive('wikilink')) {
+    bubbleMenuRef.value?.update(false, 0, 0, {});
+    return;
+  }
+  // 光标在 wikilink 源码文本中时（⌘/Ctrl+单击进入编辑），也不弹出
+  {
+    const $cursor = ed.state.selection.$anchor;
+    if ($cursor.parent.isTextblock) {
+      const childIndex = $cursor.index();
+      const child = $cursor.parent.child(childIndex);
+      if (child?.isText && /^\[\[([^\]|]+)(?:\|([^\]]*))?\]\]$/.test(child.text ?? '')) {
+        bubbleMenuRef.value?.update(false, 0, 0, {});
+        return;
+      }
+    }
+  }
   const { from, to, empty } = ed.state.selection;
 
   // 表格内（光标位于单元格中）：即使选区为空也弹出表格工具条
@@ -437,6 +454,17 @@ function onEditorDrop(event: DragEvent) {
   event.stopPropagation();
 }
 
+// ── Wikilink 跳转（带 dirty 检查） ──────────────────────────────
+
+/** ⌘/Ctrl+单击 wikilink：通知 App 层打开文件（App 层负责 dirty 检查与保存确认）。 */
+function onWikilinkOpen(resolvedPath: string) {
+  emit('wikilink-open', resolvedPath);
+}
+
+function onEditorClick(event: MouseEvent) {
+  handleEditorLinkClick(event, onWikilinkOpen);
+}
+
 // ── 生命周期 ──────────────────────────────────────────────────
 
 onMounted(() => {
@@ -448,6 +476,8 @@ onMounted(() => {
     wrap.addEventListener('drop', onEditorDrop, true);
     // 大纲反向高亮：滚动容器被动监听 scroll，rAF 节流计算当前标题
     wrap.addEventListener('scroll', scheduleActiveOutlineUpdate, { passive: true });
+    // Wikilink 跳转：捕获阶段监听 click，确保在 ProseMirror 处理前拦截
+    wrap.addEventListener('click', onEditorClick, true);
   }
   // 源码/编辑模式切换后，把光标恢复到切换前所在的源码行
   // 同步调用：editor 已在本 onMounted 创建完成，滚动在 scrollToPosition 内部 rAF 异步完成，
@@ -467,6 +497,7 @@ onBeforeUnmount(() => {
     wrap.removeEventListener('dragover', onEditorDragOver, true);
     wrap.removeEventListener('drop', onEditorDrop, true);
     wrap.removeEventListener('scroll', scheduleActiveOutlineUpdate);
+    wrap.removeEventListener('click', onEditorClick, true);
   }
   if (activeScrollFrame) cancelAnimationFrame(activeScrollFrame);
   debouncedUpdate.cancel();

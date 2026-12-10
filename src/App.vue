@@ -78,6 +78,11 @@ async function handleOpenFile(path: string, recordAsRecent = true) {
   await documentSession.openDocumentWithPrompt(path, recordAsRecent);
 }
 
+/** ⌘/Ctrl+单击 wikilink：走 openDocumentWithPrompt，自动检查 dirty 并提示保存。 */
+function handleWikilinkOpen(path: string) {
+  void documentSession.openDocumentWithPrompt(path, true);
+}
+
 // 源码模式：把文本区的光标位置（行/列）同步到状态栏
 function handleSourceCursor(payload: { line: number; col: number; selectionText: string }) {
   handleEditorUpdate({
@@ -541,6 +546,7 @@ onUnmounted(() => {
           :initial-line="pendingCursorLine"
           @update="handleEditorUpdate"
           @ai-command="handleEditorAiCommand"
+          @wikilink-open="handleWikilinkOpen"
         />
 
         <ImagePreviewView
