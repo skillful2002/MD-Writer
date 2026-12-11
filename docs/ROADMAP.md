@@ -120,7 +120,13 @@ MD Writer 是一款跨平台 Markdown 编辑器，目标是用桌面原生边界
 - [x] 转到行（Ctrl/Cmd+G）— 编辑 / 阅读 / 源码三模式共用 `GotoLineDialog.vue`，
       TipTap 与 textarea 分别把目标行滚到视口约 40% 处
 - [ ] 打字机滚动（当前行垂直居中）
-- [ ] 自动配对括号 / 引号
+- [x] 自动配对括号 / 引号（2026-12-11 完成）：`extensions/auto-pair.ts` 接管
+      `()` `[]` `{}` 与 `"` `'` 的输入——左半自动补右半、光标居中，右半遇已存在则跳过，
+      Backspace 在空对中间一次删两半，选区上输入左括号则整体包裹并保持选中。
+      刻意排除 Markdown 行内定界符（`` ` `` `*` `_` `~` `^` `=` `|`），避免抢在
+      markdown-input / input rules 之前吞掉闭合符；代码块 / Mermaid / 数学块 / Frontmatter
+      / 行内 code mark 内一律不配对；IME 组合期间不介入。设置项 `autoPair` 默认关闭
+      （开启后链接 / wikilink 等「敲入闭合符即时转换」的语法可能需重开文档才成型）。
 - [x] 纯文本粘贴（Ctrl/Cmd+Shift+V）— 默认快捷键走原生 paste 事件读取 `text/plain`，
       自定义快捷键 / 菜单 / 命令面板走 dispatcher 异步读取剪贴板；源码模式沿用 textarea 原生粘贴，
       编辑 / 阅读模式复用 `insertMarkdown` 按 Markdown 结构插入

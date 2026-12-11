@@ -5,6 +5,7 @@ import SettingsTabWidthSelector from './SettingsTabWidthSelector.vue';
 const showLineNumbers = defineModel<boolean>('showLineNumbers', { required: true });
 const lineFocus = defineModel<boolean>('lineFocus', { required: true });
 const spellCheck = defineModel<boolean>('spellCheck', { required: true });
+const autoPair = defineModel<boolean>('autoPair', { required: true });
 const outlineExpanded = defineModel<boolean>('outlineExpanded', { required: true });
 const tabWidth = defineModel<number>('tabWidth', { required: true });
 </script>
@@ -45,6 +46,17 @@ const tabWidth = defineModel<number>('tabWidth', { required: true });
           <p class="settings-row-desc">启用系统拼写检查</p>
         </div>
         <SettingsSwitch v-model="spellCheck" label="切换拼写检查" />
+      </div>
+
+      <div class="settings-row">
+        <div>
+          <label class="settings-row-title">自动配对括号 / 引号</label>
+          <p class="settings-row-desc">
+            输入 ( [ { 或引号时自动补全右半，Backspace 一次删除空对。代码块内不生效；
+            开启后链接 / wikilink 等「敲入闭合符即时转换」的语法可能需重开文档才生效。
+          </p>
+        </div>
+        <SettingsSwitch v-model="autoPair" label="切换自动配对括号 / 引号" />
       </div>
 
       <div class="settings-row">

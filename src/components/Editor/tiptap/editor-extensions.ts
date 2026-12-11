@@ -44,6 +44,7 @@ import { SearchHighlight } from './extensions/search-highlight';
 import { SelectionBackground } from './extensions/selection-background';
 import { SourceLineNumbers } from './extensions/source-line-numbers';
 import { LineFocus } from './extensions/line-focus';
+import { AutoPair } from './extensions/auto-pair';
 
 type SlashCommandSuggestionProps = SuggestionProps<SlashCommandItem, SlashCommandItem>;
 
@@ -84,6 +85,8 @@ interface EditorExtensionOptions {
   tabWidth?: () => number;
   /** 当前行高亮开关（缺省开启）。 */
   lineFocus?: () => boolean;
+  /** 自动配对括号 / 引号开关（缺省关闭）。 */
+  autoPair?: () => boolean;
 }
 
 export function createEditorExtensions(options: EditorExtensionOptions) {
@@ -182,6 +185,9 @@ export function createEditorExtensions(options: EditorExtensionOptions) {
     SourceLineNumbers,
     LineFocus.configure({
       isEnabled: options.lineFocus ? () => options.lineFocus!() : () => true,
+    }),
+    AutoPair.configure({
+      isEnabled: options.autoPair ? () => options.autoPair!() : () => false,
     }),
   ];
 

@@ -153,6 +153,7 @@ function onKeyDown(e: KeyboardEvent) {
                   v-model:show-line-numbers="settings.showLineNumbers"
                   v-model:line-focus="settings.lineFocus"
                   v-model:spell-check="settings.spellCheck"
+                  v-model:auto-pair="settings.autoPair"
                   v-model:outline-expanded="settings.outlineExpanded"
                   v-model:tab-width="settings.tabWidth"
                 />

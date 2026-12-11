@@ -88,7 +88,8 @@ describe('normalizeSettings', () => {
     expect(normalized.outlineWidth).toBe(PANEL_WIDTH_LIMITS.outline.default);
     expect(normalized.readingWidth).toBe('medium');
     expect(normalized.lineFocus).toBe(true);
-    expect(normalized.configVersion).toBe(7);
+    expect(normalized.autoPair).toBe(false);
+    expect(normalized.configVersion).toBe(8);
   });
 
   it('preserves current-format stored themes and updates config version', () => {
@@ -111,6 +112,6 @@ describe('normalizeSettings', () => {
       id: 'custom-42',
       appearance: 'dark',
     });
-    expect(normalized.configVersion).toBe(7);
+    expect(normalized.configVersion).toBe(8);
   });
 });

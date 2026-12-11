@@ -157,6 +157,7 @@ function createEditor(content: string) {
     aiGhostEnabled: () => aiGhostEnabled.value,
     tabWidth: () => settingsStore.settings.tabWidth,
     lineFocus: () => settingsStore.settings.lineFocus,
+    autoPair: () => settingsStore.settings.autoPair,
     aiGhostRequest: async ({ code, offsetInBlock, language, signal }) => {
       const { aiComplete } = await import('../../services/tauri/ai');
       const { useAiConfigStore } = await import('../../stores/aiConfig');
