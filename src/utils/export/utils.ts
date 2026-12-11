@@ -90,6 +90,8 @@ export function getBlockText(block: ExportBlock): string {
         .join('\n');
     case 'footnoteBlock':
       return `[${block.label}]: ${block.blocks.map(getBlockText).join(' ')}`.trimEnd();
+    case 'abbreviationBlock':
+      return `*[${block.label}]: ${block.blocks.map(getBlockText).join(' ')}`.trimEnd();
     case 'horizontalRule':
       return '---';
   }

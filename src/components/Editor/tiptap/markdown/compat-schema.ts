@@ -212,6 +212,14 @@ export function createMarkdownCompatSchema(): Schema {
         parseDOM: [{ tag: 'div[data-type="footnote-block"]' }],
         toDOM: () => ['div', { 'data-type': 'footnote-block' }, 0],
       },
+      abbreviationBlock: {
+        group: 'block',
+        content: 'block*',
+        defining: true,
+        attrs: { label: { default: '' } },
+        parseDOM: [{ tag: 'div[data-type="abbreviation-block"]' }],
+        toDOM: () => ['div', { 'data-type': 'abbreviation-block' }, 0],
+      },
       text: { group: 'inline' },
     },
     marks: {
@@ -231,6 +239,11 @@ export function createMarkdownCompatSchema(): Schema {
       },
       superscript: { parseDOM: [{ tag: 'sup' }], toDOM: () => ['sup', 0] },
       subscript: { parseDOM: [{ tag: 'sub' }], toDOM: () => ['sub', 0] },
+      abbr: {
+        attrs: { title: { default: '' } },
+        parseDOM: [{ tag: 'abbr' }],
+        toDOM: () => ['abbr', 0],
+      },
     },
   });
 }

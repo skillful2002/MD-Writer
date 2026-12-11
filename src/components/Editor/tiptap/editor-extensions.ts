@@ -33,6 +33,7 @@ import { MarkdownPaste } from './extensions/markdown-paste';
 import { Superscript, Subscript } from './extensions/sub-sup';
 import { Wikilink } from './extensions/wikilink';
 import { FootnoteRef, FootnoteBlock } from './extensions/footnote';
+import { Abbr, AbbreviationBlock } from './extensions/abbreviation';
 import {
   SlashCommands,
   slashCommandItems,
@@ -135,6 +136,8 @@ export function createEditorExtensions(options: EditorExtensionOptions) {
     Wikilink,
     FootnoteRef,
     FootnoteBlock,
+    Abbr,
+    AbbreviationBlock,
     SlashCommands.configure({
       suggestion: {
         char: '/',

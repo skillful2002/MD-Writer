@@ -72,6 +72,8 @@ function renderBlock(block: ExportBlock, theme: ReturnType<typeof getExportTheme
     }
     case 'footnoteBlock':
       return `<section style="margin:1.2em 0;padding:10px 12px;border-left:4px solid ${theme.accent};background:${theme.surfaceMuted};border-radius:8px;font-size:14px;"><span style="color:${theme.accentStrong};font-weight:700;margin-right:6px;">[^${escapeHtml(block.label)}:]</span>${block.blocks.map((child) => renderBlock(child, theme)).join('')}</section>`;
+    case 'abbreviationBlock':
+      return `<section style="margin:1.2em 0;padding:8px 12px;border-left:4px solid ${theme.accent};background:${theme.surfaceMuted};border-radius:8px;font-size:13px;"><span style="color:${theme.accentStrong};font-weight:700;margin-right:6px;">${escapeHtml(block.label)}:</span>${block.blocks.map((child) => renderBlock(child, theme)).join('')}</section>`;
     case 'horizontalRule':
       return `<hr style="border:none;border-top:1px solid ${theme.border};margin:1.6em 0;" />`;
   }
@@ -163,6 +165,8 @@ function renderMark(
       return `<sup>${content}</sup>`;
     case 'subscript':
       return `<sub>${content}</sub>`;
+    case 'abbr':
+      return `<span style="border-bottom:1px dotted ${theme.accent};cursor:help;" title="${escapeAttribute(mark.title)}">${content}</span>`;
   }
 }
 

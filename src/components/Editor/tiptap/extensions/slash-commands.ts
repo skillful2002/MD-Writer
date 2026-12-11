@@ -184,6 +184,19 @@ export const slashCommandItems: SlashCommandItem[] = [
         .run();
     },
   },
+  {
+    title: '缩写',
+    description: '插入 *[标签]: 全称 定义行，敲入全称后转为缩写定义块',
+    icon: 'Abbr',
+    category: '高级',
+    command: ({ editor, range }) => {
+      // 选中文本优先作标签；没有选中时用默认 HTML；敲入全称后由
+      // MarkdownInput 的 pending 机制整体转成 abbreviationBlock。
+      const selected = editor.state.doc.textBetween(range.from, range.to, ' ').trim();
+      const label = selected || 'HTML';
+      editor.chain().focus().deleteRange(range).insertContent({ type: 'text', text: `*[${label}]: ` }).run();
+    },
+  },
 ];
 
 export const SlashCommands = Extension.create<SlashCommandsOptions>({

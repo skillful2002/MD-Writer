@@ -9,6 +9,7 @@ import { frontmatterMarkdownPlugin } from './frontmatter';
 import { mathMarkdownPlugin } from './math';
 import { mermaidMarkdownPlugin } from './mermaid';
 import { wikilinkMarkdownPlugin } from './wikilink';
+import { abbreviationMarkdownPlugin } from './abbr';
 
 export interface PreprocessContext {
   content: string;
@@ -61,6 +62,7 @@ export const markdownSyntaxPlugins = [
   wikilinkMarkdownPlugin,
   deflistMarkdownPlugin,
   footnoteMarkdownPlugin,
+  abbreviationMarkdownPlugin,
 ] satisfies MarkdownSyntaxPlugin[];
 
 export function getPluginTokenHandlers(schema: Schema): Record<string, TokenHandler> {

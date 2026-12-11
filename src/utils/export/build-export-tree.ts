@@ -4,6 +4,7 @@ import type {
   ExportCallout,
   ExportDocument,
   ExportFootnoteBlock,
+  ExportAbbreviationBlock,
   ExportFrontmatterValue,
   ExportInline,
   ExportListItem,
@@ -127,6 +128,12 @@ function buildBlock(node: PMNode): ExportBlock | null {
         label: typeof node.attrs.label === 'string' ? node.attrs.label : '',
         blocks: buildBlocks(node),
       } satisfies ExportFootnoteBlock;
+    case 'abbreviationBlock':
+      return {
+        kind: 'abbreviationBlock',
+        label: typeof node.attrs.label === 'string' ? node.attrs.label : '',
+        blocks: buildBlocks(node),
+      } satisfies ExportAbbreviationBlock;
     case 'horizontalRule':
       return { kind: 'horizontalRule' };
     default:
@@ -284,6 +291,11 @@ function buildMarks(marks: readonly Mark[]): ExportMark[] {
           return { kind: 'superscript' } as const;
         case 'subscript':
           return { kind: 'subscript' } as const;
+        case 'abbr':
+          return {
+            kind: 'abbr',
+            title: typeof mark.attrs.title === 'string' ? mark.attrs.title : '',
+          } as const;
         default:
           return null;
       }

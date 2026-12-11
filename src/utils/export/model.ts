@@ -30,6 +30,7 @@ export type ExportBlock =
   | ExportMermaidBlock
   | ExportCallout
   | ExportFootnoteBlock
+  | ExportAbbreviationBlock
   | ExportHorizontalRule;
 
 export interface ExportParagraph {
@@ -104,6 +105,12 @@ export interface ExportFootnoteBlock {
   blocks: ExportBlock[];
 }
 
+export interface ExportAbbreviationBlock {
+  kind: 'abbreviationBlock';
+  label: string;
+  blocks: ExportBlock[];
+}
+
 export interface ExportHorizontalRule {
   kind: 'horizontalRule';
 }
@@ -162,7 +169,8 @@ export type ExportMark =
   | { kind: 'highlight' }
   | { kind: 'link'; href: string; title: string | null }
   | { kind: 'superscript' }
-  | { kind: 'subscript' };
+  | { kind: 'subscript' }
+  | { kind: 'abbr'; title: string };
 
 export interface ExportThemeTokens {
   accent: string;

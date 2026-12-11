@@ -4,7 +4,15 @@
 
 ## [v2.2.1]
 
-> 修复大纲反向高亮上线后发现的点击跳转失效问题。
+> 修复大纲反向高亮上线后发现的点击跳转失效问题；新增缩写语法支持。
+
+### 新增
+- **缩写（`markdown-it-abbr`）**：定义行 `*[标签]: 全称` 摘除为 abbreviationBlock 节点，
+  正文整词在 token 层包 abbr mark（悬停显示全称），与脚注/定义列表同构的插件模式接入。
+  - 多定义同名首个生效，围栏内定义按代码保留，CJK 紧邻不匹配，空全称不识别。
+  - 输入期实时转换：敲入 `*[label]: ` 后继续输入全称即整体转成 abbreviationBlock，
+    复用 pending 机制（composing / suppressUntil 闸门 + compositionend 兜底）。
+  - 斜杠命令「缩写」可插入定义行；导出链（HTML / 微信）同步适配 abbr mark 与定义块。
 
 ### 修复
 - **大纲点击不跳转**：修复 `updateBubbleMenu` 在光标停在块末尾（gap position）时越界崩溃的问题。

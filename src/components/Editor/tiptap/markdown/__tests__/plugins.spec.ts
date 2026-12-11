@@ -23,6 +23,7 @@ describe('markdown syntax plugin registry', () => {
       'wikilink',
       'deflist',
       'footnote',
+      'abbreviation',
     ]);
   });
 
@@ -31,9 +32,10 @@ describe('markdown syntax plugin registry', () => {
       'frontmatter',
       'callout',
       'footnote',
+      'abbreviation',
     ]);
     expect(getPluginFenceHandlers(schema)).toHaveLength(1);
-    expect(getPluginTokenInterceptors(schema)).toHaveLength(2);
+    expect(getPluginTokenInterceptors(schema)).toHaveLength(3);
     expect(Object.keys(getPluginTokenHandlers(schema)).sort()).toEqual([
       'dd_close',
       'dd_open',
@@ -46,6 +48,7 @@ describe('markdown syntax plugin registry', () => {
       'text',
     ]);
     expect(Object.keys(getPluginNodeSerializers()).sort()).toEqual([
+      'abbreviationBlock',
       'callout',
       'definitionDescription',
       'definitionList',
@@ -109,10 +112,14 @@ describe('markdown syntax plugin registry', () => {
     const calloutNode = minimalSchema.nodes.callout;
     const footnoteRefNode = minimalSchema.nodes.footnoteRef;
     const footnoteBlockNode = minimalSchema.nodes.footnoteBlock;
+    const abbreviationBlockNode = minimalSchema.nodes.abbreviationBlock;
+    const abbrMark = minimalSchema.marks.abbr;
 
     delete (minimalSchema.nodes as Record<string, unknown>).callout;
     delete (minimalSchema.nodes as Record<string, unknown>).footnoteRef;
     delete (minimalSchema.nodes as Record<string, unknown>).footnoteBlock;
+    delete (minimalSchema.nodes as Record<string, unknown>).abbreviationBlock;
+    delete (minimalSchema.marks as Record<string, unknown>).abbr;
 
     expect(getPluginPreprocessors(minimalSchema).map((item) => item.name)).toEqual([
       'frontmatter',
@@ -122,5 +129,7 @@ describe('markdown syntax plugin registry', () => {
     (minimalSchema.nodes as Record<string, unknown>).callout = calloutNode;
     (minimalSchema.nodes as Record<string, unknown>).footnoteRef = footnoteRefNode;
     (minimalSchema.nodes as Record<string, unknown>).footnoteBlock = footnoteBlockNode;
+    (minimalSchema.nodes as Record<string, unknown>).abbreviationBlock = abbreviationBlockNode;
+    (minimalSchema.marks as Record<string, unknown>).abbr = abbrMark;
   });
 });

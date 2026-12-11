@@ -95,6 +95,10 @@ async function renderBlock(block: ExportBlock, target: 'html' | 'wechat'): Promi
       const body = await renderBlocks(block.blocks, target);
       return `<div class="ml-export-footnote"><span class="ml-export-footnote-label">[^${escapeHtml(block.label)}:]</span>${body}</div>`;
     }
+    case 'abbreviationBlock': {
+      const body = await renderBlocks(block.blocks, target);
+      return `<div class="ml-export-abbreviation"><span class="ml-export-abbreviation-label">${escapeHtml(block.label)}:</span>${body}</div>`;
+    }
     case 'horizontalRule':
       return '<hr class="ml-export-hr" />';
   }
@@ -191,6 +195,8 @@ function renderBlockSync(block: ExportBlock): string {
       return `<aside class="ml-export-callout" data-callout-type="${escapeAttribute(block.calloutType)}"><div class="ml-export-callout-title">${escapeHtml(block.title || capitalize(block.calloutType))}</div><div class="ml-export-callout-body">${block.blocks.map(renderBlockSync).join('')}</div></aside>`;
     case 'footnoteBlock':
       return `<div class="ml-export-footnote"><span class="ml-export-footnote-label">[^${escapeHtml(block.label)}:]</span>${block.blocks.map(renderBlockSync).join('')}</div>`;
+    case 'abbreviationBlock':
+      return `<div class="ml-export-abbreviation"><span class="ml-export-abbreviation-label">${escapeHtml(block.label)}:</span>${block.blocks.map(renderBlockSync).join('')}</div>`;
     case 'horizontalRule':
       return '<hr class="ml-export-hr" />';
   }
@@ -250,6 +256,8 @@ function renderMark(content: string, mark: ExportMark): string {
       return `<sup>${content}</sup>`;
     case 'subscript':
       return `<sub>${content}</sub>`;
+    case 'abbr':
+      return `<abbr title="${escapeAttribute(mark.title)}">${content}</abbr>`;
   }
 }
 
@@ -494,6 +502,24 @@ function getHtmlDocumentStyles(
     .ml-export-footnote-ref {
       color: ${accentStrong};
       cursor: default;
+    }
+    .ml-export-abbr {
+      border-bottom: 1px dotted ${accent};
+      cursor: help;
+    }
+    .ml-export-abbreviation {
+      margin: 1em 0;
+      padding: 0.4em 1em;
+      border-left: 3px solid ${accent};
+      border-radius: 0 10px 10px 0;
+      background: ${surfaceMuted};
+      font-size: 0.9em;
+    }
+    .ml-export-abbreviation-label {
+      color: ${accentStrong};
+      font-weight: 700;
+      margin-right: 0.5em;
+      white-space: nowrap;
     }
     .ml-export-inline-math,
     .ml-export-math-block {

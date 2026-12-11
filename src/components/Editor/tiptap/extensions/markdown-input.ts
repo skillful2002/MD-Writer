@@ -250,7 +250,8 @@ function markdownInputPlugin(): Plugin<MarkdownInputState> {
         return buildPendingHeadingDecorations(state.doc)
           .add(state.doc, buildPendingListDecorations(state.doc))
           .add(state.doc, buildPendingDeflistDecorations(state.doc))
-          .add(state.doc, buildPendingFootnoteDecorations(state.doc));
+          .add(state.doc, buildPendingFootnoteDecorations(state.doc))
+          .add(state.doc, buildPendingAbbreviationDecorations(state.doc));
       },
     },
 
@@ -285,6 +286,11 @@ function markdownInputPlugin(): Plugin<MarkdownInputState> {
       //     内容直接在段落里打（IME 安全），前缀后有内容且输入稳定时整体转换。
       const footnote = convertPendingFootnote(newState.tr, newState.doc);
       if (footnote) return footnote;
+
+      // 1.8 pending abbreviation → abbreviationBlock：同 1.7，`*[标签]: ` 前缀后
+      //     有内容即整体转换；IME 期间被 composing / suppressUntil 挡住。
+      const abbreviation = convertPendingAbbreviation(newState.tr, newState.doc);
+      if (abbreviation) return abbreviation;
 
       // 2. pending heading → 真正 heading：仅在 settle 之后（forceCheck）转换，
       //    避免连续输入时频繁转换、以及空 heading 上的 IME 错位。
@@ -894,6 +900,96 @@ function buildPendingFootnoteDecorations(doc: PMNode): Decoration[] {
     decorations.push(
       Decoration.inline(pos + 1, pos + 1 + match[0].length, {
         class: 'mk-pending-footnote-prefix',
+      }),
+    );
+    break;
+  }
+
+  return decorations;
+}
+
+// ── pending 缩写定义（*[标签]: 全称）────────────────────────────────
+//
+// 打字路径：输入 `*[HTML]: Hyper Text Markup Language` 时段落保留字面整行，
+// 「前缀后有内容且输入稳定」时整体转成 abbreviationBlock（label attr + 全称段落）。
+// 只有 `*[HTML]: `（还没内容）时保持 pending（仅装饰），不生成空定义块让
+// IME composition 落上去——与脚注/定义列表同一约束。
+// 注意：正文里已打出的整词不会即时包上 abbr mark（mark 化发生在解析/粘贴链路），
+// 重新加载或粘贴后生效。
+
+/** 有内容才转换：`*[标签]: ` 之后必须紧跟非空白内容 */
+const abbreviationContentRegex = /^\*\[([^\[\]]+)\]: (\S.*)$/;
+/** 只有前缀（可能还没内容）时给视觉反馈 */
+const abbreviationPrefixOnlyRegex = /^\*\[([^\[\]]+)\]: ?$/;
+
+type PendingAbbreviation = {
+  blockPos: number;
+  label: string;
+  /** 全称相对段落 content（Fragment）的起始 offset */
+  contentOffset: number;
+};
+
+/** 找顶层段落里的 pending 缩写定义（纯文本形态，粘贴等路径同样覆盖）。 */
+function findPendingAbbreviation(doc: PMNode): PendingAbbreviation | null {
+  if (!doc.type.schema.nodes.abbreviationBlock) return null;
+
+  for (const { node, pos } of topLevelBlocks(doc)) {
+    if (node.type.name !== 'paragraph' || node.childCount === 0) continue;
+    const m = abbreviationContentRegex.exec(node.textContent);
+    if (!m) continue;
+    return {
+      blockPos: pos,
+      label: m[1],
+      contentOffset: m[0].length - m[2].length,
+    };
+  }
+
+  return null;
+}
+
+/**
+ * 把 pending 的 `*[标签]: 全称` 段落整体转换成 abbreviationBlock。
+ * 文档里可能同时有多个 pending 定义（如一次粘贴多行），循环转换直到没有。
+ * 导出供单测直接驱动；运行时只经 appendTransaction 调用（其外层已有
+ * composing / suppressUntil 闸门与 compositionend 的 forceCheck 兜底）。
+ */
+export function convertPendingAbbreviation(tr: Transaction, doc: PMNode): Transaction | null {
+  const { abbreviationBlock, paragraph } = doc.type.schema.nodes;
+  if (!abbreviationBlock || !paragraph) return null;
+
+  let result: Transaction | null = null;
+  // 每次 replaceWith 后文档位置变化，重新查找；上限防御异常结构
+  for (let guard = 0; guard < 100; guard += 1) {
+    const pending = findPendingAbbreviation(tr.doc);
+    if (!pending) break;
+
+    const para = tr.doc.nodeAt(pending.blockPos);
+    if (!para || para.type.name !== 'paragraph') break;
+    const content = para.content.cut(pending.contentOffset);
+    if (content.size === 0) break;
+
+    const block = abbreviationBlock.create(
+      { label: pending.label },
+      [paragraph.create(null, content)],
+    );
+    tr.replaceWith(pending.blockPos, pending.blockPos + para.nodeSize, block);
+    result = tr;
+  }
+
+  return result;
+}
+
+/** 只输入 `*[标签]: `（还没有内容）时给前缀视觉反馈，DOM 仍是 paragraph。 */
+function buildPendingAbbreviationDecorations(doc: PMNode): Decoration[] {
+  const decorations: Decoration[] = [];
+
+  for (const { node, pos } of topLevelBlocks(doc)) {
+    if (node.type.name !== 'paragraph' || node.childCount === 0) continue;
+    const match = abbreviationPrefixOnlyRegex.exec(node.textContent);
+    if (!match) continue;
+    decorations.push(
+      Decoration.inline(pos + 1, pos + 1 + match[0].length, {
+        class: 'mk-pending-abbreviation-prefix',
       }),
     );
     break;

@@ -108,8 +108,15 @@ MD Writer 是一款跨平台 Markdown 编辑器，目标是用桌面原生边界
       前缀后有内容且输入稳定时才一次 replaceWith 重建 dl > dt + dd；复用同一份
       composition 状态机（composing / suppressUntil 闸门 + compositionend 的
       forceCheck 兜底），组合输入期间不建任何空 dt/dd。Enter 续行 / 空 dd 跳出留待后续
-  - [ ] 剩余：脚注（`markdown-it-footnote`）、缩写（`markdown-it-abbr`）两个依赖仍零引用，
-        按同一插件模式接入并补 round-trip
+  - [x] 缩写接入（2026-12-11 完成）：`markdown-it-abbr` 按
+        `markdown/plugins/abbr.ts` 插件模式接入（preprocessor 摘除定义行 + 占位注释对、
+        inline interceptor 整词包 abbr mark、token interceptor 占位段落建 abbreviationBlock、
+        nodeSerializer 序列化定义行与缩进续行），`compat-schema.ts` 与真实 Editor 扩展
+        `extensions/abbreviation.ts` 同步注册；支持多定义首个生效、围栏内定义按代码、
+        CJK 紧邻不匹配、空全称不识别，往返保真。
+        输入链路复用 pending 机制（`markdown-input.ts`），敲入 `*[label]: ` 后继续输入
+        全称即整体转成 abbreviationBlock，组合输入期间不建空块。斜杠命令「缩写」可插入
+        定义行。导出链（model / build-export-tree / html / wechat / utils）同步适配。
 - [x] 转到行（Ctrl/Cmd+G）— 编辑 / 阅读 / 源码三模式共用 `GotoLineDialog.vue`，
       TipTap 与 textarea 分别把目标行滚到视口约 40% 处
 - [ ] 打字机滚动（当前行垂直居中）
