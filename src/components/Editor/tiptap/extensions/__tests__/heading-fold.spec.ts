@@ -202,6 +202,28 @@ describe('真实 Editor：标题折叠', () => {
     expect(toggles.length).toBe(1);
   });
 
+  it('折叠态与展开态通过 data-folded / aria-expanded 明确区分', () => {
+    const ed = mountEditor();
+    const keys = [...computeHeadingKeys(ed.state.doc).values()];
+
+    // 展开态
+    const expandedToggle = ed.view.dom.querySelector(
+      `.mk-fold-toggle[data-fold-key="${CSS.escape(keys[0])}"]`,
+    ) as HTMLElement;
+    expect(expandedToggle.dataset.folded).toBe('false');
+    expect(expandedToggle.getAttribute('aria-expanded')).toBe('true');
+
+    // 折叠后同一标题按钮转为折叠态
+    clickToggle(ed, keys[0]);
+    const foldedToggle = ed.view.dom.querySelector(
+      `.mk-fold-toggle[data-fold-key="${CSS.escape(keys[0])}"]`,
+    ) as HTMLElement;
+    expect(foldedToggle.dataset.folded).toBe('true');
+    expect(foldedToggle.getAttribute('aria-expanded')).toBe('false');
+    // 图标始终用同一 ▾ 字形，靠 CSS 旋转表达方向（折叠态旋转 -90° 成 ▶）
+    expect(foldedToggle.querySelector('.mk-fold-caret')?.textContent).toBe('▾');
+  });
+
   it('再次点击展开，恢复全部块', () => {
     const ed = mountEditor();
     const keys = [...computeHeadingKeys(ed.state.doc).values()];

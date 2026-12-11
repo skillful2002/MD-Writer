@@ -216,7 +216,14 @@ function firstVisibleBlockPos(doc: PMNode, hidden: ReadonlySet<number>): number 
   return result;
 }
 
-/** 构造 gutter 折叠按钮。level 显示为 H1..H6，折叠态显示 ▸，展开态悬停显示 ▾。 */
+/**
+ * 构造 gutter 折叠按钮。
+ *
+ * 图标方向由 CSS 旋转控制（统一用 ▾ 字形，折叠时 rotate(-90deg) 变成 ▶），
+ * 配合颜色与背景胶囊让「已折叠 / 已展开」一眼可辨：
+ *   - 展开：▾ 暗色，低调；
+ *   - 折叠：▶ 主色 + 浅色胶囊背景，明显提示「这里有被收起的内容」。
+ */
 function buildToggle(level: number, folded: boolean, key: string): HTMLElement {
   const button = document.createElement('button');
   button.type = 'button';
@@ -226,11 +233,13 @@ function buildToggle(level: number, folded: boolean, key: string): HTMLElement {
   button.dataset.folded = folded ? 'true' : 'false';
   button.setAttribute('contenteditable', 'false');
   button.setAttribute('aria-label', folded ? '展开标题' : '折叠标题');
+  button.setAttribute('aria-expanded', folded ? 'false' : 'true');
   button.setAttribute('title', folded ? '展开' : '折叠');
 
   const caret = document.createElement('span');
   caret.className = 'mk-fold-caret';
-  caret.textContent = folded ? '▸' : '▾';
+  // 统一用向下三角；折叠态靠 CSS transform: rotate(-90deg) 转成向右三角。
+  caret.textContent = '▾';
 
   const label = document.createElement('span');
   label.className = 'mk-fold-level';
@@ -291,7 +300,9 @@ function buildToggleDecorations(
     decorations.push(
       Decoration.widget(section.pos + 1, () => buildToggle(section.level, folded, key), {
         side: -1,
-        key: `fold-${key}`,
+        // key 必须包含折叠态：否则折叠前后 widget key 不变，ProseMirror 会复用
+        // 旧 DOM，按钮的 data-folded / 图标不会更新。
+        key: `fold-${key}-${folded ? 'c' : 'e'}`,
       }),
     );
   }

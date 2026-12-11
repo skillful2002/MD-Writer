@@ -1572,33 +1572,51 @@ html.dark .tiptap-editor .search-match-current {
   justify-content: flex-end;
   gap: 0.12em;
   width: calc(var(--mk-heading-gutter-width) - var(--mk-heading-gutter-gap));
-  padding: 0;
+  padding: 1px 3px;
   border: none;
+  border-radius: 5px;
   background: transparent;
   color: var(--muted-color);
   font-family: var(--font-mono);
   font-size: 0.66rem;
   font-weight: 600;
   letter-spacing: 0.04em;
-  opacity: 0.5;
+  opacity: 0.55;
   cursor: pointer;
   user-select: none;
   white-space: nowrap;
-  transition: opacity 0.12s ease, color 0.12s ease;
+  transition:
+    opacity 0.12s ease,
+    color 0.12s ease,
+    background-color 0.12s ease;
 }
 
 .tiptap-editor .mk-fold-toggle:hover {
-  opacity: 0.95;
+  opacity: 1;
   color: var(--primary-color);
+  background-color: var(--hover-bg);
 }
 
+/* 折叠态：主色 + 浅色胶囊底 + 三角转向右，与展开态一眼区分。 */
 .tiptap-editor .mk-fold-toggle[data-folded='true'] {
-  opacity: 0.8;
+  opacity: 1;
+  color: var(--primary-color);
+  /* 旧版 WebView 不支持 color-mix 时回退到通用激活底色 */
+  background-color: var(--active-bg);
+  background-color: color-mix(in srgb, var(--primary-color) 16%, transparent);
 }
 
 .tiptap-editor .mk-fold-caret {
+  display: inline-block;
   font-size: 0.72rem;
   line-height: 1;
+  transform: rotate(0deg);
+  transition: transform 0.15s ease;
+}
+
+/* 折叠时把 ▾ 转成 ▶，方向与「内容收起」语义一致。 */
+.tiptap-editor .mk-fold-toggle[data-folded='true'] .mk-fold-caret {
+  transform: rotate(-90deg);
 }
 
 .tiptap-editor .mk-fold-level {
