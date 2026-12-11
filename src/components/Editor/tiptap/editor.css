@@ -1676,3 +1676,8 @@ html.dark .tiptap-editor .search-match-current {
   color: var(--primary-color);
   background-color: var(--hover-bg);
 }
+
+/* 第二个图标（展开全部）向左收一点，与第一个靠得更近 */
+.mk-fold-toolbar-btn + .mk-fold-toolbar-btn {
+  margin-left: -6px;
+}
