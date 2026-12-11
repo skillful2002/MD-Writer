@@ -15,9 +15,10 @@
         @click="collapseAllHeadings()"
       >
         <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M4 6h12" />
-          <path d="M7 10l3-2 3 2" />
-          <path d="M7 14l3-2 3 2" />
+          <!-- 收起全部：横线在上，两个箭头向上汇聚 -->
+          <path d="M4 5h12" />
+          <path d="M7 11l3-2 3 2" />
+          <path d="M7 15l3-2 3 2" />
         </svg>
       </button>
       <button
@@ -28,9 +29,10 @@
         @click="expandAllHeadings()"
       >
         <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M4 6h12" />
-          <path d="M7 12l3 2 3-2" />
-          <path d="M7 8l3 2 3-2" />
+          <!-- 展开全部：横线在下，两个箭头向下展开 -->
+          <path d="M7 5l3 2 3-2" />
+          <path d="M7 9l3 2 3-2" />
+          <path d="M4 15h12" />
         </svg>
       </button>
     </div>

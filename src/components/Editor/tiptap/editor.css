@@ -1629,19 +1629,18 @@ html.dark .tiptap-editor .search-match-current {
 }
 
 /* ── 编辑区左上角浮动工具条（收起 / 展开全部）────────────────────
- * 悬浮在编辑区左上角，不随正文滚动；半透明，悬停时更实，避免干扰写作。
+ * 悬浮在编辑区左上角，不随正文滚动；无边框，半透明，悬停时更实，避免干扰写作。
  */
 .mk-fold-toolbar {
   position: absolute;
-  top: 8px;
-  left: 8px;
+  top: 2px;
+  left: 2px;
   z-index: 20;
   display: inline-flex;
   align-items: center;
   gap: 2px;
   padding: 2px;
   border-radius: 8px;
-  border: 1px solid var(--border-color);
   background-color: var(--bg-color);
   background-color: color-mix(in srgb, var(--bg-color) 82%, transparent);
   backdrop-filter: blur(6px);
