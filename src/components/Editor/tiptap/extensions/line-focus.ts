@@ -1,5 +1,5 @@
 import { Extension } from '@tiptap/core';
-import { Plugin, PluginKey } from '@tiptap/pm/state';
+import { Plugin, PluginKey, type Selection } from '@tiptap/pm/state';
 import type { EditorState, Transaction } from '@tiptap/pm/state';
 import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view';
 
@@ -41,11 +41,14 @@ const DIM_EXCLUDED_TYPES = new Set([
 
 function buildDecorations(
   doc: import('@tiptap/pm/model').Node,
-  cursorPos: number,
+  selection: Selection,
   dimOthers: boolean,
 ): DecorationSet {
+  const cursorPos = selection.from;
   if (!dimOthers) {
     // 编辑模式：只高亮光标所在块（代码块由行级 overlay 处理）。
+    // 有选区时不加块背景：选区自身已有高亮，叠加会盖住选区范围。
+    if (!selection.empty) return DecorationSet.empty;
     const $pos = doc.resolve(cursorPos);
     if ($pos.depth === 0) return DecorationSet.empty;
     const blockPos = $pos.before($pos.depth);
@@ -64,6 +67,7 @@ function buildDecorations(
     if (DIM_EXCLUDED_TYPES.has(node.type.name)) return true;
 
     if (pos <= cursorPos && cursorPos < pos + node.nodeSize) {
+      if (!selection.empty) return false;
       decorations.push(Decoration.node(pos, pos + node.nodeSize, { class: 'mk-line-focus' }));
     } else {
       decorations.push(Decoration.node(pos, pos + node.nodeSize, { class: 'mk-line-dim' }));
@@ -156,6 +160,12 @@ function updateCodeLineOverlay(view: EditorView | null, state: EditorState, forc
   }
   lastCursorPos = cursorPos;
 
+  // 选区存在时当前行由选区背景负责，隐藏代码块光标行高亮，避免两套高亮叠加。
+  if (!state.selection.empty) {
+    clearCodeLineOverlay();
+    return;
+  }
+
   const $pos = state.doc.resolve(cursorPos);
   let targetPos: number | null = null;
   if ($pos.depth > 0) {
@@ -239,16 +249,16 @@ export const LineFocus = Extension.create<LineFocusOptions>({
         state: {
           init: (_config: unknown, state: EditorState) =>
             isEnabled()
-              ? buildDecorations(state.doc, state.selection.from, isFocusMode())
+              ? buildDecorations(state.doc, state.selection, isFocusMode())
               : DecorationSet.empty,
           apply: (tr: Transaction, _old: DecorationSet) => {
             if (!isEnabled()) return DecorationSet.empty;
             if (tr.getMeta(lineFocusKey)) {
-              return buildDecorations(tr.doc, tr.selection.from, isFocusMode());
+              return buildDecorations(tr.doc, tr.selection, isFocusMode());
             }
             if (!tr.selectionSet && !tr.docChanged) return _old;
             // 文档变化时基于新文档整体重建，避免映射遗漏。
-            return buildDecorations(tr.doc, tr.selection.from, isFocusMode());
+            return buildDecorations(tr.doc, tr.selection, isFocusMode());
           },
         },
         view(editorView: EditorView) {

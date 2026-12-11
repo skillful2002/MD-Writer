@@ -1,15 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { Schema } from '@tiptap/pm/model';
 import { EditorState, TextSelection } from '@tiptap/pm/state';
-import {
-  SELECTION_ANCHOR_CLASS,
-  buildSelectionDecorations,
-} from '../selection-background';
+import { SELECTION_ANCHOR_CLASS, buildSelectionDecorations } from '../selection-background';
 
 /**
  * 选中背景扩展单元测试：用最小 schema 验证 decoration 范围精确覆盖选区相交的
  * 文本块（含 codeBlock、frontmatter）。这些 inline decoration 只是「测量锚点」，
- * 插件据此量出选中行盒并铺满整行（见 .mk-selection-row）。
+ * 插件据此量出选中行盒；仅整行选中的行盒才会铺满编辑区（见 .mk-selection-row）。
  *
  * 文档坐标（doc: frontmatter | heading | p1 | codeBlock | p2）：
  *   frontmatter content 1..12   heading content 14..19
@@ -29,21 +26,21 @@ const schema = new Schema({
 });
 
 function buildDoc() {
-  return schema.node(
-    'doc',
-    null,
-    [
-      schema.node('frontmatter', null, schema.text('title: demo')),
-      schema.node('heading', null, schema.text('Title')),
-      schema.node('paragraph', null, schema.text('first paragraph line')),
-      schema.node('codeBlock', null, schema.text('const a = 1;\nconst b = 2;')),
-      schema.node('paragraph', null, schema.text('last paragraph line')),
-    ],
-  );
+  return schema.node('doc', null, [
+    schema.node('frontmatter', null, schema.text('title: demo')),
+    schema.node('heading', null, schema.text('Title')),
+    schema.node('paragraph', null, schema.text('first paragraph line')),
+    schema.node('codeBlock', null, schema.text('const a = 1;\nconst b = 2;')),
+    schema.node('paragraph', null, schema.text('last paragraph line')),
+  ]);
 }
 
 // 筛选出 inline 类型的 decoration（Decoration#inline 为 true）
-function inlineDecorations(set: ReturnType<typeof buildSelectionDecorations>, from: number, to: number) {
+function inlineDecorations(
+  set: ReturnType<typeof buildSelectionDecorations>,
+  from: number,
+  to: number,
+) {
   return set.find(from, to).filter((d) => (d as unknown as { inline: boolean }).inline);
 }
 
@@ -68,7 +65,7 @@ describe('selection background decorations', () => {
     expect(ranges).toEqual(['14-19', '21-41', '43-68', '70-87']);
   });
 
-  it('keeps a partial intra-paragraph selection precise (overlay fills the line)', () => {
+  it('keeps a partial intra-paragraph selection precise (no full-line flag)', () => {
     const doc = buildDoc();
     const state = EditorState.create({
       doc,
@@ -79,9 +76,14 @@ describe('selection background decorations', () => {
     const found = inlineDecorations(set, 21, 41);
     expect(found.length).toBe(1);
     const [d] = found;
-    // decoration 精确覆盖选区本身（不延伸到段落末尾）
+    // decoration 精确覆盖选区本身（不延伸到段落末尾），也不标记整行铺满。
     expect(d.from).toBe(23);
     expect(d.to).toBe(25);
+    expect(
+      (d as unknown as { type: { attrs: Record<string, string> } }).type.attrs[
+        'data-mk-whole-line'
+      ],
+    ).toBeUndefined();
   });
 
   it('returns empty set for collapsed selection', () => {
@@ -92,6 +94,22 @@ describe('selection background decorations', () => {
     });
     const set = buildSelectionDecorations(doc, state.selection);
     expect(set.find(0, doc.nodeSize).length).toBe(0);
+  });
+
+  it('flags a selection that reaches a block end (including the newline)', () => {
+    const doc = buildDoc();
+    const state = EditorState.create({
+      doc,
+      selection: TextSelection.create(doc, 23, 41),
+    });
+    const set = buildSelectionDecorations(doc, state.selection);
+    const found = inlineDecorations(set, 21, 41);
+    expect(found.length).toBe(1);
+    expect(
+      (found[0] as unknown as { type: { attrs: Record<string, string> } }).type.attrs[
+        'data-mk-whole-line'
+      ],
+    ).toBe('true');
   });
 
   it('spans multiple blocks when selection crosses them', () => {

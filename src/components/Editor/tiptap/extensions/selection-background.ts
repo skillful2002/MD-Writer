@@ -1,6 +1,7 @@
 import { Extension } from '@tiptap/core';
 import { Plugin, PluginKey, type Selection, type Transaction } from '@tiptap/pm/state';
 import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view';
+import { isWholeLineSelected } from '../../selection-line-coverage';
 
 const selectionBackgroundKey = new PluginKey<DecorationSet>('selectionBackground');
 
@@ -20,7 +21,7 @@ const ROW_CLASS = 'mk-selection-row';
  * 现在改为两步：
  * 1. inline decoration（.mk-selection-anchor）只做「测量锚点」，不画背景；
  * 2. 插件用锚点的 getClientRects() 量出每个选中行盒，生成独立 overlay 矩形，
- *    从该行选中内容起点一直铺到内容区右缘 —— 每行一条、颜色统一、铺满整行。
+ *    只覆盖选中的文字范围；仅当选中内容延伸到行尾（整行选择）时才铺到内容区右缘。
  *
  * overlay 用半透明主题色且 pointer-events:none，铺在文字之上也不会遮挡内容；
  * ::selection 保持透明，避免原生高亮与 overlay 双重着色。
@@ -36,13 +37,26 @@ export function buildSelectionDecorations(
   // 只遍历与选区相交的节点；能承载 inline decoration 的块：
   // 常规文本块（isTextblock）+ 内容为纯文本的块（codeBlock、frontmatter）。
   doc.nodesBetween(from, to, (node, pos) => {
-    if (!node.isTextblock && node.type.name !== 'codeBlock' && node.type.name !== 'frontmatter') {
-      return true;
-    }
-    const start = Math.max(from, pos + 1);
-    const end = Math.min(to, pos + node.nodeSize - 1);
-    if (start < end) {
-      decorations.push(Decoration.inline(start, end, { class: SELECTION_ANCHOR_CLASS }));
+    const isTextContainer =
+      node.isTextblock || node.type.name === 'codeBlock' || node.type.name === 'frontmatter';
+    if (isTextContainer) {
+      const start = Math.max(from, pos + 1);
+      const end = Math.min(to, pos + node.nodeSize - 1);
+      if (start < end) {
+        // 整行标记只加给选区真正覆盖到行尾的块；部分选区不加，行盒只画到文字末尾。
+        const wholeLine = isWholeLineSelected({
+          selectionStart: from,
+          selectionEnd: to,
+          lineStart: pos + 1,
+          lineEnd: pos + node.nodeSize - 1,
+        });
+        decorations.push(
+          Decoration.inline(start, end, {
+            class: SELECTION_ANCHOR_CLASS,
+            ...(wholeLine ? { 'data-mk-whole-line': 'true' } : {}),
+          }),
+        );
+      }
     }
     return true;
   });
@@ -54,6 +68,8 @@ interface RowRect {
   bottom: number;
   left: number;
   right: number;
+  /** 该行盒对应的选区延伸到行尾，才把背景铺满编辑区。 */
+  wholeLine: boolean;
 }
 
 interface OverlayHandle {
@@ -77,8 +93,9 @@ function findScroller(dom: HTMLElement): HTMLElement | null {
 }
 
 /**
- * 量出每个「选中行盒」并向右铺满到内容区右缘。
- * 返回值是视口坐标，可直接用于 fixed 定位。
+ * 量出每个「选中行盒」的视口矩形。同一视觉行可能被多个 mark 拆成多个锚点，
+ * 先归并行盒，再决定右边界：只有整行选中的行盒才铺到内容区右缘，
+ * 部分选区只画到选中文字的实际末尾。
  */
 function measureRows(view: EditorView): RowRect[] {
   const dom = view.dom;
@@ -93,9 +110,10 @@ function measureRows(view: EditorView): RowRect[] {
   // 先收集全部行盒矩形，按 top 排序后归并，避免同色矩形重叠导致颜色叠加变深。
   const rects: RowRect[] = [];
   anchors.forEach((el) => {
+    const wholeLine = el.getAttribute('data-mk-whole-line') === 'true';
     Array.from(el.getClientRects()).forEach((r) => {
       if (r.height > 0) {
-        rects.push({ top: r.top, bottom: r.bottom, left: r.left, right: r.right });
+        rects.push({ top: r.top, bottom: r.bottom, left: r.left, right: r.right, wholeLine });
       }
     });
   });
@@ -113,6 +131,7 @@ function measureRows(view: EditorView): RowRect[] {
       last.left = Math.min(last.left, r.left);
       last.right = Math.max(last.right, r.right);
       last.bottom = Math.max(last.bottom, r.bottom);
+      last.wholeLine = last.wholeLine || r.wholeLine;
     } else {
       lines.push({ ...r });
     }
@@ -144,10 +163,11 @@ function measureRows(view: EditorView): RowRect[] {
       const bottom = Math.min(r.bottom, clip.bottom);
       // 选中内容起点（代码块横向滚动后可能已滚出可视区，此时从可视区左缘起）
       const left = Math.max(Math.min(r.left, clip.right), clip.left);
-      // 右侧一律铺到内容区右缘；长行也至少覆盖到文字末尾，最后裁到滚动容器
-      // 可视区，避免 fixed 元素浮到工具栏/侧边栏上。
-      const right = Math.min(Math.max(contentRight, r.right, left), clip.right);
-      return { top, bottom, left, right };
+      // 只有整行选中的行盒才铺到内容区右缘；部分选区严格止于文字末尾。
+      // 最后裁到滚动容器可视区，避免 fixed 元素浮到工具栏/侧边栏上。
+      const desiredRight = r.wholeLine ? Math.max(contentRight, r.right) : r.right;
+      const right = Math.min(Math.max(desiredRight, left), clip.right);
+      return { top, bottom, left, right, wholeLine: r.wholeLine };
     })
     .filter((r) => r.right > r.left + 1 && r.bottom > r.top + 1);
 }
@@ -243,7 +263,10 @@ export const SelectionBackground = Extension.create({
             update(view, prevState) {
               if (!overlay) return;
               overlay.view = view;
-              if (view.state.selection.eq(prevState.selection) && view.state.doc.eq(prevState.doc)) {
+              if (
+                view.state.selection.eq(prevState.selection) &&
+                view.state.doc.eq(prevState.doc)
+              ) {
                 return;
               }
               scheduleRender(overlay);
