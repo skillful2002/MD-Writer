@@ -22,6 +22,7 @@ describe('markdown syntax plugin registry', () => {
       'mermaid',
       'wikilink',
       'deflist',
+      'footnote',
     ]);
   });
 
@@ -29,9 +30,10 @@ describe('markdown syntax plugin registry', () => {
     expect(getPluginPreprocessors(schema).map((preprocessor) => preprocessor.name)).toEqual([
       'frontmatter',
       'callout',
+      'footnote',
     ]);
     expect(getPluginFenceHandlers(schema)).toHaveLength(1);
-    expect(getPluginTokenInterceptors(schema)).toHaveLength(1);
+    expect(getPluginTokenInterceptors(schema)).toHaveLength(2);
     expect(Object.keys(getPluginTokenHandlers(schema)).sort()).toEqual([
       'dd_close',
       'dd_open',
@@ -48,6 +50,8 @@ describe('markdown syntax plugin registry', () => {
       'definitionDescription',
       'definitionList',
       'definitionTerm',
+      'footnoteBlock',
+      'footnoteRef',
       'frontmatter',
       'mathBlock',
       'mathInline',
@@ -103,8 +107,12 @@ describe('markdown syntax plugin registry', () => {
   it('omits schema-specific hooks when nodes are unavailable', () => {
     const minimalSchema = createMarkdownCompatSchema();
     const calloutNode = minimalSchema.nodes.callout;
+    const footnoteRefNode = minimalSchema.nodes.footnoteRef;
+    const footnoteBlockNode = minimalSchema.nodes.footnoteBlock;
 
     delete (minimalSchema.nodes as Record<string, unknown>).callout;
+    delete (minimalSchema.nodes as Record<string, unknown>).footnoteRef;
+    delete (minimalSchema.nodes as Record<string, unknown>).footnoteBlock;
 
     expect(getPluginPreprocessors(minimalSchema).map((item) => item.name)).toEqual([
       'frontmatter',
@@ -112,5 +120,7 @@ describe('markdown syntax plugin registry', () => {
     expect(getPluginTokenInterceptors(minimalSchema)).toHaveLength(0);
 
     (minimalSchema.nodes as Record<string, unknown>).callout = calloutNode;
+    (minimalSchema.nodes as Record<string, unknown>).footnoteRef = footnoteRefNode;
+    (minimalSchema.nodes as Record<string, unknown>).footnoteBlock = footnoteBlockNode;
   });
 });

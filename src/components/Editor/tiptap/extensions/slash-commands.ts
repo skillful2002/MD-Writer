@@ -163,6 +163,27 @@ export const slashCommandItems: SlashCommandItem[] = [
         .run();
     },
   },
+  {
+    title: '脚注',
+    description: '脚注定义块，正文用 [^标签] 引用',
+    icon: '*',
+    category: '高级',
+    command: ({ editor, range }) => {
+      // 标签按文档已有脚注数量递增，避免重名
+      let count = 0;
+      editor.state.doc.descendants((node) => {
+        if (node.type.name === 'footnoteBlock') count += 1;
+        return true;
+      });
+      editor.chain().focus().deleteRange(range)
+        .insertContent({
+          type: 'footnoteBlock',
+          attrs: { label: String(count + 1) },
+          content: [{ type: 'paragraph' }],
+        })
+        .run();
+    },
+  },
 ];
 
 export const SlashCommands = Extension.create<SlashCommandsOptions>({

@@ -249,7 +249,8 @@ function markdownInputPlugin(): Plugin<MarkdownInputState> {
       decorations(state) {
         return buildPendingHeadingDecorations(state.doc)
           .add(state.doc, buildPendingListDecorations(state.doc))
-          .add(state.doc, buildPendingDeflistDecorations(state.doc));
+          .add(state.doc, buildPendingDeflistDecorations(state.doc))
+          .add(state.doc, buildPendingFootnoteDecorations(state.doc));
       },
     },
 
@@ -279,6 +280,11 @@ function markdownInputPlugin(): Plugin<MarkdownInputState> {
       //     承载 composition，从根本上规避 readDOMChange 错位。
       const deflist = convertPendingDefinitionList(newState.tr, newState.doc);
       if (deflist) return deflist;
+
+      // 1.7 pending footnote → footnoteBlock：段落先保留 `[^label]: ` 字面前缀，
+      //     内容直接在段落里打（IME 安全），前缀后有内容且输入稳定时整体转换。
+      const footnote = convertPendingFootnote(newState.tr, newState.doc);
+      if (footnote) return footnote;
 
       // 2. pending heading → 真正 heading：仅在 settle 之后（forceCheck）转换，
       //    避免连续输入时频繁转换、以及空 heading 上的 IME 错位。
@@ -674,7 +680,8 @@ type PendingDefinitionList = {
 
 type TopLevelBlock = { node: PMNode; pos: number };
 
-/** 收集顶层块（定义列表是块级结构，只在顶层配对，避免误伤引用/表格内的文本）。 */
+/** 收集顶层块（定义列表/脚注是块级结构，只在顶层配对，避免误伤引用/表格内的文本）。
+ *  doc.forEach 的 offset 即文档绝对位置（doc 首块在 0）。 */
 function topLevelBlocks(doc: PMNode): TopLevelBlock[] {
   const blocks: TopLevelBlock[] = [];
   doc.forEach((node, pos) => blocks.push({ node, pos }));
@@ -759,6 +766,134 @@ function buildPendingDeflistDecorations(doc: PMNode): Decoration[] {
       }),
       Decoration.inline(cur.pos + 1, cur.pos + 1 + match[0].length, {
         class: 'mk-pending-deflist-prefix',
+      }),
+    );
+    break;
+  }
+
+  return decorations;
+}
+
+// ── pending 脚注（[^label]: 定义）────────────────────────────────
+//
+// 打字路径：输入 `[^1]` 时 footnoteRef 输入规则立即把引用转成原子节点，
+// 随后打出的 `: 内容` 留在段落文本里；段落形态为
+//   [footnoteRef(label), text(": 内容")]
+// 整体在「前缀后有内容且输入稳定」时转成 footnoteBlock（内容段落）。
+// 只有 `: ` 还没有内容时保持 pending（仅装饰），绝不生成空脚注块让
+// IME composition 落上去——与 deflist 同一约束。
+
+/** 有内容才转换：`[^label]: ` 之后必须紧跟非空白内容 */
+const footnoteContentRegex = /^: (\S.*)$/;
+/** 只有前缀（可能还没内容）时给视觉反馈 */
+const footnotePrefixOnlyRegex = /^: ?$/;
+
+type PendingFootnote = {
+  blockPos: number;
+  label: string;
+  /** 内容相对段落 content（Fragment）的起始 offset */
+  contentOffset: number;
+  /** 前缀（含 footnoteRef 节点与 `: `）在文档中的结束位置，用于装饰 */
+  prefixEnd: number;
+};
+
+/**
+ * 找顶层段落里的 pending 脚注定义。
+ * 形态 A（打字路径）：首 child 是 footnoteRef 节点，第二 child 是 `: 内容` 文本；
+ * 形态 B（纯文本路径）：段落文本整体以 `[^label]: 内容` 开头（粘贴等）。
+ */
+function findPendingFootnote(doc: PMNode): PendingFootnote | null {
+  if (!doc.type.schema.nodes.footnoteBlock) return null;
+
+  for (const { node, pos } of topLevelBlocks(doc)) {
+    if (node.type.name !== 'paragraph' || node.childCount === 0) continue;
+
+    // 形态 A
+    if (node.child(0).type.name === 'footnoteRef' && node.childCount >= 2 && node.child(1).isText) {
+      const label = node.child(0).attrs.label as string;
+      const text = node.child(1).text ?? '';
+      const m = footnoteContentRegex.exec(text);
+      if (!m) continue;
+      const refSize = node.child(0).nodeSize;
+      return {
+        blockPos: pos,
+        label,
+        contentOffset: refSize + m[0].length - m[1].length,
+        prefixEnd: pos + 1 + refSize + m[0].length - m[1].length,
+      };
+    }
+
+    // 形态 B
+    const text = node.textContent;
+    const m = /^\[\^([^\s\]]+)\]: (\S.*)$/.exec(text);
+    if (!m) continue;
+    return {
+      blockPos: pos,
+      label: m[1],
+      contentOffset: m[0].length - m[2].length,
+      prefixEnd: pos + 1 + m[0].length - m[2].length,
+    };
+  }
+
+  return null;
+}
+
+/**
+ * 把 pending 的 `[^label]: 内容` 段落整体转换成 footnoteBlock。
+ * 文档里可能同时有多个 pending 定义（如一次粘贴多行），循环转换直到没有。
+ * 导出供单测直接驱动；运行时只经 appendTransaction 调用（其外层已有
+ * composing / suppressUntil 闸门与 compositionend 的 forceCheck 兜底）。
+ */
+export function convertPendingFootnote(tr: Transaction, doc: PMNode): Transaction | null {
+  const { footnoteBlock, paragraph } = doc.type.schema.nodes;
+  if (!footnoteBlock || !paragraph) return null;
+
+  let result: Transaction | null = null;
+  // 每次 replaceWith 后文档位置变化，重新查找；上限防御异常结构
+  for (let guard = 0; guard < 100; guard += 1) {
+    const pending = findPendingFootnote(tr.doc);
+    if (!pending) break;
+
+    const para = tr.doc.nodeAt(pending.blockPos);
+    if (!para || para.type.name !== 'paragraph') break;
+    const content = para.content.cut(pending.contentOffset);
+    if (content.size === 0) break;
+
+    const block = footnoteBlock.create({ label: pending.label }, [paragraph.create(null, content)]);
+    tr.replaceWith(pending.blockPos, pending.blockPos + para.nodeSize, block);
+    result = tr;
+  }
+
+  return result;
+}
+
+/** 只输入 `[^label]: `（还没有内容）时给前缀视觉反馈，DOM 仍是 paragraph。 */
+function buildPendingFootnoteDecorations(doc: PMNode): Decoration[] {
+  const decorations: Decoration[] = [];
+
+  for (const { node, pos } of topLevelBlocks(doc)) {
+    if (node.type.name !== 'paragraph' || node.childCount === 0) continue;
+
+    // 形态 A：footnoteRef 节点 + `: ` 文本（前缀未跟内容）
+    if (node.child(0).type.name === 'footnoteRef') {
+      const text = node.childCount >= 2 ? (node.child(1).text ?? '') : '';
+      if (!footnotePrefixOnlyRegex.test(text)) continue;
+      const refSize = node.child(0).nodeSize;
+      // 只装饰 `: ` 文本部分，脚注引用节点保持正常渲染
+      decorations.push(
+        Decoration.inline(pos + 1 + refSize, pos + 1 + refSize + text.length, {
+          class: 'mk-pending-footnote-prefix',
+        }),
+      );
+      break;
+    }
+
+    // 形态 B：纯文本前缀
+    const match = /^\[\^([^\s\]]+)\]: ?$/.exec(node.textContent);
+    if (!match) continue;
+    decorations.push(
+      Decoration.inline(pos + 1, pos + 1 + match[0].length, {
+        class: 'mk-pending-footnote-prefix',
       }),
     );
     break;

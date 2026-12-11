@@ -29,6 +29,7 @@ export type ExportBlock =
   | ExportMathBlock
   | ExportMermaidBlock
   | ExportCallout
+  | ExportFootnoteBlock
   | ExportHorizontalRule;
 
 export interface ExportParagraph {
@@ -97,6 +98,12 @@ export interface ExportCallout {
   blocks: ExportBlock[];
 }
 
+export interface ExportFootnoteBlock {
+  kind: 'footnoteBlock';
+  label: string;
+  blocks: ExportBlock[];
+}
+
 export interface ExportHorizontalRule {
   kind: 'horizontalRule';
 }
@@ -106,7 +113,8 @@ export type ExportInline =
   | ExportHardBreak
   | ExportImage
   | ExportMathInline
-  | ExportWikilink;
+  | ExportWikilink
+  | ExportFootnoteRef;
 
 export interface ExportText {
   kind: 'text';
@@ -137,6 +145,12 @@ export interface ExportWikilink {
   kind: 'wikilink';
   target: string;
   alias: string;
+  marks: ExportMark[];
+}
+
+export interface ExportFootnoteRef {
+  kind: 'footnoteRef';
+  label: string;
   marks: ExportMark[];
 }
 

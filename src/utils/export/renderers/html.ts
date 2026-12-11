@@ -91,6 +91,10 @@ async function renderBlock(block: ExportBlock, target: 'html' | 'wechat'): Promi
       const title = block.title || capitalize(block.calloutType);
       return `<aside class="ml-export-callout" data-callout-type="${escapeAttribute(block.calloutType)}"><div class="ml-export-callout-title">${escapeHtml(title)}</div><div class="ml-export-callout-body">${await renderBlocks(block.blocks, target)}</div></aside>`;
     }
+    case 'footnoteBlock': {
+      const body = await renderBlocks(block.blocks, target);
+      return `<div class="ml-export-footnote"><span class="ml-export-footnote-label">[^${escapeHtml(block.label)}:]</span>${body}</div>`;
+    }
     case 'horizontalRule':
       return '<hr class="ml-export-hr" />';
   }
@@ -185,6 +189,8 @@ function renderBlockSync(block: ExportBlock): string {
       return renderMermaidFallback(block.source);
     case 'callout':
       return `<aside class="ml-export-callout" data-callout-type="${escapeAttribute(block.calloutType)}"><div class="ml-export-callout-title">${escapeHtml(block.title || capitalize(block.calloutType))}</div><div class="ml-export-callout-body">${block.blocks.map(renderBlockSync).join('')}</div></aside>`;
+    case 'footnoteBlock':
+      return `<div class="ml-export-footnote"><span class="ml-export-footnote-label">[^${escapeHtml(block.label)}:]</span>${block.blocks.map(renderBlockSync).join('')}</div>`;
     case 'horizontalRule':
       return '<hr class="ml-export-hr" />';
   }
@@ -218,6 +224,9 @@ function renderInline(inline: ExportInline, target: 'html' | 'wechat'): string {
       content = `<span class="ml-export-wikilink" role="link" data-wikilink="${escapeAttribute(inline.target)}" title="${escapeAttribute(inline.target)}">${escapeHtml(label)}</span>`;
       return wrapMarks(content, inline.marks, renderMark);
     }
+    case 'footnoteRef':
+      content = `<sup class="ml-export-footnote-ref">[${escapeHtml(inline.label)}]</sup>`;
+      return wrapMarks(content, inline.marks, renderMark);
   }
 }
 
@@ -466,6 +475,24 @@ function getHtmlDocumentStyles(
     .ml-export-wikilink {
       color: ${accentStrong};
       border-bottom: 1px dashed ${accent};
+      cursor: default;
+    }
+    .ml-export-footnote {
+      margin: 1em 0;
+      padding: 0.6em 1em;
+      border-left: 3px solid ${accent};
+      border-radius: 0 10px 10px 0;
+      background: ${surfaceMuted};
+      font-size: 0.9em;
+    }
+    .ml-export-footnote-label {
+      color: ${accentStrong};
+      font-weight: 700;
+      margin-right: 0.5em;
+      white-space: nowrap;
+    }
+    .ml-export-footnote-ref {
+      color: ${accentStrong};
       cursor: default;
     }
     .ml-export-inline-math,

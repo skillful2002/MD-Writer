@@ -196,6 +196,22 @@ export function createMarkdownCompatSchema(): Schema {
         parseDOM: [{ tag: 'span[data-wikilink]' }],
         toDOM: () => ['span', { 'data-wikilink': '' }, 0],
       },
+      footnoteRef: {
+        inline: true,
+        group: 'inline',
+        atom: true,
+        attrs: { label: { default: '' } },
+        parseDOM: [{ tag: 'sup[data-type="footnote-ref"]' }],
+        toDOM: () => ['sup', { 'data-type': 'footnote-ref' }, 0],
+      },
+      footnoteBlock: {
+        group: 'block',
+        content: 'block*',
+        defining: true,
+        attrs: { label: { default: '' } },
+        parseDOM: [{ tag: 'div[data-type="footnote-block"]' }],
+        toDOM: () => ['div', { 'data-type': 'footnote-block' }, 0],
+      },
       text: { group: 'inline' },
     },
     marks: {

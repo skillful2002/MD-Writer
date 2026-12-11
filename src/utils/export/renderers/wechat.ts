@@ -70,6 +70,8 @@ function renderBlock(block: ExportBlock, theme: ReturnType<typeof getExportTheme
       const title = block.title || capitalize(block.calloutType);
       return `<section data-callout-type="${escapeAttribute(block.calloutType)}" style="margin:1.4em 0;padding:12px 14px;border-left:4px solid ${theme.accent};background:${theme.surfaceMuted};border-radius:10px;"><div style="margin-bottom:8px;color:${theme.accentStrong};font-weight:700;">${escapeHtml(title)}</div>${block.blocks.map((child) => renderBlock(child, theme)).join('')}</section>`;
     }
+    case 'footnoteBlock':
+      return `<section style="margin:1.2em 0;padding:10px 12px;border-left:4px solid ${theme.accent};background:${theme.surfaceMuted};border-radius:8px;font-size:14px;"><span style="color:${theme.accentStrong};font-weight:700;margin-right:6px;">[^${escapeHtml(block.label)}:]</span>${block.blocks.map((child) => renderBlock(child, theme)).join('')}</section>`;
     case 'horizontalRule':
       return `<hr style="border:none;border-top:1px solid ${theme.border};margin:1.6em 0;" />`;
   }
@@ -131,6 +133,9 @@ function renderInline(
       content = `<span data-wikilink="${escapeAttribute(inline.target)}" style="color:${theme.accentStrong};border-bottom:1px dashed ${theme.accent};">${escapeHtml(label)}</span>`;
       return wrapMarks(content, inline.marks, (inner, mark) => renderMark(inner, mark, theme));
     }
+    case 'footnoteRef':
+      content = `<span style="color:${theme.accentStrong};font-size:12px;vertical-align:super;">[${escapeHtml(inline.label)}]</span>`;
+      return wrapMarks(content, inline.marks, (inner, mark) => renderMark(inner, mark, theme));
   }
 }
 

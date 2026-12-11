@@ -4,6 +4,7 @@ import type { MarkdownParseState, TokenHandler } from '../parser';
 import type { NodeSerializer } from '../serializer';
 import { calloutMarkdownPlugin } from './callout';
 import { deflistMarkdownPlugin } from './deflist';
+import { footnoteMarkdownPlugin } from './footnote';
 import { frontmatterMarkdownPlugin } from './frontmatter';
 import { mathMarkdownPlugin } from './math';
 import { mermaidMarkdownPlugin } from './mermaid';
@@ -38,11 +39,16 @@ export type TokenInterceptor = (
   index: number,
 ) => boolean;
 
+/** 行内占位拦截：处理 paragraph inline children 里的 html_inline 占位
+ *  （如脚注引用注释），命中则返回 true 表示已由插件消费该 token。 */
+export type InlineInterceptor = (state: MarkdownParseState, token: Token) => boolean;
+
 export interface MarkdownSyntaxPlugin {
   name: string;
   preprocessor?: (schema: Schema) => Preprocessor | null;
   fenceHandler?: (schema: Schema) => FenceHandler | null;
   tokenInterceptor?: (schema: Schema) => TokenInterceptor | null;
+  inlineInterceptor?: (schema: Schema) => InlineInterceptor | null;
   tokenHandlers?: (schema: Schema) => Record<string, TokenHandler>;
   nodeSerializers?: Record<string, NodeSerializer>;
 }
@@ -54,6 +60,7 @@ export const markdownSyntaxPlugins = [
   mermaidMarkdownPlugin,
   wikilinkMarkdownPlugin,
   deflistMarkdownPlugin,
+  footnoteMarkdownPlugin,
 ] satisfies MarkdownSyntaxPlugin[];
 
 export function getPluginTokenHandlers(schema: Schema): Record<string, TokenHandler> {
@@ -80,6 +87,13 @@ export function getPluginFenceHandlers(schema: Schema): FenceHandler[] {
 export function getPluginTokenInterceptors(schema: Schema): TokenInterceptor[] {
   return markdownSyntaxPlugins.flatMap((plugin) => {
     const interceptor = plugin.tokenInterceptor?.(schema);
+    return interceptor ? [interceptor] : [];
+  });
+}
+
+export function getPluginInlineInterceptors(schema: Schema): InlineInterceptor[] {
+  return markdownSyntaxPlugins.flatMap((plugin) => {
+    const interceptor = plugin.inlineInterceptor?.(schema);
     return interceptor ? [interceptor] : [];
   });
 }

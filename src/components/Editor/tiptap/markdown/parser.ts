@@ -19,6 +19,7 @@ import markdownItTexmath from 'markdown-it-texmath';
 import katex from 'katex';
 import {
   getPluginFenceHandlers,
+  getPluginInlineInterceptors,
   getPluginPreprocessors,
   getPluginTokenHandlers,
   getPluginTokenInterceptors,
@@ -130,6 +131,7 @@ export type TokenHandler = (
 function getTokenHandlers(schema: Schema): Record<string, TokenHandler> {
   const handlers: Record<string, TokenHandler> = {};
   const fenceHandlers = getPluginFenceHandlers(schema);
+  const inlineInterceptors = getPluginInlineInterceptors(schema);
 
   // ── 块级节点 ──
 
@@ -363,6 +365,10 @@ function getTokenHandlers(schema: Schema): Record<string, TokenHandler> {
     if (token.children) {
       for (let i = 0; i < token.children.length; i++) {
         const child = token.children[i];
+        // 插件行内占位拦截（如脚注引用注释 → footnoteRef 节点）
+        if (inlineInterceptors.some((ic) => ic(state, child))) {
+          continue;
+        }
         const handler = handlers[child.type];
         if (handler) {
           handler(state, child, token.children!, i);

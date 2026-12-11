@@ -220,6 +220,12 @@
   font-weight: normal;
 }
 
+/* pending 脚注：定义前缀 `[^label]: ` 淡化提示，不影响光标与 IME 预编辑文本 */
+.tiptap-editor .mk-pending-footnote-prefix {
+  color: var(--muted-color);
+  opacity: 0.45;
+}
+
 .tiptap-editor h1 {
   font-size: 1.875em;
   font-weight: 700;
@@ -1198,6 +1204,38 @@ html.dark .mk-deco-highlight {
   color: var(--muted-color);
   opacity: 0.5;
   font-size: 0.85em;
+}
+
+/* ── 脚注 ─────────────────────────────────────────────────────── */
+.tiptap-editor .mk-footnote-ref {
+  color: var(--primary-color);
+  cursor: pointer;
+  font-size: 0.75em;
+  vertical-align: super;
+  line-height: 0;
+  padding: 0 1px;
+  transition: opacity 0.15s;
+}
+
+.tiptap-editor .mk-footnote-ref:hover {
+  opacity: 0.75;
+  text-decoration: underline;
+}
+
+.tiptap-editor .mk-footnote-block {
+  margin: 0.5em 0 1em;
+  padding: 0.5em 0.75em;
+  border-left: 3px solid var(--primary-color);
+  background-color: var(--callout-bg, rgba(99, 102, 241, 0.05));
+  border-radius: 0 4px 4px 0;
+  font-size: 0.9em;
+}
+
+.tiptap-editor .mk-footnote-label {
+  color: var(--primary-color);
+  font-weight: 600;
+  margin-right: 0.5em;
+  white-space: nowrap;
 }
 
 /* ── 上标 / 下标 ─────────────────────────────────────────────── */

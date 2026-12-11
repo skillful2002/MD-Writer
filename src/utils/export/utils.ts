@@ -55,6 +55,8 @@ export function getInlineText(inlines: ExportInline[]): string {
           return inline.latex;
         case 'wikilink':
           return inline.alias || inline.target;
+        case 'footnoteRef':
+          return `[${inline.label}]`;
       }
     })
     .join('');
@@ -86,6 +88,8 @@ export function getBlockText(block: ExportBlock): string {
       return [block.title || block.calloutType, ...block.blocks.map(getBlockText)]
         .filter(Boolean)
         .join('\n');
+    case 'footnoteBlock':
+      return `[${block.label}]: ${block.blocks.map(getBlockText).join(' ')}`.trimEnd();
     case 'horizontalRule':
       return '---';
   }

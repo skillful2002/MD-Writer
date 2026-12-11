@@ -32,6 +32,7 @@ import { MarkdownInput } from './extensions/markdown-input';
 import { MarkdownPaste } from './extensions/markdown-paste';
 import { Superscript, Subscript } from './extensions/sub-sup';
 import { Wikilink } from './extensions/wikilink';
+import { FootnoteRef, FootnoteBlock } from './extensions/footnote';
 import {
   SlashCommands,
   slashCommandItems,
@@ -132,6 +133,8 @@ export function createEditorExtensions(options: EditorExtensionOptions) {
     Superscript,
     Subscript,
     Wikilink,
+    FootnoteRef,
+    FootnoteBlock,
     SlashCommands.configure({
       suggestion: {
         char: '/',

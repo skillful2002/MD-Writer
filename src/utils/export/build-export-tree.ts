@@ -3,6 +3,7 @@ import type {
   ExportBlock,
   ExportCallout,
   ExportDocument,
+  ExportFootnoteBlock,
   ExportFrontmatterValue,
   ExportInline,
   ExportListItem,
@@ -120,6 +121,12 @@ function buildBlock(node: PMNode): ExportBlock | null {
         title: typeof node.attrs.title === 'string' ? node.attrs.title : '',
         blocks: buildBlocks(node),
       } satisfies ExportCallout;
+    case 'footnoteBlock':
+      return {
+        kind: 'footnoteBlock',
+        label: typeof node.attrs.label === 'string' ? node.attrs.label : '',
+        blocks: buildBlocks(node),
+      } satisfies ExportFootnoteBlock;
     case 'horizontalRule':
       return { kind: 'horizontalRule' };
     default:
@@ -229,6 +236,13 @@ function buildInlineContent(parent: PMNode): ExportInline[] {
           kind: 'wikilink',
           target: typeof child.attrs.target === 'string' ? child.attrs.target : '',
           alias: typeof child.attrs.alias === 'string' ? child.attrs.alias : '',
+          marks: buildMarks(child.marks),
+        });
+        return;
+      case 'footnoteRef':
+        inlines.push({
+          kind: 'footnoteRef',
+          label: typeof child.attrs.label === 'string' ? child.attrs.label : '',
           marks: buildMarks(child.marks),
         });
         return;
