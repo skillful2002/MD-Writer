@@ -896,6 +896,45 @@ html.dark .tiptap-editor pre code {
   white-space: pre-wrap;
 }
 
+/* ── 编辑工具栏（全选 / 清空） ─────────────────────────────── */
+.tiptap-editor .mk-mermaid-edit-toolbar,
+.tiptap-editor .mk-math-edit-toolbar {
+  display: flex;
+  gap: 8px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border-color);
+  background-color: var(--code-bg);
+}
+
+.tiptap-editor .mk-mermaid-edit-btn,
+.tiptap-editor .mk-math-edit-btn {
+  font-size: 12px;
+  padding: 2px 10px;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  background-color: transparent;
+  color: var(--muted-color);
+  cursor: pointer;
+}
+
+.tiptap-editor .mk-mermaid-edit-btn:hover,
+.tiptap-editor .mk-math-edit-btn:hover {
+  color: var(--text-color);
+  border-color: var(--muted-color);
+}
+
+.tiptap-editor .mk-mermaid-edit-btn-danger,
+.tiptap-editor .mk-math-edit-btn-danger {
+  color: #ef4444;
+  border-color: #ef4444;
+}
+
+.tiptap-editor .mk-mermaid-edit-btn-danger:hover,
+.tiptap-editor .mk-math-edit-btn-danger:hover {
+  color: #fff;
+  background-color: #ef4444;
+}
+
 .tiptap-editor .mk-math-edit {
   padding: 0;
 }
@@ -911,7 +950,8 @@ html.dark .tiptap-editor pre code {
   color: var(--text-color);
   border: none;
   outline: none;
-  resize: vertical;
+  resize: none;
+  overflow-y: hidden;
 }
 
 /* ── Mermaid 图表 ──────────────────────────────────────────── */
@@ -971,10 +1011,15 @@ html.dark .tiptap-editor pre code {
   background-color: var(--code-bg);
   color: var(--text-color);
   border: none;
-  border-top: 1px solid var(--border-color);
   outline: none;
   resize: none;
   overflow-y: hidden;
+}
+
+.tiptap-editor .mk-mermaid-textarea::selection,
+.tiptap-editor .mk-math-textarea::selection {
+  background-color: var(--accent-color, #3b82f6);
+  color: #fff;
 }
 
 /* ── Callout 块 ────────────────────────────────────────────── */
@@ -1237,6 +1282,34 @@ html.dark .mk-deco-highlight {
   font-weight: 600;
   margin-right: 0.5em;
   white-space: nowrap;
+}
+
+/* ── 缩写 ─────────────────────────────────────────────────────── */
+.tiptap-editor .mk-abbr {
+  border-bottom: 1px dotted var(--primary-color);
+  cursor: help;
+}
+
+.tiptap-editor .mk-abbreviation-block {
+  margin: 0.5em 0 1em;
+  padding: 0.4em 0.75em;
+  border-left: 3px solid var(--primary-color);
+  background-color: var(--callout-bg, rgba(99, 102, 241, 0.05));
+  border-radius: 0 4px 4px 0;
+  font-size: 0.9em;
+}
+
+.tiptap-editor .mk-abbreviation-label {
+  color: var(--primary-color);
+  font-weight: 600;
+  margin-right: 0.5em;
+  white-space: nowrap;
+}
+
+/* pending 缩写：定义前缀 `*[标签]: ` 淡化提示，不影响光标与 IME 预编辑文本 */
+.tiptap-editor .mk-pending-abbreviation-prefix {
+  color: var(--muted-color);
+  opacity: 0.45;
 }
 
 /* ── 上标 / 下标 ─────────────────────────────────────────────── */

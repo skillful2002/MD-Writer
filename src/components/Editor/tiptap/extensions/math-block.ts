@@ -53,10 +53,84 @@ export const MathBlock = Node.create({
       const textarea = document.createElement('textarea');
       textarea.className = 'mk-math-textarea';
       textarea.placeholder = '输入 LaTeX 公式...';
-      editDiv.appendChild(textarea);
+
+      // 编辑工具栏：全选 / 复制 / 清空
+      const toolbar = document.createElement('div');
+      toolbar.className = 'mk-math-edit-toolbar';
+
+      const selectAllBtn = document.createElement('button');
+      selectAllBtn.type = 'button';
+      selectAllBtn.className = 'mk-math-edit-btn';
+      selectAllBtn.textContent = '全选';
+      // mousedown 阻止默认，避免点击按钮时 textarea 失焦退出编辑
+      selectAllBtn.addEventListener('mousedown', (e) => e.preventDefault());
+      selectAllBtn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        textarea.select();
+        textarea.focus();
+      });
+
+      const copyBtn = document.createElement('button');
+      copyBtn.type = 'button';
+      copyBtn.className = 'mk-math-edit-btn';
+      copyBtn.textContent = '复制';
+      copyBtn.addEventListener('mousedown', (e) => e.preventDefault());
+      copyBtn.addEventListener('click', async (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const text = textarea.value.substring(textarea.selectionStart, textarea.selectionEnd);
+        if (text) {
+          await navigator.clipboard.writeText(text);
+        }
+        textarea.focus();
+      });
+
+      const clearBtn = document.createElement('button');
+      clearBtn.type = 'button';
+      clearBtn.className = 'mk-math-edit-btn';
+      clearBtn.textContent = '清空';
+      clearBtn.addEventListener('mousedown', (e) => e.preventDefault());
+      clearBtn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        textarea.value = '';
+        autoResize();
+        textarea.focus();
+      });
+
+      const deleteBtn = document.createElement('button');
+      deleteBtn.type = 'button';
+      deleteBtn.className = 'mk-math-edit-btn mk-math-edit-btn-danger';
+      deleteBtn.textContent = '删除';
+      deleteBtn.addEventListener('mousedown', (e) => e.preventDefault());
+      deleteBtn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (typeof getPos === 'function') {
+          const pos = getPos();
+          if (pos != null) {
+            const tr = editor.view.state.tr;
+            const nodeSize = node.nodeSize;
+            tr.delete(pos, pos + nodeSize);
+            editor.view.dispatch(tr);
+            editor.commands.focus();
+          }
+        }
+      });
+
+      toolbar.append(selectAllBtn, copyBtn, clearBtn, deleteBtn);
+      editDiv.append(toolbar, textarea);
       dom.appendChild(editDiv);
 
       let isEditing = false;
+
+      // 高度跟随内容行数自动伸缩
+      function autoResize() {
+        textarea.style.height = 'auto';
+        const h = Math.max(80, textarea.scrollHeight);
+        textarea.style.height = `${h}px`;
+      }
 
       function renderKatex(latex: string) {
         renderDiv.replaceChildren();
@@ -88,6 +162,7 @@ export const MathBlock = Node.create({
         textarea.value = latex;
         renderDiv.style.display = 'none';
         editDiv.style.display = 'block';
+        autoResize();
         textarea.focus();
         textarea.selectionStart = textarea.selectionEnd = textarea.value.length;
       }
@@ -138,7 +213,17 @@ export const MathBlock = Node.create({
           e.preventDefault();
           exitEdit();
           editor.commands.focus();
+          return;
         }
+        // Ctrl/Cmd+A 全选（保证不被全局快捷键拦截，选中后可直接 Cmd+X 剪切）
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
+          e.preventDefault();
+          textarea.select();
+        }
+      });
+
+      textarea.addEventListener('input', () => {
+        autoResize();
       });
 
       // 初始渲染
