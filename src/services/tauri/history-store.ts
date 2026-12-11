@@ -21,6 +21,8 @@ export interface RecentFile {
 interface AppHistoryContainer {
   recentFolders: unknown;
   recentFiles: unknown;
+  /** { 文档绝对路径: [折叠标题 key...] }；旧文件可能缺失。 */
+  foldedHeadings?: unknown;
 }
 
 const MAX_RECENT_FOLDERS = 50;
@@ -92,4 +94,36 @@ export async function addRecentFile(path: string, name: string): Promise<void> {
 export async function clearRecentFiles(): Promise<void> {
   const history = await readHistory();
   await writeHistory({ ...history, recentFiles: [] });
+}
+
+/** 折叠状态映射：文档绝对路径 → 折叠标题 key 列表。 */
+export type FoldedHeadingsMap = Record<string, string[]>;
+
+function parseFoldedHeadings(value: unknown): FoldedHeadingsMap {
+  if (value == null || typeof value !== 'object' || Array.isArray(value)) return {};
+  const result: FoldedHeadingsMap = {};
+  for (const [path, keys] of Object.entries(value as Record<string, unknown>)) {
+    if (Array.isArray(keys)) {
+      result[path] = keys.filter((k): k is string => typeof k === 'string');
+    }
+  }
+  return result;
+}
+
+/** 读取全部文档的折叠状态映射。 */
+export async function getFoldedHeadings(): Promise<FoldedHeadingsMap> {
+  const history = await readHistory();
+  return parseFoldedHeadings(history.foldedHeadings);
+}
+
+/** 覆盖写入某个文档的折叠状态；空数组视为删除该文档的条目。 */
+export async function setFoldedHeadings(path: string, keys: string[]): Promise<void> {
+  const history = await readHistory();
+  const map = parseFoldedHeadings(history.foldedHeadings);
+  if (keys.length === 0) {
+    delete map[path];
+  } else {
+    map[path] = keys;
+  }
+  await writeHistory({ ...history, foldedHeadings: map });
 }

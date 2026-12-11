@@ -161,7 +161,23 @@ MD Writer 是一款跨平台 Markdown 编辑器，目标是用桌面原生边界
 - [ ] 多标签页：`src/stores/file.ts` 由单文档模型改为 `tabs[] + activeTabId`，
       标题栏下方新增标签栏，支持拖拽排序、中键关闭、未保存标记
 - [ ] 跨文件全文搜索：Rust 新增 `workspace.search`，结果面板按文件分组、显示行号与上下文
-- [ ] 标题折叠：编辑器 gutter 折叠 + 折叠状态随文档保存
+- [x] 标题折叠（2026-12-11 完成）：`extensions/heading-fold.ts` 在标题左侧 gutter
+      渲染折叠按钮（默认「▾ H1」，折叠后「▸ H1」），点击折叠该标题「管辖区间」内的
+      全部块（到下一个同级或更高级标题为止），只保留标题。几何计算抽为 `fold-model.ts`
+      纯函数（章节切分 / 稳定 key / 隐藏区间合并 / 可见性 / 修剪）并配 16 个单测。
+      隐藏用 Decoration + `display:none`，不改文档、不影响序列化；嵌套折叠合并为连续
+      区间，被外层覆盖的标题按钮随内容隐藏；折叠时若光标落在隐藏区，选区收回到标题。
+      折叠状态按「层级+文本+同名序号」的稳定 key 保存，增删其它段落不漂移；
+      按文件路径持久化到 `~/.md-writer/history.json` 的 `foldedHeadings` 字段
+      （`AppHistoryContainer` 新增该字段，serde default 兼容旧文件）。
+      大纲面板标题栏提供「收起正文 / 展开正文」按钮（与大纲树的层级展开/收起区分，
+      中间以分隔线隔开），命令 `editor.foldAll` / `editor.unfoldAll` 进入视图菜单与
+      命令面板（快捷键 `Mod-Alt-[` / `Mod-Alt-]`）。点击大纲条目时，若目标标题被自身或
+      祖先折叠覆盖，先自动展开使其可见（`expandHeadingForPos`），再滚动定位，光标落在
+      该标题行末尾。
+      大纲点击光标定位修复：`scrollToPosition` 改为「先聚焦再设选区」并下一帧兜底，
+      解决失焦态下 `setTextSelection` 不写 DOM、`focus()` 恢复旧光标的问题（`scrollToLine` /
+      `gotoLine` 同修）；深色模式下当前行高亮 `html.dark .mk-line-focus` 提亮到 0.22 透明度。
 - [x] 大纲反向高亮（2026-12-10 完成）：编辑器滚动容器 rAF 节流采样各标题 DOM 顶部，
       取判定线（容器顶下方约 4 行）之上最近的标题作为 active；选区变化（点击标题 / 移动光标）
       另按「光标所在或之前最近的标题」上报，两条路径共用缓存、后发生者生效。

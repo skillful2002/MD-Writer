@@ -147,7 +147,10 @@ pub fn write_app_settings(
 /// 打开历史记录文件名（最近文件夹/最近文件），与 AI 配置分文件。
 pub const APP_HISTORY_FILE_NAME: &str = "history.json";
 
-/// 历史记录结构：最近文件夹 + 最近文件。
+/// 历史记录结构：最近文件夹 + 最近文件 + 各文档标题折叠状态。
+///
+/// `folded_headings` 是 `{ 文档绝对路径: [折叠标题 key...] }` 映射；`default`
+/// 让旧版 history.json（无此字段）仍可正常反序列化。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AppHistoryContainer {
@@ -155,6 +158,8 @@ pub struct AppHistoryContainer {
     pub recent_folders: serde_json::Value,
     #[serde(rename = "recentFiles")]
     pub recent_files: serde_json::Value,
+    #[serde(rename = "foldedHeadings")]
+    pub folded_headings: serde_json::Value,
 }
 
 /// 应用历史记录路径：`~/.md-writer/history.json`。
@@ -418,6 +423,7 @@ mod tests {
         let container = AppHistoryContainer {
             recent_folders: serde_json::json!([{ "path": "/tmp/a", "name": "a", "lastOpened": 1 }]),
             recent_files: serde_json::json!([{ "path": "/tmp/b.md", "name": "b", "lastOpened": 2 }]),
+            folded_headings: serde_json::json!({ "/tmp/b.md": ["1␟标题␟0"] }),
         };
         let serialized = serde_json::to_string(&container).unwrap();
         assert!(serialized.contains("recentFolders"), "actual: {serialized}");
@@ -433,6 +439,21 @@ mod tests {
         let parsed: AppHistoryContainer = serde_json::from_str(legacy).unwrap();
         assert_eq!(parsed.recent_folders.as_array().map(|a| a.len()), Some(1));
         assert!(parsed.recent_files.as_array().unwrap().is_empty());
+        // 新增字段缺省为 null（serde default），不破坏旧文件解析。
+        assert!(parsed.folded_headings.is_null());
+    }
+
+    #[test]
+    fn history_container_roundtrips_folded_headings() {
+        let container = AppHistoryContainer {
+            recent_folders: serde_json::json!([]),
+            recent_files: serde_json::json!([]),
+            folded_headings: serde_json::json!({ "/tmp/a.md": ["1␟Intro␟0"] }),
+        };
+        let serialized = serde_json::to_string(&container).unwrap();
+        assert!(serialized.contains("foldedHeadings"), "actual: {serialized}");
+        let parsed: AppHistoryContainer = serde_json::from_str(&serialized).unwrap();
+        assert_eq!(parsed, container);
     }
 
     #[test]

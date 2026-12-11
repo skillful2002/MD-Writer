@@ -43,6 +43,8 @@ fn build_menu(
     let show_outline_accel = accelerator(shortcuts, "view.showOutline", Some("CmdOrCtrl+Alt+1"));
     let toggle_source_accel = accelerator(shortcuts, "view.toggleSourceMode", Some("CmdOrCtrl+/"));
     let focus_mode_accel = accelerator(shortcuts, "view.focusMode", Some("CmdOrCtrl+Shift+F"));
+    let fold_all_accel = accelerator(shortcuts, "editor.foldAll", Some("CmdOrCtrl+Alt+["));
+    let unfold_all_accel = accelerator(shortcuts, "editor.unfoldAll", Some("CmdOrCtrl+Alt+]"));
     let fullscreen_accel = accelerator(shortcuts, "view.fullscreen", Some("CmdOrCtrl+Ctrl+F"));
 
     let shortcuts_accel = accelerator(shortcuts, "help.shortcuts", Some("CmdOrCtrl+Shift+K"));
@@ -221,6 +223,21 @@ fn build_menu(
                 "阅读模式",
                 true,
                 focus_mode_accel.as_deref(),
+            )?,
+            &PredefinedMenuItem::separator(app)?,
+            &MenuItem::with_id(
+                app,
+                "editor.foldAll",
+                "收起全部标题",
+                true,
+                fold_all_accel.as_deref(),
+            )?,
+            &MenuItem::with_id(
+                app,
+                "editor.unfoldAll",
+                "展开全部标题",
+                true,
+                unfold_all_accel.as_deref(),
             )?,
             &PredefinedMenuItem::separator(app)?,
             &MenuItem::with_id(

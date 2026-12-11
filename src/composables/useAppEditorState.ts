@@ -19,6 +19,10 @@ export type AppEditorExpose = {
   hasFocus?: () => boolean;
   focus: () => void;
   executeCommand?: (commandId: string) => boolean;
+  /** 收起全部标题。 */
+  collapseAllHeadings?: () => boolean;
+  /** 展开全部标题。 */
+  expandAllHeadings?: () => boolean;
 };
 
 export type AppEditorUpdatePayload = {
@@ -59,6 +63,16 @@ export function useAppEditorState() {
     editorRef.value?.scrollToPos(pos);
   }
 
+  /** 收起全部标题（经编辑器扩展）。 */
+  function collapseAllHeadings() {
+    return editorRef.value?.collapseAllHeadings?.() ?? false;
+  }
+
+  /** 展开全部标题（经编辑器扩展）。 */
+  function expandAllHeadings() {
+    return editorRef.value?.expandAllHeadings?.() ?? false;
+  }
+
   return {
     editorRef,
     stats,
@@ -66,5 +80,7 @@ export function useAppEditorState() {
     activeOutlinePos,
     handleEditorUpdate,
     scrollToHeading,
+    collapseAllHeadings,
+    expandAllHeadings,
   };
 }

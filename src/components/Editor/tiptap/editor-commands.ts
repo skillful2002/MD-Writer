@@ -1,4 +1,5 @@
 import type { Editor as TiptapEditor } from '@tiptap/vue-3';
+import { collapseAllHeadings, expandAllHeadings } from './extensions/heading-fold';
 
 export interface BubbleMenuActionData {
   href?: string;
@@ -311,6 +312,16 @@ export function executeEditorCommand(editor: TiptapEditor | null, commandId: str
       return chain.toggleBlockquote().run();
     case 'editor.codeBlock':
       return chain.toggleCodeBlock().run();
+    case 'editor.foldAll': {
+      const tr = collapseAllHeadings(editor.state);
+      if (tr) editor.view.dispatch(tr);
+      return !!tr;
+    }
+    case 'editor.unfoldAll': {
+      const tr = expandAllHeadings(editor.state);
+      if (tr) editor.view.dispatch(tr);
+      return !!tr;
+    }
     default:
       return false;
   }

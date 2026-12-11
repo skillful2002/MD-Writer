@@ -41,6 +41,7 @@ import { Editor as TiptapEditor, EditorContent } from '@tiptap/vue-3';
 import { getSchema } from '@tiptap/core';
 
 import { useFileStore } from '../../stores/file';
+import { useFoldedHeadingsStore } from '../../stores/foldedHeadings';
 import { parseMarkdown } from './tiptap/markdown/parser';
 import { serializeMarkdown } from './tiptap/markdown/serializer';
 import { serializeSelection } from './tiptap/selection-context';
@@ -64,6 +65,11 @@ import { useEditorAppearance } from './tiptap/useEditorAppearance';
 import { useEditorSearch } from './tiptap/useEditorSearch';
 import { applySpellcheck, resolveSpellcheckAttribute } from './tiptap/editor-spellcheck';
 import { handleEditorLinkClick } from './tiptap/editor-link-click';
+import {
+  collapseAllHeadings,
+  expandAllHeadings,
+  expandHeadingForPos,
+} from './tiptap/extensions/heading-fold';
 import { useSettingsStore } from '../../stores/settings';
 import { writeText } from '../../services/tauri/clipboard';
 import { findActiveOutlinePos, findOutlinePosForCursor } from './outline-active';
@@ -94,6 +100,7 @@ const emit = defineEmits<{
 
 const fileStore = useFileStore();
 const settingsStore = useSettingsStore();
+const foldedHeadingsStore = useFoldedHeadingsStore();
 // AI ghost text（步骤 18）：启用状态后续由 AI 设置控制（当前先接通链路）。
 const aiGhostEnabled = ref(false);
 const editorWrapRef = ref<HTMLElement | null>(null);
@@ -150,6 +157,8 @@ function createEditor(content: string) {
   // 新文档的大纲位置从头计算，清掉上一文档的缓存避免漏报首次高亮
   lastActiveOutlinePos = null;
 
+  // 标题折叠：按当前文件路径读取/写回持久化状态。新文档（无路径）不持久化。
+  const foldPath = fileStore.currentFile.path;
   const extensions = createEditorExtensions({
     slashMenuRef,
     slashMenuItems,
@@ -158,6 +167,8 @@ function createEditor(content: string) {
     tabWidth: () => settingsStore.settings.tabWidth,
     lineFocus: () => settingsStore.settings.lineFocus,
     autoPair: () => settingsStore.settings.autoPair,
+    initialFoldedKeys: () => foldedHeadingsStore.getKeys(foldPath),
+    onFoldedKeysChange: (keys) => foldedHeadingsStore.setKeys(foldPath, keys),
     aiGhostRequest: async ({ code, offsetInBlock, language, signal }) => {
       const { aiComplete } = await import('../../services/tauri/ai');
       const { useAiConfigStore } = await import('../../stores/aiConfig');
@@ -577,14 +588,30 @@ function scrollToPosition(pos: number) {
   const wrap = editorWrapRef.value;
   if (!wrap) return;
 
+  // 大纲点击：若目标标题被折叠（自身或祖先），先展开，让目标重新可见。
+  // 展开会派发事务、改变 DOM，因此后续测量放到下一帧（rAF 内已满足）。
+  const expandTr = expandHeadingForPos(editor.value.state, target);
+  if (expandTr) view.dispatch(expandTr);
+
   // 计算标题末尾位置，让光标停在「行尾」而不是行首
   const heading = editor.value.state.doc.resolve(target).nodeAfter;
   const endPos = heading ? Math.min(target + heading.nodeSize - 1, docSize) : target;
 
-  editor.value.commands.setTextSelection(endPos);
+  // 关键：必须先聚焦、再设置选区。
+  // 从侧栏（大纲 / 文件树）点击时编辑器处于失焦状态，此时直接 setTextSelection
+  // 只更新了 ProseMirror 内部 state，并未写入 DOM；随后 focus() 会按浏览器 DOM
+  // 里残留的旧光标恢复选区，导致「点了大纲但光标没动」。
+  // 先 focus 让编辑器拿到 DOM 焦点，再 setTextSelection，最后在下一帧兜底重设一次，
+  // 确保即使 focus 触发了 selectionchange 也不会把新光标冲掉。
   view.dom.focus({ preventScroll: true });
+  editor.value.commands.setTextSelection(endPos);
 
   requestAnimationFrame(() => {
+    // 兜底：若聚焦流程把光标挪走，重新写回目标位置。
+    if (editor.value && editor.value.state.selection.from !== endPos) {
+      editor.value.commands.setTextSelection(endPos);
+    }
+
     let node: HTMLElement | null = view.nodeDOM(target) as HTMLElement | null;
     if (!(node instanceof HTMLElement)) {
       const d = view.domAtPos(target);
@@ -614,11 +641,15 @@ function scrollToLine(line: number) {
   const wrap = editorWrapRef.value;
   if (!wrap) return;
 
-  // 光标放在该行首个文本字符处（行首内容位置），而非块末尾
-  editor.value.commands.setTextSelection(pos);
+  // 光标放在该行首个文本字符处（行首内容位置），而非块末尾。
+  // 先聚焦再设选区：失焦状态下 setTextSelection 不写 DOM，focus 会恢复旧光标。
   view.dom.focus({ preventScroll: true });
+  editor.value.commands.setTextSelection(pos);
 
   requestAnimationFrame(() => {
+    if (editor.value && editor.value.state.selection.from !== pos) {
+      editor.value.commands.setTextSelection(pos);
+    }
     // 找到 pos 所在的顶层块级 DOM 元素（其父即为 .ProseMirror）
     const d = view.domAtPos(pos);
     let node: Node | null = d.node;
@@ -650,10 +681,14 @@ function gotoLine(line: number) {
   const wrap = editorWrapRef.value;
   if (!wrap) return;
 
-  editor.value.commands.setTextSelection(pos);
+  // 先聚焦再设选区：失焦状态下 setTextSelection 不写 DOM，focus 会恢复旧光标。
   view.dom.focus({ preventScroll: true });
+  editor.value.commands.setTextSelection(pos);
 
   requestAnimationFrame(() => {
+    if (editor.value && editor.value.state.selection.from !== pos) {
+      editor.value.commands.setTextSelection(pos);
+    }
     const d = view.domAtPos(pos);
     let node: Node | null = d.node;
     if (!(node instanceof HTMLElement)) node = node.parentElement;
@@ -730,6 +765,17 @@ defineExpose({
     editor.value?.commands.focus('end');
   },
   executeCommand: (commandId: string) => executeEditorCommand(editor.value, commandId),
+  /** 收起 / 展开全部标题（供大纲面板按钮与外部调用）。 */
+  collapseAllHeadings: () => {
+    const tr = editor.value ? collapseAllHeadings(editor.value.state) : null;
+    if (tr && editor.value) editor.value.view.dispatch(tr);
+    return !!tr;
+  },
+  expandAllHeadings: () => {
+    const tr = editor.value ? expandAllHeadings(editor.value.state) : null;
+    if (tr && editor.value) editor.value.view.dispatch(tr);
+    return !!tr;
+  },
   undo: () => editor.value?.commands.undo(),
   redo: () => editor.value?.commands.redo(),
   openSearch: (_showReplace = false) => {

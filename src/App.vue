@@ -33,6 +33,7 @@ import { useAiConfigStore } from './stores/aiConfig';
 import { useSettingsStore } from './stores/settings';
 import { useRecentFoldersStore } from './stores/recentFolders';
 import { useRecentFilesStore } from './stores/recentFiles';
+import { useFoldedHeadingsStore } from './stores/foldedHeadings';
 import { findCommandByShortcut } from './utils/shortcuts';
 import { dirname } from './utils/path';
 
@@ -51,6 +52,7 @@ const settingsStore = useSettingsStore();
 const aiConfigStore = useAiConfigStore();
 const recentFoldersStore = useRecentFoldersStore();
 const recentFilesStore = useRecentFilesStore();
+const foldedHeadingsStore = useFoldedHeadingsStore();
 const { settings, isLoaded } = storeToRefs(settingsStore);
 const recentFoldersForSidebar = computed(() =>
   recentFoldersStore.displayFolders(settings.value.recentFoldersInSidebar),
@@ -58,7 +60,16 @@ const recentFoldersForSidebar = computed(() =>
 const recentFilesForSidebar = computed(() =>
   recentFilesStore.displayFiles(settings.value.recentFilesInSidebar),
 );
-const { editorRef, stats, outlineItems, activeOutlinePos, handleEditorUpdate, scrollToHeading } = useAppEditorState();
+const {
+  editorRef,
+  stats,
+  outlineItems,
+  activeOutlinePos,
+  handleEditorUpdate,
+  scrollToHeading,
+  collapseAllHeadings,
+  expandAllHeadings,
+} = useAppEditorState();
 
 const {
   activeViewMode,
@@ -465,6 +476,7 @@ onMounted(async () => {
   await syncMenuShortcuts();
   await recentFoldersStore.load();
   await recentFilesStore.load();
+  await foldedHeadingsStore.load();
 });
 
 onUnmounted(() => {
@@ -605,6 +617,8 @@ onUnmounted(() => {
           :items="outlineItems"
           :active-pos="activeOutlinePos"
           @scroll-to="scrollToHeading"
+          @collapse-all="collapseAllHeadings"
+          @expand-all="expandAllHeadings"
         />
       </aside>
     </div>

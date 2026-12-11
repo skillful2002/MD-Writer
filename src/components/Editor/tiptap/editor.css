@@ -1548,3 +1548,64 @@ html.dark .tiptap-editor .search-match-current {
   pointer-events: none;
   user-select: none;
 }
+
+/* ── 标题折叠 ────────────────────────────────────────────────
+ * 折叠按钮占据标题 gutter 中 H 徽标的位置：默认显示「▾ H1」，折叠后显示「▸ H1」。
+ * 有折叠按钮的标题用 .mk-fold-heading 标记，借此关掉默认的 H 徽标（::before），
+ * 避免两者重叠。被折叠的块用 .mk-fold-hidden 直接 display:none（Decoration 不改文档）。
+ */
+.tiptap-editor .mk-fold-heading::before {
+  content: none;
+}
+
+.tiptap-editor .mk-fold-hidden {
+  display: none !important;
+}
+
+.tiptap-editor .mk-fold-toggle {
+  position: absolute;
+  left: calc(-1 * var(--mk-heading-gutter-width));
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.12em;
+  width: calc(var(--mk-heading-gutter-width) - var(--mk-heading-gutter-gap));
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--muted-color);
+  font-family: var(--font-mono);
+  font-size: 0.66rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  opacity: 0.5;
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+  transition: opacity 0.12s ease, color 0.12s ease;
+}
+
+.tiptap-editor .mk-fold-toggle:hover {
+  opacity: 0.95;
+  color: var(--primary-color);
+}
+
+.tiptap-editor .mk-fold-toggle[data-folded='true'] {
+  opacity: 0.8;
+}
+
+.tiptap-editor .mk-fold-caret {
+  font-size: 0.72rem;
+  line-height: 1;
+}
+
+.tiptap-editor .mk-fold-level {
+  line-height: 1;
+}
+
+/* 折叠态标题右侧给一点视觉提示，表明下方内容被收起 */
+.tiptap-editor .mk-fold-collapsed {
+  border-bottom: 1px dashed var(--border-color);
+}

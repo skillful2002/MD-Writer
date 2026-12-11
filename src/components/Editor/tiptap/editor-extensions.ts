@@ -45,6 +45,7 @@ import { SelectionBackground } from './extensions/selection-background';
 import { SourceLineNumbers } from './extensions/source-line-numbers';
 import { LineFocus } from './extensions/line-focus';
 import { AutoPair } from './extensions/auto-pair';
+import { HeadingFold } from './extensions/heading-fold';
 
 type SlashCommandSuggestionProps = SuggestionProps<SlashCommandItem, SlashCommandItem>;
 
@@ -87,6 +88,10 @@ interface EditorExtensionOptions {
   lineFocus?: () => boolean;
   /** 自动配对括号 / 引号开关（缺省关闭）。 */
   autoPair?: () => boolean;
+  /** 标题折叠初始 key（打开文档时从持久化读取）。 */
+  initialFoldedKeys?: () => string[];
+  /** 标题折叠状态变化回调（用于持久化）。 */
+  onFoldedKeysChange?: (keys: string[]) => void;
 }
 
 export function createEditorExtensions(options: EditorExtensionOptions) {
@@ -188,6 +193,10 @@ export function createEditorExtensions(options: EditorExtensionOptions) {
     }),
     AutoPair.configure({
       isEnabled: options.autoPair ? () => options.autoPair!() : () => false,
+    }),
+    HeadingFold.configure({
+      getInitialKeys: options.initialFoldedKeys ?? (() => []),
+      onChange: options.onFoldedKeysChange,
     }),
   ];
 
