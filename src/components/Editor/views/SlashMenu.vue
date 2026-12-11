@@ -41,6 +41,7 @@ const visible = ref(false);
 const position = ref({ top: 0, left: 0 });
 const selectedIndex = ref(0);
 const menuRef = ref<HTMLElement>();
+const direction = ref<'down' | 'up'>('down');
 
 const groupedItems = computed(() => {
   const groups: { category: string; items: SlashCommandItem[] }[] = [];
@@ -51,6 +52,13 @@ const groupedItems = computed(() => {
   }
   for (const [category, items] of map) {
     groups.push({ category, items });
+  }
+  // 向上弹出时反转组和组内顺序，使视觉上最接近光标的项在底部
+  if (direction.value === 'up') {
+    groups.reverse();
+    for (const group of groups) {
+      group.items.reverse();
+    }
   }
   return groups;
 });
@@ -105,10 +113,30 @@ function scrollToSelected() {
   });
 }
 
-function show(pos: { top: number; left: number }) {
-  position.value = pos;
+function show(pos: { top: number; left: number; cursorTop?: number }) {
+  // 先临时显示以测量菜单高度
+  direction.value = 'down';
   visible.value = true;
+  position.value = { top: pos.top, left: pos.left };
   selectedIndex.value = 0;
+
+  nextTick(() => {
+    const menuEl = menuRef.value;
+    if (!menuEl) return;
+
+    const menuHeight = menuEl.offsetHeight;
+    const viewportHeight = window.innerHeight;
+    const spaceBelow = viewportHeight - pos.top;
+
+    // 向下空间不足且上方有足够空间时，改为向上弹出
+    if (spaceBelow < menuHeight + 4 && pos.cursorTop !== undefined && pos.cursorTop > menuHeight + 4) {
+      direction.value = 'up';
+      position.value = { top: pos.cursorTop - menuHeight - 4, left: pos.left };
+      // 向上弹出时滚动到最下面，让最接近光标的项可见
+      const scrollEl = menuEl.querySelector('.mk-slash-menu-scroll');
+      if (scrollEl) scrollEl.scrollTop = scrollEl.scrollHeight;
+    }
+  });
 }
 
 function hide() {

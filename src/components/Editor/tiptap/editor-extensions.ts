@@ -47,7 +47,7 @@ import { LineFocus } from './extensions/line-focus';
 type SlashCommandSuggestionProps = SuggestionProps<SlashCommandItem, SlashCommandItem>;
 
 export interface SlashMenuController {
-  show: (position: { top: number; left: number }) => void;
+  show: (position: { top: number; left: number; cursorTop?: number }) => void;
   hide: () => void;
   onKeyDown: (event: KeyboardEvent) => boolean;
 }
@@ -151,13 +151,13 @@ export function createEditorExtensions(options: EditorExtensionOptions) {
             slashMenuItems.value = props.items;
             slashMenuCommand.value = props.command;
             const rect = props.clientRect?.();
-            if (rect) slashMenuRef.value?.show({ top: rect.bottom + 4, left: rect.left });
+            if (rect) slashMenuRef.value?.show({ top: rect.bottom + 4, left: rect.left, cursorTop: rect.top });
           },
           onUpdate: (props: SlashCommandSuggestionProps) => {
             slashMenuItems.value = props.items;
             slashMenuCommand.value = props.command;
             const rect = props.clientRect?.();
-            if (rect) slashMenuRef.value?.show({ top: rect.bottom + 4, left: rect.left });
+            if (rect) slashMenuRef.value?.show({ top: rect.bottom + 4, left: rect.left, cursorTop: rect.top });
           },
           onKeyDown: (props: SuggestionKeyDownProps) => {
             const { event } = props;
