@@ -86,6 +86,13 @@ export const MermaidBlock = Node.create({
       let renderVersion = 0;
       let destroyed = false;
 
+      // 高度跟随内容行数自动伸缩
+      function autoResize() {
+        textarea.style.height = 'auto';
+        const h = Math.max(120, textarea.scrollHeight);
+        textarea.style.height = `${h}px`;
+      }
+
       async function renderMermaid(source: string) {
         const version = ++renderVersion;
         renderDiv.replaceChildren();
@@ -122,6 +129,7 @@ export const MermaidBlock = Node.create({
         renderDiv.style.display = 'none';
         badge.style.display = 'none';
         editDiv.style.display = 'block';
+        autoResize();
         textarea.focus();
       }
 
@@ -175,6 +183,10 @@ export const MermaidBlock = Node.create({
           exitEdit();
           editor.commands.focus();
         }
+      });
+
+      textarea.addEventListener('input', () => {
+        autoResize();
       });
 
       // 初始渲染

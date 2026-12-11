@@ -973,7 +973,8 @@ html.dark .tiptap-editor pre code {
   border: none;
   border-top: 1px solid var(--border-color);
   outline: none;
-  resize: vertical;
+  resize: none;
+  overflow-y: hidden;
 }
 
 /* ── Callout 块 ────────────────────────────────────────────── */
