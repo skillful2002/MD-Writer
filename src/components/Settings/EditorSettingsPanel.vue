@@ -36,7 +36,7 @@ const tabWidth = defineModel<number>('tabWidth', { required: true });
       <div class="settings-row">
         <div>
           <label class="settings-row-title">当前行高亮</label>
-          <p class="settings-row-desc">编辑时高亮光标所在行；阅读模式下淡化其余行</p>
+          <p class="settings-row-desc">编辑时高亮光标所在行；聚焦模式下淡化其余行</p>
         </div>
         <SettingsSwitch v-model="lineFocus" label="切换当前行高亮" />
       </div>
@@ -53,8 +53,8 @@ const tabWidth = defineModel<number>('tabWidth', { required: true });
         <div>
           <label class="settings-row-title">自动配对括号 / 引号</label>
           <p class="settings-row-desc">
-            输入 ( [ { 或引号时自动补全右半，Backspace 一次删除空对。代码块内不生效；
-            开启后链接 / wikilink 等「敲入闭合符即时转换」的语法可能需重开文档才生效。
+            输入 ( [ { 或引号时自动补全右半，Backspace 一次删除空对。代码块内不生效； 开启后链接 /
+            wikilink 等「敲入闭合符即时转换」的语法可能需重开文档才生效。
           </p>
         </div>
         <SettingsSwitch v-model="autoPair" label="切换自动配对括号 / 引号" />

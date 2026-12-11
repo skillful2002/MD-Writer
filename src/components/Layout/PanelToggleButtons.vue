@@ -23,13 +23,13 @@
       </svg>
     </button>
 
-    <!-- 阅读模式切换 -->
+    <!-- 聚焦模式切换 -->
     <button
       type="button"
       class="title-toggle"
       data-tauri-no-drag
       :class="isFocusMode ? 'title-toggle--on' : 'title-toggle--off'"
-      :title="isFocusMode ? '退出阅读模式' : '进入阅读模式'"
+      :title="isFocusMode ? '退出聚焦模式' : '进入聚焦模式'"
       @click="$emit('toggle-focus')"
     >
       <svg

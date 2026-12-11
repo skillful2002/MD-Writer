@@ -6,7 +6,12 @@
     @click="handleContainerClick"
   >
     <!-- 编辑区左上角浮动工具条：收起 / 展开全部标题下的正文 -->
-    <div v-if="editor" class="mk-fold-toolbar" data-tauri-no-drag @click.stop>
+    <div
+      v-if="editor && !settingsStore.isFocusMode"
+      class="mk-fold-toolbar"
+      data-tauri-no-drag
+      @click.stop
+    >
       <button
         type="button"
         class="mk-fold-toolbar-btn"
@@ -14,7 +19,14 @@
         aria-label="收起全部标题"
         @click="collapseAllHeadings()"
       >
-        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+        <svg
+          viewBox="0 0 20 20"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.5"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
           <!-- 收起全部：横线在上，两个箭头向上汇聚 -->
           <path d="M4 5h12" />
           <path d="M7 11l3-2 3 2" />
@@ -28,7 +40,14 @@
         aria-label="展开全部标题"
         @click="expandAllHeadings()"
       >
-        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+        <svg
+          viewBox="0 0 20 20"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.5"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
           <!-- 展开全部：横线在下，两个箭头向下展开 -->
           <path d="M7 5l3 2 3-2" />
           <path d="M7 9l3 2 3-2" />

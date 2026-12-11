@@ -444,8 +444,8 @@ export const COMMANDS: CommandDefinition[] = [
   },
   {
     id: 'view.focusMode',
-    title: '阅读模式',
-    description: '切换阅读模式（内容区收窄并淡化其余行）',
+    title: '聚焦模式',
+    description: '切换聚焦模式（内容区收窄并淡化其余行）',
     icon: '🎯',
     scope: 'app',
     group: 'view',

@@ -89,8 +89,8 @@ const readingWidth = defineModel<'narrow' | 'medium' | 'wide'>('readingWidth', {
 
       <div class="settings-row settings-row--column">
         <div>
-          <label class="settings-row-title">阅读模式宽度</label>
-          <p class="settings-row-desc">阅读模式下内容区的宽度预设（窄 600 / 中 740 / 宽 920 px）</p>
+          <label class="settings-row-title">聚焦模式宽度</label>
+          <p class="settings-row-desc">聚焦模式下内容区的宽度预设（窄 600 / 中 740 / 宽 920 px）</p>
         </div>
         <SettingsReadingWidthSelector v-model="readingWidth" />
       </div>

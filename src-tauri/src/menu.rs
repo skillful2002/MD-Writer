@@ -220,7 +220,7 @@ fn build_menu(
             &MenuItem::with_id(
                 app,
                 "view.focusMode",
-                "阅读模式",
+                "聚焦模式",
                 true,
                 focus_mode_accel.as_deref(),
             )?,
