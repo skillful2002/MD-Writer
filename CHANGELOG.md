@@ -2,7 +2,7 @@
 
 本文档记录 MD Writer 各版本的变更内容，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/)。
 
-## [Unreleased]
+## [v2.3.0]
 
 > 编辑能力集中补强：新增脚注、缩写、标题折叠、自动配对与打字机滚动；同时修复大纲跳转、源码模式当前行错位、Mermaid / LaTeX 编辑体验等既有问题，并将「阅读模式」统一改称「聚焦模式」。
 
