@@ -1,10 +1,40 @@
 <template>
   <div
-    class="editor-shell h-full w-full cursor-text transition-colors"
+    class="editor-shell relative h-full w-full cursor-text transition-colors"
     :class="{ 'editor-line-numbers': settingsStore.settings.showLineNumbers }"
     style="background-color: var(--bg-color)"
     @click="handleContainerClick"
   >
+    <!-- 编辑区左上角浮动工具条：收起 / 展开全部标题下的正文 -->
+    <div v-if="editor" class="mk-fold-toolbar" data-tauri-no-drag @click.stop>
+      <button
+        type="button"
+        class="mk-fold-toolbar-btn"
+        title="收起全部（折叠所有标题）"
+        aria-label="收起全部标题"
+        @click="collapseAllHeadings()"
+      >
+        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M4 6h12" />
+          <path d="M7 10l3-2 3 2" />
+          <path d="M7 14l3-2 3 2" />
+        </svg>
+      </button>
+      <button
+        type="button"
+        class="mk-fold-toolbar-btn"
+        title="展开全部（展开所有标题）"
+        aria-label="展开全部标题"
+        @click="expandAllHeadings()"
+      >
+        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M4 6h12" />
+          <path d="M7 12l3 2 3-2" />
+          <path d="M7 8l3 2 3-2" />
+        </svg>
+      </button>
+    </div>
+
     <div ref="editorWrapRef" class="mk-editor h-full px-6 py-8 overflow-y-auto outline-none">
       <EditorContent v-if="editor" :editor="editor" />
     </div>
@@ -66,8 +96,8 @@ import { useEditorSearch } from './tiptap/useEditorSearch';
 import { applySpellcheck, resolveSpellcheckAttribute } from './tiptap/editor-spellcheck';
 import { handleEditorLinkClick } from './tiptap/editor-link-click';
 import {
-  collapseAllHeadings,
-  expandAllHeadings,
+  collapseAllHeadings as collapseAllHeadingsTx,
+  expandAllHeadings as expandAllHeadingsTx,
   expandHeadingForPos,
 } from './tiptap/extensions/heading-fold';
 import { useSettingsStore } from '../../stores/settings';
@@ -707,6 +737,20 @@ function gotoLine(line: number) {
   });
 }
 
+// ── 标题折叠：收起 / 展开全部（模板按钮与外部调用共用）──────────
+
+function collapseAllHeadings() {
+  const tr = editor.value ? collapseAllHeadingsTx(editor.value.state) : null;
+  if (tr && editor.value) editor.value.view.dispatch(tr);
+  return !!tr;
+}
+
+function expandAllHeadings() {
+  const tr = editor.value ? expandAllHeadingsTx(editor.value.state) : null;
+  if (tr && editor.value) editor.value.view.dispatch(tr);
+  return !!tr;
+}
+
 // ── Expose ────────────────────────────────────────────────────
 
 defineExpose({
@@ -765,17 +809,9 @@ defineExpose({
     editor.value?.commands.focus('end');
   },
   executeCommand: (commandId: string) => executeEditorCommand(editor.value, commandId),
-  /** 收起 / 展开全部标题（供大纲面板按钮与外部调用）。 */
-  collapseAllHeadings: () => {
-    const tr = editor.value ? collapseAllHeadings(editor.value.state) : null;
-    if (tr && editor.value) editor.value.view.dispatch(tr);
-    return !!tr;
-  },
-  expandAllHeadings: () => {
-    const tr = editor.value ? expandAllHeadings(editor.value.state) : null;
-    if (tr && editor.value) editor.value.view.dispatch(tr);
-    return !!tr;
-  },
+  /** 收起 / 展开全部标题（供外部调用；模板按钮也复用同一实现）。 */
+  collapseAllHeadings,
+  expandAllHeadings,
   undo: () => editor.value?.commands.undo(),
   redo: () => editor.value?.commands.redo(),
   openSearch: (_showReplace = false) => {

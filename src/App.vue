@@ -60,16 +60,8 @@ const recentFoldersForSidebar = computed(() =>
 const recentFilesForSidebar = computed(() =>
   recentFilesStore.displayFiles(settings.value.recentFilesInSidebar),
 );
-const {
-  editorRef,
-  stats,
-  outlineItems,
-  activeOutlinePos,
-  handleEditorUpdate,
-  scrollToHeading,
-  collapseAllHeadings,
-  expandAllHeadings,
-} = useAppEditorState();
+const { editorRef, stats, outlineItems, activeOutlinePos, handleEditorUpdate, scrollToHeading } =
+  useAppEditorState();
 
 const {
   activeViewMode,
@@ -617,8 +609,6 @@ onUnmounted(() => {
           :items="outlineItems"
           :active-pos="activeOutlinePos"
           @scroll-to="scrollToHeading"
-          @collapse-all="collapseAllHeadings"
-          @expand-all="expandAllHeadings"
         />
       </aside>
     </div>

@@ -63,16 +63,6 @@ export function useAppEditorState() {
     editorRef.value?.scrollToPos(pos);
   }
 
-  /** 收起全部标题（经编辑器扩展）。 */
-  function collapseAllHeadings() {
-    return editorRef.value?.collapseAllHeadings?.() ?? false;
-  }
-
-  /** 展开全部标题（经编辑器扩展）。 */
-  function expandAllHeadings() {
-    return editorRef.value?.expandAllHeadings?.() ?? false;
-  }
-
   return {
     editorRef,
     stats,
@@ -80,7 +70,5 @@ export function useAppEditorState() {
     activeOutlinePos,
     handleEditorUpdate,
     scrollToHeading,
-    collapseAllHeadings,
-    expandAllHeadings,
   };
 }

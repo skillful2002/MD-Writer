@@ -1627,3 +1627,53 @@ html.dark .tiptap-editor .search-match-current {
 .tiptap-editor .mk-fold-collapsed {
   border-bottom: 1px dashed var(--border-color);
 }
+
+/* ── 编辑区左上角浮动工具条（收起 / 展开全部）────────────────────
+ * 悬浮在编辑区左上角，不随正文滚动；半透明，悬停时更实，避免干扰写作。
+ */
+.mk-fold-toolbar {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 20;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  border: 1px solid var(--border-color);
+  background-color: var(--bg-color);
+  background-color: color-mix(in srgb, var(--bg-color) 82%, transparent);
+  backdrop-filter: blur(6px);
+  opacity: 0.55;
+  transition: opacity 0.15s ease;
+}
+
+.mk-fold-toolbar:hover {
+  opacity: 1;
+}
+
+.mk-fold-toolbar-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted-color);
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.mk-fold-toolbar-btn svg {
+  width: 16px;
+  height: 16px;
+}
+
+.mk-fold-toolbar-btn:hover {
+  color: var(--primary-color);
+  background-color: var(--hover-bg);
+}

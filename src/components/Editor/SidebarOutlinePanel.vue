@@ -18,10 +18,6 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (e: 'scroll-to', pos: number): void;
-  /** 收起文档中所有标题下的正文内容（编辑器内折叠）。 */
-  (e: 'collapse-all'): void;
-  /** 展开文档中所有标题下的正文内容。 */
-  (e: 'expand-all'): void;
 }>();
 
 const settingsStore = useSettingsStore();
@@ -181,36 +177,6 @@ watch(
     >
       <span>大纲</span>
       <div class="flex items-center gap-0.5" data-tauri-no-drag>
-        <!-- 正文内容折叠：收起 / 展开文档里所有标题下的正文 -->
-        <button
-          type="button"
-          class="outline-header-btn"
-          title="收起正文（折叠所有标题）"
-          @click="emit('collapse-all')"
-        >
-          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class="w-4 h-4">
-            <path d="M4 5h12" />
-            <path d="M4 10h12" />
-            <path d="M4 15h12" />
-            <path d="M10 8l-2 2 2 2" />
-          </svg>
-        </button>
-        <button
-          type="button"
-          class="outline-header-btn"
-          title="展开正文（展开所有标题）"
-          @click="emit('expand-all')"
-        >
-          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class="w-4 h-4">
-            <path d="M4 5h12" />
-            <path d="M4 10h12" />
-            <path d="M4 15h12" />
-            <path d="M8 8l2 2 2-2" />
-          </svg>
-        </button>
-
-        <span class="outline-header-divider" aria-hidden="true"></span>
-
         <!-- 大纲树折叠：展开 / 收起大纲层级 -->
         <button
           type="button"
@@ -301,13 +267,5 @@ watch(
 .outline-header-btn:disabled {
   opacity: 0.25;
   cursor: default;
-}
-
-.outline-header-divider {
-  width: 1px;
-  height: 14px;
-  margin: 0 2px;
-  background-color: var(--border-color);
-  opacity: 0.8;
 }
 </style>
