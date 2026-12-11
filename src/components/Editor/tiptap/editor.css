@@ -1286,8 +1286,31 @@ html.dark .mk-deco-highlight {
 
 /* ── 缩写 ─────────────────────────────────────────────────────── */
 .tiptap-editor .mk-abbr {
-  border-bottom: 1px dotted var(--primary-color);
+  text-decoration-line: underline !important;
+  text-decoration-style: dotted !important;
+  text-decoration-color: var(--primary-color) !important;
+  text-decoration-skip-ink: none;
+  color: var(--primary-color);
   cursor: help;
+}
+
+/* 缩写引用悬停浮层：立刻显示全称，点击引用跳到对应定义块。
+   fixed 定位挂在 body 上，避免被编辑区 overflow 裁掉。 */
+.mk-abbr-card {
+  position: fixed;
+  z-index: 9999;
+  max-width: min(28em, calc(100vw - 16px));
+  padding: 6px 10px;
+  border: 1px solid var(--border-color, rgba(0, 0, 0, 0.1));
+  border-radius: 6px;
+  background-color: var(--bg-color, #fff);
+  color: var(--text-color, #1f2328);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12);
+  font-size: 0.82em;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  pointer-events: none;
+  display: none;
 }
 
 .tiptap-editor .mk-abbreviation-block {

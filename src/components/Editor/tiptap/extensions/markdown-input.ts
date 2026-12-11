@@ -43,6 +43,7 @@ import type { EditorState, Transaction } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import type { EditorView } from '@tiptap/pm/view';
 import type { MarkType, Node as PMNode, NodeType } from '@tiptap/pm/model';
+import { applyAbbrMarks } from './abbreviation';
 
 // 输入法上屏后等待 DOM/composition 稳定再扫描的延迟（毫秒）。
 const IME_SETTLE_DELAY_MS = 50;
@@ -255,7 +256,7 @@ function markdownInputPlugin(): Plugin<MarkdownInputState> {
       },
     },
 
-    appendTransaction(transactions, _oldState, newState) {
+    appendTransaction(transactions, oldState, newState) {
       const pluginState = markdownInputPluginKey.getState(newState);
       if (pluginState?.composing) return null;
       if (pluginState && pluginState.suppressUntil > Date.now()) return null;
@@ -310,6 +311,17 @@ function markdownInputPlugin(): Plugin<MarkdownInputState> {
       // 4. 链接直输 [文字](url)：带 href attr，单独处理（同一兜底路径，覆盖 IME）。
       const link = convertPendingLink(newState.tr, newState);
       if (link) return link;
+
+      // 5. 缩写引用实时 mark 化：解析链路只在打开/粘贴时包 abbr mark，打字期间
+      //    不生效，用户会以为引用没生效。这里在「非 composition 的文档变更」
+      //    以及 compositionend 的 forceCheck 收尾时，按当前定义把正文整词补上 /
+      //    摘掉 abbr mark（与解析链路共用 findAbbrSpans 的边界规则）。
+      //    排在所有结构转换之后：前面刚把 `*[标签]: 全称` 转成定义块，
+      //    这一步就能立刻用上新的定义。
+      if (newState.schema.marks.abbr) {
+        const abbr = applyAbbrMarks(transactions, oldState, newState, newState.schema.marks.abbr);
+        if (abbr) return abbr;
+      }
 
       return null;
     },
@@ -916,11 +928,15 @@ function buildPendingFootnoteDecorations(doc: PMNode): Decoration[] {
 // IME composition 落上去——与脚注/定义列表同一约束。
 // 注意：正文里已打出的整词不会即时包上 abbr mark（mark 化发生在解析/粘贴链路），
 // 重新加载或粘贴后生效。
+//
+// 冒号接受半角 `:` 与全角 `：`，且不要求后面有空格——中文输入法下敲出
+// `*[HTML]：全称` / `*[HTML]:全称` 很常见，只认 `": "` 会让这一行一直停在普通段落，
+// 保存后（且被转义成 `\*\[HTML\]`）再打开就彻底不是定义了。
 
-/** 有内容才转换：`*[标签]: ` 之后必须紧跟非空白内容 */
-const abbreviationContentRegex = /^\*\[([^\[\]]+)\]: (\S.*)$/;
+/** 有内容才转换：`*[标签]: ` / `*[标签]：` 之后紧跟非空白内容 */
+const abbreviationContentRegex = /^\*\[([^[\]]+)\]\s*[:：]\s*(\S.*)$/;
 /** 只有前缀（可能还没内容）时给视觉反馈 */
-const abbreviationPrefixOnlyRegex = /^\*\[([^\[\]]+)\]: ?$/;
+const abbreviationPrefixOnlyRegex = /^\*\[([^[\]]+)\]\s*[:：]\s*$/;
 
 type PendingAbbreviation = {
   blockPos: number;
@@ -952,6 +968,11 @@ function findPendingAbbreviation(doc: PMNode): PendingAbbreviation | null {
  * 文档里可能同时有多个 pending 定义（如一次粘贴多行），循环转换直到没有。
  * 导出供单测直接驱动；运行时只经 appendTransaction 调用（其外层已有
  * composing / suppressUntil 闸门与 compositionend 的 forceCheck 兜底）。
+ *
+ * 选区必须跟着搬进新定义块：转换发生在「前缀后刚打出一个字符」的瞬间，
+ * 而 TrailingNode 会在文档末尾常备一个空段落——若光标本来停在那个空段落里，
+ * 不搬选区的话后续字符会继续落在块外，全称只剩第一个字母（`*[CSS]: C`
+ * 之后 `ascading Style Sheets` 掉到定义块下方）。
  */
 export function convertPendingAbbreviation(tr: Transaction, doc: PMNode): Transaction | null {
   const { abbreviationBlock, paragraph } = doc.type.schema.nodes;
@@ -974,6 +995,15 @@ export function convertPendingAbbreviation(tr: Transaction, doc: PMNode): Transa
     );
     tr.replaceWith(pending.blockPos, pending.blockPos + para.nodeSize, block);
     result = tr;
+
+    // 选区原样映射到新块内（replaceWith 已把旧位置映射过来，这里只需
+    // 确保落点在定义块里；映射后若跑到块后空段落，则拉回块内末尾）。
+    const mapped = tr.selection;
+    const blockEnd = pending.blockPos + block.nodeSize;
+    if (mapped.from >= blockEnd || mapped.from <= pending.blockPos + 1) {
+      const innerEnd = blockEnd - 1;
+      tr.setSelection(TextSelection.near(tr.doc.resolve(innerEnd), -1));
+    }
   }
 
   return result;
