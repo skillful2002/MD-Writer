@@ -6,6 +6,7 @@ const showLineNumbers = defineModel<boolean>('showLineNumbers', { required: true
 const lineFocus = defineModel<boolean>('lineFocus', { required: true });
 const spellCheck = defineModel<boolean>('spellCheck', { required: true });
 const autoPair = defineModel<boolean>('autoPair', { required: true });
+const typewriterScroll = defineModel<boolean>('typewriterScroll', { required: true });
 const outlineExpanded = defineModel<boolean>('outlineExpanded', { required: true });
 const tabWidth = defineModel<number>('tabWidth', { required: true });
 </script>
@@ -57,6 +58,17 @@ const tabWidth = defineModel<number>('tabWidth', { required: true });
           </p>
         </div>
         <SettingsSwitch v-model="autoPair" label="切换自动配对括号 / 引号" />
+      </div>
+
+      <div class="settings-row">
+        <div>
+          <label class="settings-row-title">打字机滚动</label>
+          <p class="settings-row-desc">
+            输入和移动光标时，让当前行始终停在编辑区垂直中线；编辑与源码模式同时生效。
+            文档开头与结尾不强行居中，阅读时仍可自由滚动。
+          </p>
+        </div>
+        <SettingsSwitch v-model="typewriterScroll" label="切换打字机滚动" />
       </div>
 
       <div class="settings-row">

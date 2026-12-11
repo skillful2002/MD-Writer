@@ -89,7 +89,8 @@ describe('normalizeSettings', () => {
     expect(normalized.readingWidth).toBe('medium');
     expect(normalized.lineFocus).toBe(true);
     expect(normalized.autoPair).toBe(false);
-    expect(normalized.configVersion).toBe(8);
+    expect(normalized.typewriterScroll).toBe(false);
+    expect(normalized.configVersion).toBe(9);
   });
 
   it('preserves current-format stored themes and updates config version', () => {
@@ -112,6 +113,6 @@ describe('normalizeSettings', () => {
       id: 'custom-42',
       appearance: 'dark',
     });
-    expect(normalized.configVersion).toBe(8);
+    expect(normalized.configVersion).toBe(9);
   });
 });

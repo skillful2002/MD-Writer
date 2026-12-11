@@ -2,7 +2,13 @@ import { ref, type Ref } from 'vue';
 import type { Editor as TiptapEditor } from '@tiptap/vue-3';
 import { setSearchDecorations, type SearchMatch } from './extensions/search-highlight';
 
-export function useEditorSearch(editor: Ref<TiptapEditor | null>) {
+interface UseEditorSearchOptions {
+  /** 查找跳转会平滑滚动到匹配处；打字机滚动开启时需让位，否则会把匹配行
+   *  又拽回中线，两股滚动互相拉扯。由调用方决定如何抑制（缺省不处理）。 */
+  onBeforeNavigate?: () => void;
+}
+
+export function useEditorSearch(editor: Ref<TiptapEditor | null>, options: UseEditorSearchOptions = {}) {
   const isSearchVisible = ref(false);
   const searchMatchCount = ref(0);
   const searchCurrentIndex = ref(0);
@@ -78,6 +84,8 @@ export function useEditorSearch(editor: Ref<TiptapEditor | null>) {
   function scrollToMatch(index: number) {
     if (!editor.value || index < 0 || index >= currentMatches.length) return;
     const match = currentMatches[index];
+    // 平滑滚动到匹配处期间，打字机滚动必须让位，否则两股滚动互相拉扯。
+    options.onBeforeNavigate?.();
     // 标记导航中，抑制编辑器悬浮工具条（BubbleMenu）在非空选区上弹出
     isSearchNavigating.value = true;
     editor.value.commands.setTextSelection(match);

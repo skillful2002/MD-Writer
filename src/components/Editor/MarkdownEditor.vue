@@ -39,6 +39,14 @@
 
     <div ref="editorWrapRef" class="mk-editor h-full px-6 py-8 overflow-y-auto outline-none">
       <EditorContent v-if="editor" :editor="editor" />
+      <!-- 打字机滚动的尾部留白：让文档最后几行也能滚到垂直中线。
+           仅在开关开启时渲染，关闭时保持原有滚动范围。 -->
+      <div
+        v-if="settingsStore.settings.typewriterScroll"
+        class="mk-typewriter-tail"
+        aria-hidden="true"
+        :style="{ height: typewriterTailHeight + 'px' }"
+      />
     </div>
 
     <BubbleMenuComponent
@@ -105,6 +113,8 @@ import {
 import { useSettingsStore } from '../../stores/settings';
 import { writeText } from '../../services/tauri/clipboard';
 import { findActiveOutlinePos, findOutlinePosForCursor } from './outline-active';
+import { centeredScrollTop } from './typewriter-scroll';
+import { useTypewriterScroll } from './use-typewriter-scroll';
 import BubbleMenuComponent from './views/BubbleMenu.vue';
 import SlashMenu from './views/SlashMenu.vue';
 import SearchBar from './SearchBar.vue';
@@ -160,6 +170,92 @@ watch(
   },
 );
 
+// ── 打字机滚动 ────────────────────────────────────────────────
+// 开启后，光标所在行始终停在编辑区垂直中线。触发点：选区变化（打字 / 回车 /
+// 方向键 / 点击）、文档更新、编辑器获得焦点。调度、抑制与指针让位统一收在
+// use-typewriter-scroll.ts（与源码模式共用），这里只负责「量」和「滚」。
+//
+// 只响应「光标真的动了」的时机，不监听 scroll —— 用户单纯滚动浏览时不会被
+// 强行拉回，下一次按键才重新居中。
+const typewriterScrollEnabled = () => settingsStore.settings.typewriterScroll;
+
+const {
+  scroller: typewriter,
+  attachPointerListeners,
+  detachPointerListeners,
+} = useTypewriterScroll(
+  {
+    isEnabled: typewriterScrollEnabled,
+    measure: () => {
+      const ed = editor.value;
+      const wrap = editorWrapRef.value;
+      if (!ed || !wrap) return null;
+      const { from, to } = ed.state.selection;
+      const wrapRect = wrap.getBoundingClientRect();
+      const coords = ed.view.coordsAtPos(from);
+      if (!coords || !Number.isFinite(coords.top)) return null;
+
+      // 选区有多行时以「选区底部」为准，避免长选区把视线拽到顶部；
+      // 单行光标取光标自身中线。
+      let caretCenter = (coords.top + coords.bottom) / 2 - wrapRect.top;
+      if (to > from) {
+        const endCoords = ed.view.coordsAtPos(to);
+        if (endCoords && Number.isFinite(endCoords.top)) {
+          caretCenter = (endCoords.top + endCoords.bottom) / 2 - wrapRect.top;
+        }
+      }
+
+      const maxScroll = Math.max(0, wrap.scrollHeight - wrap.clientHeight);
+      return {
+        current: wrap.scrollTop,
+        target: centeredScrollTop(caretCenter, wrap.clientHeight, wrap.scrollTop, maxScroll),
+      };
+    },
+    apply: (top) => {
+      const wrap = editorWrapRef.value;
+      if (!wrap) return;
+      wrap.scrollTop = top;
+      // 居中会改变视口内容，大纲判定线对应的标题随之变化；主动重算一次，
+      // 否则只能等用户下一次滚动才更新高亮（键盘写作时几乎不会触发 scroll）。
+      scheduleActiveOutlineUpdate();
+    },
+  },
+  {
+    isEnabled: typewriterScrollEnabled,
+    getElement: () => editorWrapRef.value,
+    // 开启的瞬间就补测一次尾部留白，无需等用户下一次按键
+    onEnable: startTypewriterTailTracking,
+  },
+);
+
+// 尾部留白高度 = 半个可视高度减去下内边距（py-8 的 2rem），保证最后一行恰好
+// 能滚到中线、底部又不会多出一截空白。容器是 h-full + overflow-y-auto，
+// clientHeight 就是可视高度（不随文档长度变化），ResizeObserver 跟随窗口尺寸。
+const TYPEWRITER_EDITOR_BOTTOM_PADDING = 32;
+const typewriterTailHeight = ref(0);
+let typewriterResizeObserver: ResizeObserver | null = null;
+
+function measureTypewriterTailHeight() {
+  const wrap = editorWrapRef.value;
+  if (!wrap) return;
+  typewriterTailHeight.value = Math.max(
+    0,
+    Math.round(wrap.clientHeight / 2 - TYPEWRITER_EDITOR_BOTTOM_PADDING),
+  );
+}
+
+function startTypewriterTailTracking() {
+  typewriterResizeObserver?.disconnect();
+  typewriterResizeObserver = null;
+  if (!settingsStore.settings.typewriterScroll) return;
+  measureTypewriterTailHeight();
+  const wrap = editorWrapRef.value;
+  if (wrap && typeof ResizeObserver !== 'undefined') {
+    typewriterResizeObserver = new ResizeObserver(measureTypewriterTailHeight);
+    typewriterResizeObserver.observe(wrap);
+  }
+}
+
 // ── 创建 TipTap Editor ────────────────────────────────────────
 
 const editor = shallowRef<TiptapEditor | null>(null);
@@ -178,7 +274,10 @@ const {
   onSearchReplaceAll,
   openSearch,
   closeSearch,
-} = useEditorSearch(editor);
+} = useEditorSearch(editor, {
+  // 查找跳转自带 smooth scrollIntoView，期间打字机滚动让位
+  onBeforeNavigate: () => typewriter.suppress(420),
+});
 
 function createEditor(content: string) {
   if (editor.value) {
@@ -273,11 +372,20 @@ function createEditor(content: string) {
     },
     onUpdate: ({ editor: ed }) => {
       debouncedUpdate(ed as unknown as TiptapEditor);
+      // 输入同样会移动光标，但 IME / 粘贴路径下选区事件可能滞后一帧，
+      // 这里再补一次居中（与选区事件共用同一个 rAF，不会重复滚动）。
+      typewriter.schedule();
     },
     onSelectionUpdate: ({ editor: ed }) => {
       updateBubbleMenu(ed as unknown as TiptapEditor);
       emitCursorInfo(ed as unknown as TiptapEditor);
       reportActiveOutlineFromCursor(ed as unknown as TiptapEditor);
+      // 光标移动（打字、回车、方向键、点击）后让当前行回到中线。
+      // 程序化跳转（大纲、跳行、查找）期间由 suppression 挡掉，不抢滚动落点。
+      typewriter.schedule();
+    },
+    onFocus: () => {
+      typewriter.schedule();
     },
   });
 
@@ -528,6 +636,10 @@ onMounted(() => {
     // Wikilink 跳转：捕获阶段监听 click，确保在 ProseMirror 处理前拦截
     wrap.addEventListener('click', onEditorClick, true);
   }
+  // 打字机滚动的指针状态监听（按下在容器、松开在 window）
+  attachPointerListeners();
+  // 设置先于挂载生效时 watcher 不会触发，这里补一次尾部留白测量
+  startTypewriterTailTracking();
   // 源码/编辑模式切换后，把光标恢复到切换前所在的源码行
   // 同步调用：editor 已在本 onMounted 创建完成，滚动在 scrollToPosition 内部 rAF 异步完成，
   // 避免在 App 端的 nextTick 清空 pendingCursorLine 之后才读取 props.initialLine。
@@ -548,7 +660,11 @@ onBeforeUnmount(() => {
     wrap.removeEventListener('scroll', scheduleActiveOutlineUpdate);
     wrap.removeEventListener('click', onEditorClick, true);
   }
+  detachPointerListeners();
+  typewriterResizeObserver?.disconnect();
+  typewriterResizeObserver = null;
   if (activeScrollFrame) cancelAnimationFrame(activeScrollFrame);
+  typewriter.dispose();
   debouncedUpdate.cancel();
   editor.value?.destroy();
   editor.value = null;
@@ -614,6 +730,8 @@ function scheduleActiveOutlineUpdate() {
 // 在 doc 中设置光标并滚动到目标位置（靠顶部留 3-4 行）
 function scrollToPosition(pos: number) {
   if (!editor.value) return;
+  // 大纲定位自带落点（标题靠上），打字机滚动让位，不把刚定位的标题拽回中线。
+  typewriter.suppress(320);
   const docSize = editor.value.state.doc.content.size;
   const target = Math.max(0, Math.min(pos, docSize));
   const view = editor.value.view;
@@ -666,6 +784,7 @@ function scrollToPosition(pos: number) {
 // 把光标定位到「第 line 行」（源码行号），用于源码/编辑模式切换后保持视线
 function scrollToLine(line: number) {
   if (!editor.value || !line || line < 1) return;
+  typewriter.suppress(320);
   const doc = editor.value.state.doc;
   const map = serializeWithMap(doc);
   const pos = lineToPmPos(map, line);
@@ -706,6 +825,7 @@ function scrollToLine(line: number) {
 // 长文档跳转时视线更容易落在屏幕中部（与 VS Code / Typora 的跳转手感一致）。
 function gotoLine(line: number) {
   if (!editor.value || !line || line < 1) return;
+  typewriter.suppress(320);
   const doc = editor.value.state.doc;
   const map = serializeWithMap(doc);
   const pos = lineToPmPos(map, line);

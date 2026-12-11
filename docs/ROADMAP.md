@@ -79,7 +79,7 @@ MD Writer 是一款跨平台 Markdown 编辑器，目标是用桌面原生边界
 - [x] 流程图或可视块级编辑 — Mermaid 已支持双击进入源码编辑（`mermaid-block.ts` textarea 编辑区）
   - [ ] 剩余：图形化拖拽式节点编辑（低优先级，投入产出比差）
 - [x] 更完整的工作区行为测试与 Rust 单元测试 — Rust 侧已有 79 个 `#[test]`（8 个模块），
-      前端 56 个 spec（457 个用例）
+      前端 65 个 spec（628 个用例）
   - [ ] 剩余：`workspace.rs` / `document` 边界仍缺端到端场景
 - [x] 更细粒度的 capability 收敛与原生能力审计 — 已收敛为 `main-window` / `secondary-window`
       两份 capability，权限按需裁剪
@@ -119,7 +119,20 @@ MD Writer 是一款跨平台 Markdown 编辑器，目标是用桌面原生边界
         定义行。导出链（model / build-export-tree / html / wechat / utils）同步适配。
 - [x] 转到行（Ctrl/Cmd+G）— 编辑 / 阅读 / 源码三模式共用 `GotoLineDialog.vue`，
       TipTap 与 textarea 分别把目标行滚到视口约 40% 处
-- [ ] 打字机滚动（当前行垂直居中）
+- [x] 打字机滚动（2026-12-11 完成）：光标所在行始终停在编辑区垂直中线，编辑模式
+      （TipTap）与源码模式（textarea）同时生效。几何换算抽为 `typewriter-scroll.ts`
+      纯函数（`centeredScrollTop` / `centeredScrollTopForLine`），调度 / 抑制 / 指针让位
+      统一收在 `use-typewriter-scroll.ts`，两种模式共用同一套编排。
+      触发点只有「光标真的动了」：选区变化、文档更新、编辑器获得焦点，**不监听 scroll**
+      —— 用户滚动浏览时不会被强行拉回，下一次按键才重新居中。以下场景主动让位：
+      程序化跳转（大纲定位 / 跳转到行 / 查找跳转，时间窗抑制 320–420ms）、鼠标按下期间
+      （拖选松开后补一次居中；拖滚动条不改选区，完全不动）。
+      文档末尾渲染半屏高的尾部留白（按容器 `clientHeight` 实测，ResizeObserver 跟随），
+      否则最后几行永远到不了中线；源码模式给 textarea / 行号栏 / 高亮镜像层同步补同样的
+      下内边距，避免三者 scrollHeight 不一致导致行号错位。设置项 `typewriterScroll`
+      默认关闭（configVersion 8→9），「设置 → 编辑器」可开启。
+      修复过程中发现并修正一处坐标口径错误：行号推算的是内容坐标，不能当视口坐标喂给
+      `centeredScrollTop`，否则 scrollTop 非 0 时会反复滚动。
 - [x] 自动配对括号 / 引号（2026-12-11 完成）：`extensions/auto-pair.ts` 接管
       `()` `[]` `{}` 与 `"` `'` 的输入——左半自动补右半、光标居中，右半遇已存在则跳过，
       Backspace 在空对中间一次删两半，选区上输入左括号则整体包裹并保持选中。

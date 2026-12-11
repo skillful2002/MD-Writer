@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useSettingsStore } from '../../stores/settings';
+import { centeredScrollTopForLine } from './typewriter-scroll';
+import { useTypewriterScroll } from './use-typewriter-scroll';
 
 const props = defineProps<{
   content: string;
@@ -20,6 +22,67 @@ const mirrorRef = ref<HTMLElement | null>(null);
 // 当前行高亮：textarea 本身无法给单行上色，用同步滚动的镜像层渲染行背景。
 const currentLine = ref(1);
 const sourceLines = computed(() => props.content.split('\n'));
+
+// ── 打字机滚动（源码模式）────────────────────────────────────
+// textarea 无法按「任意位置」取矩形，只能按行号 × 行高推算，因此行高必须与
+// textarea 的实际计算样式一致（模板里 line-height: 1.75rem / padding: 1rem）。
+// 调度、抑制与指针让位与编辑模式共用 use-typewriter-scroll.ts。
+const typewriterScrollEnabled = () => settingsStore.settings.typewriterScroll;
+
+const {
+  scroller: typewriter,
+  attachPointerListeners,
+  detachPointerListeners,
+} = useTypewriterScroll(
+  {
+    isEnabled: typewriterScrollEnabled,
+    measure: () => {
+      const ta = textareaRef.value;
+      if (!ta) return null;
+      const style = getComputedStyle(ta);
+      return {
+        current: ta.scrollTop,
+        target: centeredScrollTopForLine({
+          line: currentLine.value,
+          lineHeight: parseFloat(style.lineHeight) || 28,
+          paddingTop: parseFloat(style.paddingTop) || 16,
+          viewportHeight: ta.clientHeight,
+          maxScroll: Math.max(0, ta.scrollHeight - ta.clientHeight),
+        }),
+      };
+    },
+    apply: (top) => {
+      const ta = textareaRef.value;
+      if (!ta) return;
+      ta.scrollTop = top;
+      // textarea 自身的 scroll 事件会同步行号栏与高亮镜像层；
+      // 程序化赋值也可能不派发 scroll（部分环境），这里显式同步一次。
+      syncScroll();
+    },
+  },
+  {
+    isEnabled: typewriterScrollEnabled,
+    getElement: () => textareaRef.value,
+  },
+);
+
+// 打字机滚动开启时给 textarea 补一段下内边距，让最后一行也能滚到中线。
+// 行号栏与高亮镜像层必须同步补上同样的下内边距，否则三者 scrollHeight 不同，
+// 滚到底部时 scrollTop 各自夹取到不同上限，行号 / 高亮会与正文错位。
+// 关闭时同样保持 1rem，与 textarea 原有的下内边距对齐。
+const typewriterBottomPad = computed(() =>
+  settingsStore.settings.typewriterScroll ? '50vh' : '1rem',
+);
+
+const textareaStyle = computed(() => ({
+  lineHeight: '1.75rem',
+  padding: '1rem',
+  paddingBottom: typewriterBottomPad.value,
+  color: 'var(--text-color)',
+  backgroundColor: 'var(--bg-color)',
+}));
+
+const mirrorStyle = computed(() => ({ paddingBottom: typewriterBottomPad.value }));
 
 // 行号栏：每行一个数字，行高与文本区严格一致以保证对齐
 const lineCount = computed(() => Math.max(1, props.content.split('\n').length));
@@ -104,10 +167,18 @@ function emitCursor() {
       ? props.content.slice(ta.selectionStart, ta.selectionEnd)
       : '';
   emit('cursor', { line: currentLine.value, col, selectionText });
+  // 光标移动（点击 / 方向键 / 输入）后让当前行回到中线
+  typewriter.schedule();
 }
 
 onMounted(() => {
   applyInitialCursor();
+  attachPointerListeners();
+});
+
+onBeforeUnmount(() => {
+  detachPointerListeners();
+  typewriter.dispose();
 });
 
 // 切换到源码模式时，把光标恢复到编辑模式所在的源码行，并滚动该行到可视区
@@ -118,6 +189,7 @@ function applyInitialCursor() {
     return;
   }
   if (props.initialLine && props.initialLine >= 1) {
+    typewriter.suppress(320);
     const lines = props.content.split('\n');
     const target = Math.min(props.initialLine - 1, lines.length - 1);
     let offset = 0;
@@ -140,6 +212,8 @@ function applyInitialCursor() {
 function gotoLine(line: number) {
   const ta = textareaRef.value;
   if (!ta || !line || line < 1) return;
+  // 跳转落点由这里决定（40% 高度），打字机滚动让位
+  typewriter.suppress(320);
   const lines = props.content.split('\n');
   const target = Math.min(line - 1, lines.length - 1);
   let offset = 0;
@@ -202,6 +276,7 @@ defineExpose({
         opacity: 0.55;
         flex-shrink: 0;
       "
+      :style="{ paddingBottom: typewriterBottomPad }"
     >
       {{ lineNumbers }}
     </div>
@@ -210,12 +285,7 @@ defineExpose({
       <textarea
         ref="textareaRef"
         class="flex-1 h-full w-full resize-none outline-none font-mono text-sm border-none"
-        style="
-          line-height: 1.75rem;
-          padding: 1rem;
-          color: var(--text-color);
-          background-color: var(--bg-color);
-        "
+        :style="textareaStyle"
         :value="content"
         :spellcheck="settingsStore.settings.spellCheck"
         placeholder="在此输入 Markdown 源码..."
@@ -227,7 +297,7 @@ defineExpose({
         @select="emitCursor"
       ></textarea>
 
-      <div ref="mirrorRef" class="source-line-highlight-layer">
+      <div ref="mirrorRef" class="source-line-highlight-layer" :style="mirrorStyle">
         <div
           v-for="(_, index) in sourceLines"
           :key="index"

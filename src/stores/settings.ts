@@ -31,6 +31,8 @@ export interface Settings {
   spellCheck: boolean;
   /** 自动配对括号 / 引号（默认关闭，避免与 Markdown 实时语法转换抢输入） */
   autoPair: boolean;
+  /** 打字机滚动：光标所在行始终保持在编辑区垂直中线（默认关闭） */
+  typewriterScroll: boolean;
   /** Outline expanded by default */
   outlineExpanded: boolean;
   /** 当前行高亮（编辑模式常开；阅读模式下淡化其余行） */
@@ -69,6 +71,7 @@ const DEFAULT_SETTINGS: Settings = {
   tabWidth: 4,
   spellCheck: true,
   autoPair: false,
+  typewriterScroll: false,
   outlineExpanded: true,
   lineFocus: true,
   lineHeight: 1.6,
@@ -84,7 +87,7 @@ const DEFAULT_SETTINGS: Settings = {
   configVersion: 6,
 };
 
-const CURRENT_CONFIG_VERSION = 8;
+const CURRENT_CONFIG_VERSION = 9;
 let saveTimeout: ReturnType<typeof setTimeout> | null = null;
 let stopSettingsWatcher: WatchStopHandle | null = null;
 let stopFocusModeWatcher: WatchStopHandle | null = null;

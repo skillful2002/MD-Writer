@@ -1623,6 +1623,15 @@ html.dark .tiptap-editor .search-match-current {
   line-height: 1;
 }
 
+/* ── 打字机滚动尾部留白 ──────────────────────────────────────
+ * 文档最后几行下方没有内容时，滚动范围不够，最后一行永远到不了垂直中线，
+ * 打字时画面会「卡」在底部。开启打字机滚动时渲染一个半屏高的占位，
+ * 让任意一行都能滚到中线。具体高度由 MarkdownEditor.vue 按容器实测写入。
+ */
+.mk-typewriter-tail {
+  pointer-events: none;
+}
+
 /* 折叠态标题右侧给一点视觉提示，表明下方内容被收起 */
 .tiptap-editor .mk-fold-collapsed {
   border-bottom: 1px dashed var(--border-color);

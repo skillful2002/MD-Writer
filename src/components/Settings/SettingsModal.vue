@@ -154,6 +154,7 @@ function onKeyDown(e: KeyboardEvent) {
                   v-model:line-focus="settings.lineFocus"
                   v-model:spell-check="settings.spellCheck"
                   v-model:auto-pair="settings.autoPair"
+                  v-model:typewriter-scroll="settings.typewriterScroll"
                   v-model:outline-expanded="settings.outlineExpanded"
                   v-model:tab-width="settings.tabWidth"
                 />
