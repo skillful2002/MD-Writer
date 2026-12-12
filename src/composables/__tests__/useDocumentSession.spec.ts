@@ -152,6 +152,90 @@ describe('useDocumentSession', () => {
     expect(tabs.activeTab.lastModifiedTime).toBe(2000);
   });
 
+  it('未命名标签另存为时缺省定位到当前打开文件所在目录', async () => {
+    openDocumentMock.mockImplementation(async (path: string) => ({
+      path,
+      content: 'content',
+      lastModifiedMs: 100,
+      encoding: 'utf-8',
+    }));
+    saveMock.mockResolvedValue('/work/new.md');
+    saveDocumentMock.mockResolvedValue({
+      path: '/work/new.md',
+      lastModifiedMs: 300,
+      encoding: 'utf-8',
+    });
+
+    const session = await loadSession();
+    const tabs = await store();
+    await session.openDocumentWithPrompt('/work/notes/a.md');
+    tabs.createUntitled(null);
+
+    await expect(session.saveCurrentDocument()).resolves.toBe(true);
+
+    expect(saveMock.mock.calls[0][0].defaultPath).toBe('/work/notes');
+  });
+
+  it('未命名标签优先使用创建时记录的目录作为缺省路径', async () => {
+    openDocumentMock.mockImplementation(async (path: string) => ({
+      path,
+      content: 'content',
+      lastModifiedMs: 100,
+      encoding: 'utf-8',
+    }));
+    saveMock.mockResolvedValue('/drafts/new.md');
+    saveDocumentMock.mockResolvedValue({
+      path: '/drafts/new.md',
+      lastModifiedMs: 300,
+      encoding: 'utf-8',
+    });
+
+    const session = await loadSession();
+    const tabs = await store();
+    await session.openDocumentWithPrompt('/work/notes/a.md');
+    tabs.createUntitled('/drafts');
+
+    await session.saveCurrentDocument();
+
+    expect(saveMock.mock.calls[0][0].defaultPath).toBe('/drafts');
+  });
+
+  it('没有任何已打开文件时不指定缺省路径', async () => {
+    saveMock.mockResolvedValue('/tmp/demo.md');
+    saveDocumentMock.mockResolvedValue({
+      path: '/tmp/demo.md',
+      lastModifiedMs: 300,
+      encoding: 'utf-8',
+    });
+
+    const session = await loadSession();
+    await session.saveCurrentDocument();
+
+    expect(saveMock.mock.calls[0][0].defaultPath).toBeUndefined();
+  });
+
+  it('有路径的文件另存为时缺省定位到它所在目录', async () => {
+    openDocumentMock.mockResolvedValue({
+      path: '/work/notes/a.md',
+      content: 'content',
+      lastModifiedMs: 100,
+      encoding: 'utf-8',
+    });
+    saveMock.mockResolvedValue('/work/notes/a-copy.md');
+    saveDocumentMock.mockResolvedValue({
+      path: '/work/notes/a-copy.md',
+      lastModifiedMs: 300,
+      encoding: 'utf-8',
+    });
+
+    const session = await loadSession();
+    await session.openDocumentWithPrompt('/work/notes/a.md');
+
+    await session.saveCurrentDocumentAs();
+
+    expect(saveMock.mock.calls[0][0].defaultPath).toBe('/work/notes');
+  });
+
   it('opens a second file into a new tab instead of replacing the current one', async () => {
     openDocumentMock.mockImplementation(async (path: string) => ({
       path,

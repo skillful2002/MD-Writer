@@ -306,11 +306,39 @@ export function useDocumentSession(options: DocumentSessionOptions = {}) {
     return saveTab(tabsStore.activeTabId, force);
   }
 
+  /**
+   * 「另存为」对话框的缺省目录。
+   * 未命名标签没有自己的路径，就跟随「当前打开的文件」所在目录：先看活动标签，
+   * 再看其它已打开且有路径的标签。一个文件都没打开时返回 undefined，
+   * 交回系统上次使用的位置。
+   */
+  function currentDocumentDir(excludeTabId: string): string | null {
+    const opened = tabsStore.tabs.filter((item) => item.id !== excludeTabId && item.path);
+    if (opened.length === 0) return null;
+
+    const active = opened.find((item) => item.id === tabsStore.activeTabId);
+    const path = active?.path ?? opened[0].path;
+    if (!path) return null;
+
+    const dir = dirname(path);
+    // 文件直接在根目录（如 /a.md）时 dirname 返回空串，此时缺省位置就是根目录
+    return dir || (path.startsWith('/') ? '/' : null);
+  }
+
+  /**
+   * 另存为对话框的缺省路径：有路径的文件定位到它所在目录（多半要在旁边存一份），
+   * 未命名标签优先用创建时记录的目录，其次跟随当前打开文件所在目录。
+   */
+  function saveDialogDefaultPath(tab: TabState): string | undefined {
+    if (tab.path) return dirname(tab.path) || undefined;
+    return tab.suggestedDir || currentDocumentDir(tab.id) || undefined;
+  }
+
   async function saveCurrentDocumentAs(): Promise<boolean> {
     const tab = tabsStore.tabs.find((item) => item.id === tabsStore.activeTabId);
     if (!tab) return false;
 
-    const defaultPath = tab.path ? dirname(tab.path) : (tab.suggestedDir ?? undefined);
+    const defaultPath = saveDialogDefaultPath(tab);
     const selected = await save({
       defaultPath,
       filters: [{ name: 'Markdown', extensions: ['md'] }],
