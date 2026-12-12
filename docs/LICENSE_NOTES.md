@@ -43,8 +43,12 @@ See [LICENSE](../LICENSE) for the full Apache 2.0 license text.
 | 组件 | 版本 | 许可证 | 用途 |
 | --- | --- | --- | --- |
 | [`diff`](https://github.com/kpdecker/jsdiff) | 9.x | BSD-3-Clause | 历史版本并排对比（`src/utils/text-diff.ts`） |
+| [`fflate`](https://github.com/101arrowz/fflate) | 0.8.x | MIT | Word（docx）导出的 OOXML ZIP 打包（`src/utils/export/docx.ts`） |
+| [`html2canvas`](https://github.com/niklasvh/html2canvas) | 1.4.x | MIT | 长图导出与直接生成 PDF 的 DOM→Canvas 渲染（`src/utils/export/html-to-png.ts`） |
+| `css-line-break` / `text-segmentation` | 2.x / 1.x | MIT | `html2canvas` 的传递依赖，用于文本换行与字形分段 |
 
-完整声明见 `node_modules/diff/LICENSE`。
+完整声明见 `node_modules/diff/LICENSE`、`node_modules/fflate/LICENSE`、`node_modules/html2canvas/LICENSE`
+及其两个传递依赖各自的 `LICENSE`。
 
 ---
 
