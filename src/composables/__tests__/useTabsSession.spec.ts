@@ -223,4 +223,42 @@ describe('useTabsSession', () => {
       vi.useRealTimers();
     }
   });
+
+  it('快照超出单标签上限时给出状态栏提示，不再超限后清除', async () => {
+    const { MAX_TAB_SNAPSHOT_BYTES } = await import('../../stores/tabs');
+    const tabs = await store();
+    const session = await createSession();
+    await session.restoreSession();
+
+    const tabId = tabs.activeTabId;
+    tabs.updateContent(tabId, 'a'.repeat(MAX_TAB_SNAPSHOT_BYTES + 1));
+    tabs.markUserEdit();
+
+    await session.flushSession();
+
+    const [, payload] = writeSessionMock.mock.calls[0] as [string, { truncated: boolean }];
+    expect(payload.truncated).toBe(true);
+    expect(session.snapshotWarning.value).toContain('会话上限');
+
+    tabs.updateContent(tabId, '小内容');
+    await session.flushSession();
+
+    expect(session.snapshotWarning.value).toBeNull();
+  });
+
+  it('写盘失败时不提示会话超限', async () => {
+    const { MAX_TAB_SNAPSHOT_BYTES } = await import('../../stores/tabs');
+    writeSessionMock.mockRejectedValue(new Error('disk full'));
+
+    const tabs = await store();
+    const session = await createSession();
+    await session.restoreSession();
+    const tabId = tabs.activeTabId;
+    tabs.updateContent(tabId, 'a'.repeat(MAX_TAB_SNAPSHOT_BYTES + 1));
+    tabs.markUserEdit();
+
+    await session.flushSession();
+
+    expect(session.snapshotWarning.value).toBeNull();
+  });
 });

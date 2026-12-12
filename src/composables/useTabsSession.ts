@@ -1,4 +1,4 @@
-import { onUnmounted, watch } from 'vue';
+import { onUnmounted, ref, watch } from 'vue';
 import { useTabsStore } from '../stores/tabs';
 import { clearSession, readSession, writeSession } from '../services/tauri/session';
 import { currentWindowLabel } from '../services/tauri/window';
@@ -48,6 +48,16 @@ export function useTabsSession(options: TabsSessionOptions = {}) {
   let lastWrittenSignature = '';
 
   /**
+   * 快照超出上限时的提示（状态栏展示）。
+   * 超限的未命名/脏标签只留下路径骨架，重启后拿不到内容，必须让用户看见，
+   * 否则「重启恢复」会静默丢掉一段编辑。
+   */
+  const snapshotWarning = ref<string | null>(null);
+
+  /** 会话快照超限的用户提示文案。 */
+  const SNAPSHOT_TRUNCATED_MESSAGE = '部分未保存内容超出会话上限，重启后仅能恢复文件路径';
+
+  /**
    * 浅层标识：任何一项变化都值得重写会话。
    * 不含整份 content（序列化成本高），只带内容长度——打字会让长度变化，
    * 从而在停手 500ms 后落一次盘；等长替换这类边缘情况由保底定时器覆盖。
@@ -71,7 +81,10 @@ export function useTabsSession(options: TabsSessionOptions = {}) {
     writing = true;
     try {
       lastWrittenSignature = identitySignature();
-      await writeSession(windowLabel, tabsStore.snapshot());
+      const payload = tabsStore.snapshot();
+      await writeSession(windowLabel, payload);
+      // 写盘成功后再报超限：写失败时进程重启同样拿不到内容，但那是另一个问题
+      snapshotWarning.value = payload.truncated ? SNAPSHOT_TRUNCATED_MESSAGE : null;
     } catch (error) {
       // 会话写失败不能影响编辑，只在控制台留痕
       console.error('[session] 写入会话失败:', error);
@@ -186,6 +199,7 @@ export function useTabsSession(options: TabsSessionOptions = {}) {
     }
     enabled = true;
     lastWrittenSignature = identitySignature();
+    snapshotWarning.value = null;
   }
 
   onUnmounted(() => {
@@ -204,5 +218,6 @@ export function useTabsSession(options: TabsSessionOptions = {}) {
     flushSession,
     resetSession,
     scheduleWrite,
+    snapshotWarning,
   };
 }

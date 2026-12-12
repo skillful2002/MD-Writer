@@ -220,6 +220,8 @@ const documentSession = useDocumentSession({
 const tabsSession = useTabsSession({
   loadTab: (tabId, path) => documentSession.loadDocumentIntoTab(tabId, path, true),
 });
+/** 会话快照超出上限时，状态栏提示「部分未保存内容不会随重启恢复」。 */
+const { snapshotWarning } = tabsSession;
 
 /**
  * 标签激活协议：所有切换都走 tabs.activate，这里统一做
@@ -901,6 +903,7 @@ onUnmounted(() => {
         :auto-save-status="autoSaveStatus"
         :image-paste-warning="imagePasteWarning"
         :external-file-warning="externalFileWarning"
+        :session-warning="snapshotWarning"
         :ai-today-tokens="aiTodayTokens"
         @open-about="showAbout"
       />
