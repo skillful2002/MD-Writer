@@ -94,21 +94,62 @@ function applyPendingRestore(id: string) {
 
 function bindEditor(id: string, el: unknown) {
   if (el) {
+    // 同一实例重复绑定（父组件重渲染会重新触发 ref 回调）时不做任何事：
+    // 曾在此无条件 bump instanceVersion，导致「bump → 重渲染 → ref 回调 → 再 bump」
+    // 的无限更新循环，Vue 会以 Maximum recursive updates exceeded 中止渲染，
+    // 编辑器 DOM 因此永远挂不上（多标签下表现为编辑区空白）。
+    if (editorInstances.get(id) === el) {
+      return;
+    }
     editorInstances.set(id, el as AppEditorExpose);
+    applyPendingRestore(id);
   } else {
+    if (!editorInstances.has(id)) {
+      return;
+    }
     editorInstances.delete(id);
   }
   instanceVersion.value += 1;
-  if (el) applyPendingRestore(id);
 }
 
 function bindSourceEditor(id: string, el: unknown) {
   if (el) {
+    if (sourceInstances.get(id) === el) {
+      return;
+    }
     sourceInstances.set(id, el as SourceEditorExpose);
   } else {
+    if (!sourceInstances.has(id)) {
+      return;
+    }
     sourceInstances.delete(id);
   }
   instanceVersion.value += 1;
+}
+
+/**
+ * 每个标签一个「稳定」的 ref 回调。
+ * 模板里写内联箭头函数会让 ref 引用每次渲染都变，Vue 于是每次 patch 都重跑
+ * ref 回调；配合上面的实例变更通知就会形成无限更新循环。
+ */
+const editorRefCallbacks = new Map<string, (el: unknown) => void>();
+function editorRefFor(id: string) {
+  let callback = editorRefCallbacks.get(id);
+  if (!callback) {
+    callback = (el: unknown) => bindEditor(id, el);
+    editorRefCallbacks.set(id, callback);
+  }
+  return callback;
+}
+
+const sourceRefCallbacks = new Map<string, (el: unknown) => void>();
+function sourceRefFor(id: string) {
+  let callback = sourceRefCallbacks.get(id);
+  if (!callback) {
+    callback = (el: unknown) => bindSourceEditor(id, el);
+    sourceRefCallbacks.set(id, callback);
+  }
+  return callback;
 }
 
 const activeEditorRef = computed<AppEditorExpose | null>(() => {
@@ -731,7 +772,7 @@ onUnmounted(() => {
             <MarkdownEditor
               v-if="tab.everActivated"
               v-show="tab.view.viewMode === 'editor' && !tab.view.isSourceMode"
-              :ref="(el) => bindEditor(tab.id, el)"
+              :ref="editorRefFor(tab.id)"
               :tab-id="tab.id"
               :initial-content="tab.content"
               :initial-line="tab.initialLine"
@@ -742,7 +783,7 @@ onUnmounted(() => {
 
             <SourceEditorView
               v-if="tab.everActivated && tab.view.isSourceMode"
-              :ref="(el) => bindSourceEditor(tab.id, el)"
+              :ref="sourceRefFor(tab.id)"
               :content="tab.content"
               :initial-line="tab.cursor.line"
               @update-content="(content) => handleSourceContentUpdate(tab.id, content)"
