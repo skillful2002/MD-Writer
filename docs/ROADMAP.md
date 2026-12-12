@@ -299,17 +299,71 @@ MD Writer 是一款跨平台 Markdown 编辑器，目标是用桌面原生边界
       （`services/reference-rewriter-io.ts`，隐藏目录跳过、单次上限 600 个文件、
       读不出就跳过不回写）。仍不处理：`.txt` / 代码文件里的路径。
 
-### P8：内容形态与导出
+### P8：内容形态与导出（2026-12-12 完成主体，三平台手工验收待做）
 
-- [ ] `[TOC]` 支持 + 导出 HTML 标题锚点 id（`export/renderers/html.ts` 现无 id）
-- [ ] Word（docx）导出：建议前端生成，复用 HTML 渲染器产出的 AST
-- [ ] 长图导出：截阅读视图输出单张 PNG
-- [ ] 导出模板化（自定义 HTML 模板 + 主题变量注入）
-- [ ] 表格增强：列宽可拖拽（现 `resizable: false`）、合并单元格（标准 Markdown 无对应语法，
-      实现会破坏往返保真，需先定方案）
+先修导出 BUG：原「导出 PDF」直接对主窗口调用 `WebviewWindow.print()`，打印的是整个应用 UI
+（含 TAB 标签），正文丢失。最终方案**完全不走打印**：按当前编辑器内容渲染正文 HTML →
+`html2canvas` 绘制成一张长 canvas → `utils/export/pdf.ts` 按 A4 内容区切片，每页一张 JPEG
+图像 XObject 自拼 PDF → 保存对话框直接落盘（`write_binary_file`）。跨平台版式一致、
+不依赖系统打印驱动与 CJK 字体嵌入，代价是文字层不可选中 / 搜索（图像型 PDF）。
+独立打印窗口方案（`print-N` / `open_print_window` / `consume_print_document`）已整体移除，
+`print_document` 命令及相关 Rust state / models / 前端 `print-window.ts` 一并清理。
+HTML / 微信导出链路未受影响。
+
+PDF 导航：`utils/export/pdf.ts` 生成 `/Outlines` 书签树（UTF-16BE 中文标题、层级不跳级、
+`/PageMode /UseOutlines` 打开即显示），并为文档里 `[TOC]` 的条目生成 `/Subtype /Link`
+批注，目录文字可点击跳转；标题锚点由 `html-to-png.ts` 的 `measureContent()` 在离屏 DOM
+里量出，再按切片页高换算成 PDF 页与 `FitH` 坐标。图像型 PDF 因此也能快速定位。
+
+画布排版修正（用户截图反馈）：一级标题下划线贴字、二级标题竖线偏上，根因是
+html2canvas 的 CJK 基线偏移 + 克隆 iframe 视口与真实视口不一致。现让 `windowWidth`
+取 `window.innerWidth` 保证两次布局一致，关闭 CSS 边框后由 `drawHeadingDecorations()`
+直接在画布上检测标题文字墨迹范围，再据此画下划线（墨迹下方 0.22em）与竖线（与墨迹居中、
+高度约等于字高），不再硬编码字体补偿值。
+
+- [x] `[TOC]` 支持 + 导出 HTML 标题锚点 id（2026-12-12 完成）
+      `markdown/plugins/toc.ts` 用前置注释替换独占一行的 `[TOC]`，token 拦截生成 `tocBlock`，
+      序列化写回 `[TOC]`；`extensions/toc.ts` 渲染可点击目录并跳转标题。
+      导出侧 `utils/heading-id.ts` 生成锚点（重名自动加序号），`buildExportTree` 产出 `tocBlock`，
+      HTML / 微信 renderer 同步输出目录与 `id`；序列化器保留原始短码文本，往返保真。
+- [x] Word（docx）导出（2026-12-12 完成）
+      `src/utils/export/docx.ts` 复用 `buildExportTree` 的 AST，直接用已有 `fflate` 手工拼 OOXML
+      ZIP 包（不新增第三方 docx 库）：段落 / 标题 / 列表 / 引用 / 代码块 / 表格 / 图片 / 目录，
+      本地图片由 Rust `read_local_image_data_url` 读入后内嵌，写盘走 `write_binary_file`（base64 +
+      原子写）。菜单、命令面板与快捷键体系新增 `export.word`。
+- [x] 长图导出（2026-12-12 完成，2026-12-12 修复渲染失败）
+      `src/utils/export/html-to-png.ts`：导出 HTML → 内联图片为 data URL → `html2canvas`
+      遍历离屏 DOM 绘制 → Canvas → PNG。原 SVG `foreignObject` 方案在 WKWebView 里报
+      「长图渲染失败」，根因是 foreignObject 内容必须为合法 XHTML（正文含 `&nbsp;`、`<br>`
+      等 HTML 语法），且 WKWebView 对「SVG 作为图片加载时渲染 foreignObject」支持不完整。
+      `html2canvas` 为 MIT，附带 `css-line-break` / `text-segmentation` 两个 MIT 小依赖。
+      宽度与清晰度倍数可在「设置 → 导出」配置，写盘复用 `write_binary_file`。命令 `export.image`。
+- [x] 导出模板化（2026-12-12 完成）
+      `ExportRenderOptions.template` + 「设置 → 导出」自定义 HTML 模板，支持
+      `{{title}}` / `{{content}}` / `{{themeVars}}` / `{{date}}` / `{{metaTags}}` /
+      `{{defaultStyles}}` 占位；主题 token 以 CSS 变量注入，打印样式含 `@page A4`。
+- [x] 表格增强（2026-12-12 完成列宽部分）
   - [x] 列对齐（2026-12-10 完成）：单元格 `align` 属性 + 解析/序列化 `:---` / `:---:` / `---:`，
         悬浮表格工具条加左齐 / 中齐 / 右齐 / 清齐四个按钮，命令按整列同步更新所有行
-- [ ] Emoji 短码（`:smile:` 输入即渲染）
+  - [x] 列宽可拖拽（2026-12-12 完成）：`resizable: true` + Tiptap `colwidth` 属性；
+        因标准 Markdown 无列宽语法，用表格前置注释 `<!-- md-writer-cols: 120,80,90 -->`
+        记录列宽（`markdown/plugins/table-width.ts`），解析回填、序列化写回，往返保真。
+        拖拽手柄样式在 `editor.css`。
+  - 合并单元格方案待定：候选 ① 前置注释记录 colspan/rowspan 矩阵（与列宽同思路，
+    改动最小、纯 Markdown 可读，但注释会随增删行/列失效需容错）；
+    ② 用 HTML `<table>` 替代 Markdown 表格（可读性差、与现有 AST 冲突）；
+    ③ 扩展 GFM 语法（无标准，兼容性差）。倾向 ①，需先定义增删行列的重算规则。
+- [x] Emoji 短码（2026-12-12 完成）：`utils/emoji-shortcodes.ts` 常用短码表 +
+      `markdown/plugins/emoji.ts` 行内拦截（atom 节点，Markdown 始终保留 `:shortcode:` 字面文本）
+      + `extensions/emoji.ts` 的 InputRule（敲完闭合冒号立即替换）＋斜杠命令「Emoji」。
+      导出链 `model / build-export-tree / html / wechat / docx / utils` 同步输出字形；
+      Markdown 往返保真。注意行内拦截器未命中时**不能**提前写文本，否则解析器会重复写入。
+- 自动化验证：`cargo test` 148 passed / 1 ignored；`vitest` 91 文件 / 932 用例通过；
+  `npm run build`、`npm run lint`、`cargo check` 均通过。另用与 Tauri 相同 CSP 的 headless
+  Chrome 实测长图 canvas → PNG 与 PDF 生成，像素级核对竖线/文字中心与下划线间距，
+  产物经 `sips` 渲染为 595×842 PNG、xref 偏移逐个复核，4 个中文书签与 4 个目录链接批注解析正确；
+  docx 用 ZIP + XML 解析验证结构。
+- 剩余：Tauri 应用内手工验收（PDF 保存对话框、Word 真实打开效果、长图导出）。
 
 ### P9：长期方向
 
