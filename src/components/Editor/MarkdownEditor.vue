@@ -99,7 +99,7 @@ import { debounce } from 'lodash-es';
 import { Editor as TiptapEditor, EditorContent } from '@tiptap/vue-3';
 import { getSchema } from '@tiptap/core';
 
-import { useFileStore } from '../../stores/file';
+import { useTabsStore } from '../../stores/tabs';
 import { useFoldedHeadingsStore } from '../../stores/foldedHeadings';
 import { parseMarkdown } from './tiptap/markdown/parser';
 import { serializeMarkdown } from './tiptap/markdown/serializer';
@@ -150,7 +150,12 @@ type EditorUpdatePayload = {
   activeOutlinePos?: number | null;
 };
 
-const props = defineProps<{ initialContent?: string; initialLine?: number | null }>();
+const props = defineProps<{
+  /** 所属标签 id：多实例 keep-alive 下每个实例只读写自己的标签。 */
+  tabId: string;
+  initialContent?: string;
+  initialLine?: number | null;
+}>();
 const emit = defineEmits<{
   (e: 'update', data: EditorUpdatePayload): void;
   /** 悬浮菜单触发的 AI 命令（id 来自 command registry），由 App 转发给 AI Dock。 */
@@ -159,9 +164,19 @@ const emit = defineEmits<{
   (e: 'wikilink-open', path: string): void;
 }>();
 
-const fileStore = useFileStore();
+const tabsStore = useTabsStore();
 const settingsStore = useSettingsStore();
 const foldedHeadingsStore = useFoldedHeadingsStore();
+
+/** 取本实例对应的标签；关闭标签的瞬间可能已被移除，调用方需容忍 null。 */
+function findTab() {
+  return tabsStore.tabs.find((tab) => tab.id === props.tabId) ?? null;
+}
+
+/** 折叠状态按文档路径持久化；未命名标签统一用 null（不落盘）。 */
+function foldPath(): string | null {
+  return findTab()?.path ?? null;
+}
 // AI ghost text（步骤 18）：启用状态后续由 AI 设置控制（当前先接通链路）。
 const aiGhostEnabled = ref(false);
 const editorWrapRef = ref<HTMLElement | null>(null);
@@ -278,6 +293,11 @@ function startTypewriterTailTracking() {
 // ── 创建 TipTap Editor ────────────────────────────────────────
 
 const editor = shallowRef<TiptapEditor | null>(null);
+/**
+ * 编辑区最近一次写回标签的序列化结果。
+ * 外部内容监视用它做「是不是自己写出去的内容」的判断，避免每次击键都序列化整篇文档。
+ */
+let lastSyncedContent = '';
 const {
   isSearchVisible,
   searchMatchCount,
@@ -308,7 +328,6 @@ function createEditor(content: string) {
   lastActiveOutlinePos = null;
 
   // 标题折叠：按当前文件路径读取/写回持久化状态。新文档（无路径）不持久化。
-  const foldPath = fileStore.currentFile.path;
   const extensions = createEditorExtensions({
     slashMenuRef,
     slashMenuItems,
@@ -317,8 +336,9 @@ function createEditor(content: string) {
     tabWidth: () => settingsStore.settings.tabWidth,
     lineFocus: () => settingsStore.settings.lineFocus,
     autoPair: () => settingsStore.settings.autoPair,
-    initialFoldedKeys: () => foldedHeadingsStore.getKeys(foldPath),
-    onFoldedKeysChange: (keys) => foldedHeadingsStore.setKeys(foldPath, keys),
+    // 路径在另存为后会变，这里用取值函数而不是快照值，写回时按最新路径归档
+    initialFoldedKeys: () => foldedHeadingsStore.getKeys(foldPath()),
+    onFoldedKeysChange: (keys) => foldedHeadingsStore.setKeys(foldPath(), keys),
     aiGhostRequest: async ({ code, offsetInBlock, language, signal }) => {
       const { aiComplete } = await import('../../services/tauri/ai');
       const { useAiConfigStore } = await import('../../stores/aiConfig');
@@ -349,7 +369,7 @@ function createEditor(content: string) {
 
   // 代码模式判断：当前文件是代码文件（language 非空）时，整篇作为单个带语言标识的 code block，
   // 复用 CustomCodeBlock 的 lowlight 高亮与语言切换 UI；否则按 Markdown 解析。
-  const codeLanguage = fileStore.currentFile.language;
+  const codeLanguage = findTab()?.language ?? null;
 
   // 打开文件时的初始内容必须作为编辑器的「初始文档」提供，而不是建好编辑器后再
   // setContent：setContent 会派发一个替换整篇文档的事务，ProseMirror history 会把
@@ -414,10 +434,12 @@ function createEditor(content: string) {
   // 避免 parser/serializer round-trip 差异导致误判 dirty
   const baseline = codeLanguage ? e.state.doc.textContent : serializeMarkdown(e.state.doc);
 
-  fileStore.setContent(baseline);
-  // 把序列化结果同步为脏判定基准：磁盘原文可能因换行/列表标记等归一化差异与
-  // 编辑器输出不同，只比 baseline 才不会一打开就误判为脏。
-  fileStore.setBaseline(baseline);
+  // 把序列化结果写回标签：content 供视图展示，baseline 作为脏判定基准。
+  // 磁盘原文可能因换行/列表标记等归一化差异与编辑器输出不同，只比 baseline
+  // 才不会一打开就误判为脏。
+  tabsStore.updateContent(props.tabId, baseline);
+  tabsStore.setBaseline(props.tabId, baseline);
+  lastSyncedContent = baseline;
 
   // 初始内容作为编辑器初始 doc 传入（而非建好后再 setContent），不会派发 onUpdate，
   // 因此大纲/字数不会走 debouncedUpdate 回发。这里主动同步一次，否则打开文档后
@@ -428,20 +450,108 @@ function createEditor(content: string) {
   });
 }
 
+// ── 外部内容替换 ──────────────────────────────────────────────
+// keep-alive 下编辑器实例不再随标签重建：标签内容被外部改写（重新读盘、
+// 另存为后回到原标签、会话恢复）时，必须把新内容灌回 ProseMirror，
+// 否则界面仍显示旧文档。判断依据是「内容是否等于自己刚写出去的值」。
+function serializedContent(ed: TiptapEditor, isCode: boolean): string {
+  return isCode ? ed.state.doc.textContent : serializeMarkdown(ed.state.doc);
+}
+
+function applyExternalContent(content: string) {
+  const ed = editor.value;
+  const tab = findTab();
+  if (!ed || !tab) return;
+
+  // emitUpdate=false：这次替换不算用户编辑，不能进防抖回写与脏判定
+  const document = tab.language
+    ? {
+        type: 'doc',
+        content: [
+          {
+            type: 'codeBlock',
+            attrs: { language: tab.language },
+            content: content ? [{ type: 'text', text: content }] : [],
+          },
+        ],
+      }
+    : parseMarkdown(ed.schema, content).toJSON();
+
+  ed.commands.setContent(document, { emitUpdate: false });
+
+  const baseline = serializedContent(ed, !!tab.language);
+  lastSyncedContent = baseline;
+  tabsStore.updateContent(tab.id, baseline);
+  // 只有「非用户编辑」的内容替换（重新读盘、会话恢复）才把基准一起对齐；
+  // 源码模式改过内容（hasUserEdit=true）时必须保留原基准，否则脏状态被抹掉。
+  if (!tabsStore.resolveTab(tab.id).hasUserEdit) {
+    tabsStore.setBaseline(tab.id, baseline);
+  }
+
+  emit('update', { wordCount: getEditorWordCount(ed), outline: extractEditorOutline(ed) });
+  scheduleActiveOutlineUpdate();
+}
+
+watch(
+  () => findTab()?.content,
+  (next) => {
+    const ed = editor.value;
+    if (!ed || next === undefined || next === lastSyncedContent) return;
+    const tab = findTab();
+    if (!tab) return;
+    // 源码模式期间 textarea 是唯一编辑入口，每次击键都灌回 ProseMirror 代价太大；
+    // 等切回富文本时由下面的 isSourceMode 监视统一同步一次。
+    if (tab.view.isSourceMode) return;
+    // 归一化兜底：序列化器恒补尾部换行，快照内容可能没有
+    if (normalized(serializedContent(ed, !!tab.language)) === normalized(next)) {
+      lastSyncedContent = next;
+      return;
+    }
+    applyExternalContent(next);
+  },
+  { flush: 'post' },
+);
+
+// 源码 → 富文本：把 textarea 期间累积的内容一次性灌回 ProseMirror。
+watch(
+  () => findTab()?.view.isSourceMode,
+  (isSourceMode) => {
+    if (isSourceMode) return;
+    const ed = editor.value;
+    const tab = findTab();
+    if (!ed || !tab) return;
+    if (normalized(tab.content) === normalized(serializedContent(ed, !!tab.language))) {
+      lastSyncedContent = tab.content;
+      return;
+    }
+    applyExternalContent(tab.content);
+  },
+  { flush: 'post' },
+);
+
+function normalized(content: string): string {
+  return content.replace(/\r\n/g, '\n').replace(/\n+$/, '');
+}
+
 // ── 更新回调 ──────────────────────────────────────────────────
 
 const debouncedUpdate = debounce((ed: TiptapEditor) => {
+  const tab = findTab();
+  // 标签已被关闭（关闭瞬间仍可能有一次残留的防抖回调），直接丢弃
+  if (!tab) return;
   // 代码模式：整篇即单个 code block，直接用 textContent 作为纯文本写回。
   // 不走 serializeMarkdown（那会把 code block 包成 ``` ``` ``` 围栏，破坏源码）。
-  const isCode = !!fileStore.currentFile.language;
+  const isCode = !!tab.language;
   const nextContent = isCode ? ed.state.doc.textContent : serializeMarkdown(ed.state.doc);
   // 规范化比较：序列化器总是追加 \n，store 初始值可能是 ''
-  const normalizedStored = fileStore.currentFile.content.replace(/\n+$/, '');
+  const normalizedStored = tab.content.replace(/\n+$/, '');
   const normalizedNew = nextContent.replace(/\n+$/, '');
   if (normalizedNew !== normalizedStored) {
-    fileStore.markUserEdit();
-    fileStore.setContent(nextContent);
+    tabsStore.markUserEdit(tab.id);
+    tabsStore.updateContent(tab.id, nextContent);
   }
+  // 无论是否有变化都记下，供外部内容监视区分「自己写的」与「被外部改的」
+  lastSyncedContent = nextContent;
 
   const wordCount = getEditorWordCount(ed);
   const outline = extractEditorOutline(ed);
@@ -687,6 +797,8 @@ onBeforeUnmount(() => {
   typewriterResizeObserver = null;
   if (activeScrollFrame) cancelAnimationFrame(activeScrollFrame);
   typewriter.dispose();
+  // 卸载前把防抖里待写入的内容落库，否则「输入后立刻关标签」会丢掉最后 300ms
+  debouncedUpdate.flush();
   debouncedUpdate.cancel();
   editor.value?.destroy();
   editor.value = null;
@@ -901,6 +1013,19 @@ defineExpose({
   scrollToPos: (pos: number) => scrollToPosition(pos),
   scrollToLine: (line: number) => scrollToLine(line),
   gotoLine: (line: number) => gotoLine(line),
+  /** 把防抖里待写入的内容立刻落库（保存 / 切标签 / 关闭前调用）。 */
+  flushUpdate: () => {
+    debouncedUpdate.flush();
+  },
+  getScrollTop: () => editorWrapRef.value?.scrollTop ?? 0,
+  setScrollTop: (top: number) => {
+    const wrap = editorWrapRef.value;
+    if (!wrap) return;
+    wrap.scrollTop = Math.max(0, top);
+    scheduleActiveOutlineUpdate();
+  },
+  /** 标签切换后恢复光标所在源码行（不改变视图模式）。 */
+  setCursorLine: (line: number) => scrollToLine(line),
   getContent: () => {
     if (!editor.value) return '';
     return serializeMarkdown(editor.value.state.doc);
@@ -944,8 +1069,10 @@ defineExpose({
     lastNonEmptySelection = null;
 
     // AI 插入属于用户确认的编辑动作，走正常脏状态与保存流程。
-    fileStore.markUserEdit();
-    fileStore.setContent(serializeMarkdown(ed.state.doc));
+    const nextContent = serializeMarkdown(ed.state.doc);
+    tabsStore.markUserEdit(props.tabId);
+    tabsStore.updateContent(props.tabId, nextContent);
+    lastSyncedContent = nextContent;
     return true;
   },
   hasFocus: () => editor.value?.isFocused ?? false,

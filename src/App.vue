@@ -4,7 +4,7 @@ import { storeToRefs } from 'pinia';
 import { useAppWindowSession } from './composables/useAppWindowSession';
 import { useCommandDispatcher } from './composables/useCommandDispatcher';
 import { useAppDomEvents } from './composables/useAppDomEvents';
-import { useAppEditorState } from './composables/useAppEditorState';
+import { useAppEditorState, type AppEditorExpose, type AppEditorUpdatePayload } from './composables/useAppEditorState';
 import { useAppUiState } from './composables/useAppUiState';
 import { useDocumentSession } from './composables/useDocumentSession';
 import { useExportActions } from './composables/useExportActions';
@@ -20,6 +20,7 @@ import ShortcutsModal from './components/Editor/ShortcutsModal.vue';
 import AboutModal from './components/AboutModal.vue';
 import Sidebar from './components/Editor/Sidebar.vue';
 import SourceEditorView from './components/Editor/SourceEditorView.vue';
+import TabBar from './components/Editor/TabBar.vue';
 import GotoLineDialog from './components/Editor/GotoLineDialog.vue';
 import PanelResizer from './components/Layout/PanelResizer.vue';
 import StatusBar from './components/Layout/StatusBar.vue';
@@ -27,6 +28,7 @@ import TitleBar from './components/Layout/TitleBar.vue';
 import SettingsModal from './components/Settings/SettingsModal.vue';
 import SidebarOutlinePanel from './components/Editor/SidebarOutlinePanel.vue';
 import { useFileStore } from './stores/file';
+import { useTabsStore, type TabState } from './stores/tabs';
 import { useAiUsageBadge } from './composables/useAiUsage';
 import { useUpdateChecker } from './composables/useUpdateChecker';
 import { useAiConfigStore } from './stores/aiConfig';
@@ -35,7 +37,7 @@ import { useRecentFoldersStore } from './stores/recentFolders';
 import { useRecentFilesStore } from './stores/recentFiles';
 import { useFoldedHeadingsStore } from './stores/foldedHeadings';
 import { findCommandByShortcut } from './utils/shortcuts';
-import { dirname } from './utils/path';
+import { basename, dirname } from './utils/path';
 
 const MarkdownEditor = defineAsyncComponent(() => import('./components/Editor/MarkdownEditor.vue'));
 const AiDock = defineAsyncComponent(() => import('./components/AI/AiDock.vue'));
@@ -48,55 +50,189 @@ const readingWidthPresets = [
 ];
 
 const fileStore = useFileStore();
+const tabsStore = useTabsStore();
 const settingsStore = useSettingsStore();
 const aiConfigStore = useAiConfigStore();
 const recentFoldersStore = useRecentFoldersStore();
 const recentFilesStore = useRecentFilesStore();
 const foldedHeadingsStore = useFoldedHeadingsStore();
 const { settings, isLoaded } = storeToRefs(settingsStore);
+
+const activeTab = computed<TabState>(() => tabsStore.activeTab);
+const activeTabId = computed(() => tabsStore.activeTabId);
+const tabList = computed(() => tabsStore.tabs);
+const isSourceMode = computed(() => activeTab.value.view.isSourceMode);
+const currentFilePath = computed(() => activeTab.value.path);
+
 const recentFoldersForSidebar = computed(() =>
   recentFoldersStore.displayFolders(settings.value.recentFoldersInSidebar),
 );
 const recentFilesForSidebar = computed(() =>
   recentFilesStore.displayFiles(settings.value.recentFilesInSidebar),
 );
-const { editorRef, stats, outlineItems, activeOutlinePos, handleEditorUpdate, scrollToHeading } =
-  useAppEditorState();
 
-const {
-  activeViewMode,
-  imagePreviewUrl,
-  isFullscreenPreview,
-  handleOpenImage,
-  closeFullscreenPreview,
-  resetToEditor,
-} = useImagePreview();
+// ── 编辑器多实例（每标签一个常驻实例，切标签只切可见性）──────────
+// 用 Map 而不是数组：标签顺序会因拖拽变化，id 才是稳定身份。
+// Map 本身不是响应式的，实例挂载/卸载时手动 bump version 触发 activeEditorRef 重算。
+const editorInstances = new Map<string, AppEditorExpose>();
+type SourceEditorExpose = InstanceType<typeof SourceEditorView>;
+const sourceInstances = new Map<string, SourceEditorExpose>();
+const instanceVersion = ref(0);
+/** 首次挂载是异步组件，ref 可能晚于激活，届时补一次光标/滚动恢复。 */
+let pendingRestore: { id: string; line: number; scrollTop: number } | null = null;
+
+function applyPendingRestore(id: string) {
+  if (!pendingRestore || pendingRestore.id !== id) return;
+  const restore = pendingRestore;
+  pendingRestore = null;
+  void nextTick(() => {
+    const instance = editorInstances.get(restore.id);
+    instance?.setCursorLine?.(restore.line);
+    if (restore.scrollTop > 0) instance?.setScrollTop?.(restore.scrollTop);
+  });
+}
+
+function bindEditor(id: string, el: unknown) {
+  if (el) {
+    editorInstances.set(id, el as AppEditorExpose);
+  } else {
+    editorInstances.delete(id);
+  }
+  instanceVersion.value += 1;
+  if (el) applyPendingRestore(id);
+}
+
+function bindSourceEditor(id: string, el: unknown) {
+  if (el) {
+    sourceInstances.set(id, el as SourceEditorExpose);
+  } else {
+    sourceInstances.delete(id);
+  }
+  instanceVersion.value += 1;
+}
+
+const activeEditorRef = computed<AppEditorExpose | null>(() => {
+  void instanceVersion.value;
+  return editorInstances.get(tabsStore.activeTabId) ?? null;
+});
+const activeSourceEditorRef = computed<SourceEditorExpose | null>(() => {
+  void instanceVersion.value;
+  return sourceInstances.get(tabsStore.activeTabId) ?? null;
+});
+
+const { stats, outlineItems, activeOutlinePos, handleEditorUpdate, scrollToHeading } =
+  useAppEditorState(activeEditorRef);
+
+const { activeViewMode, imagePreviewUrl, isFullscreenPreview, handleOpenImage, closeFullscreenPreview, resetToEditor } =
+  useImagePreview();
+
+/** 把某个标签的缓存展示态投影到全局（状态栏 / 大纲面板）。 */
+function projectTabState(tab: TabState) {
+  stats.wordCount = tab.wordCount;
+  stats.cursor = { ...tab.cursor };
+  stats.selectionText = '';
+  outlineItems.value = tab.outline;
+  activeOutlinePos.value = tab.activeOutlinePos;
+}
+
+/**
+ * 编辑器上报：先按标签缓存（大纲/字数/光标），只在活动标签上更新全局展示态。
+ * 非活动标签的迟到事件只进缓存，不污染状态栏。
+ */
+function handleTabEditorUpdate(tabId: string, data: AppEditorUpdatePayload) {
+  // 关闭标签的瞬间可能还有一次迟到的上报，标签已不存在则直接丢弃
+  if (!tabsStore.tabs.some((tab) => tab.id === tabId)) return;
+  tabsStore.updateOutline(tabId, {
+    outline: data.outline,
+    activeOutlinePos: data.activeOutlinePos,
+    wordCount: data.wordCount,
+  });
+  if (data.cursor) {
+    tabsStore.updateCursor(tabId, data.cursor);
+  }
+  if (tabId !== tabsStore.activeTabId) return;
+  handleEditorUpdate(data);
+}
+
+// 源码模式：把文本区的光标位置（行/列）同步到状态栏
+function handleSourceCursor(
+  tabId: string,
+  payload: { line: number; col: number; selectionText: string },
+) {
+  handleTabEditorUpdate(tabId, {
+    cursor: { line: payload.line, col: payload.col },
+    selectionText: payload.selectionText,
+  });
+}
+
+/** 切换标签前把活动编辑器 300ms 防抖里的内容立刻落库。 */
+function flushTab(tabId: string) {
+  editorInstances.get(tabId)?.flushUpdate?.();
+}
 
 const documentSession = useDocumentSession({
-  resetViewMode: resetToEditor,
+  flushTab,
 });
+
+/**
+ * 标签激活协议：所有切换都走 tabs.activate，这里统一做
+ * ①切走前 flush + 记滚动位置 ②激活后懒挂载 ③投影展示态 ④恢复光标/焦点。
+ */
+watch(
+  () => tabsStore.activeTabId,
+  async (id, previousId) => {
+    if (previousId) {
+      flushTab(previousId);
+      const previousEditor = editorInstances.get(previousId);
+      // 关闭标签时 previousId 已被移除，只处理仍存在的标签
+      if (previousEditor?.getScrollTop && tabsStore.tabs.some((item) => item.id === previousId)) {
+        tabsStore.updateScroll(previousId, previousEditor.getScrollTop());
+      }
+    }
+
+    const tab = tabsStore.tabs.find((item) => item.id === id);
+    if (!tab) return;
+    const firstActivation = !tab.everActivated;
+    tabsStore.markActivated(id);
+    await nextTick();
+
+    projectTabState(tabsStore.resolveTab(id));
+
+    if (tab.view.isSourceMode) {
+      // 源码视图首次挂载会按 initialLine 定位；之后直接按行号设回
+      const sourceEditor = activeSourceEditorRef.value;
+      if (sourceEditor) sourceEditor.gotoLine(tab.cursor.line);
+      return;
+    }
+
+    if (tab.view.viewMode !== 'editor') return;
+
+    const editor = editorInstances.get(id);
+    if (editor) {
+      if (firstActivation) {
+        editor.setCursorLine?.(tab.cursor.line);
+        if (tab.scrollTop > 0) editor.setScrollTop?.(tab.scrollTop);
+      }
+      editor.getEditorView?.()?.focus();
+    } else if (firstActivation) {
+      pendingRestore = { id, line: tab.cursor.line, scrollTop: tab.scrollTop };
+    }
+  },
+  { immediate: true, flush: 'post' },
+);
 
 async function handleOpenFile(path: string, recordAsRecent = true) {
   // recordAsRecent=false 表示来自文件列表（侧栏）的打开：按规则 2，仅编辑保存后才记入历史。
   await documentSession.openDocumentWithPrompt(path, recordAsRecent);
 }
 
-/** ⌘/Ctrl+单击 wikilink：走 openDocumentWithPrompt，自动检查 dirty 并提示保存。 */
+/** ⌘/Ctrl+单击 wikilink：走 openDocumentWithPrompt，同路径已有标签时直接激活。 */
 function handleWikilinkOpen(path: string) {
   void documentSession.openDocumentWithPrompt(path, true);
 }
 
-// 源码模式：把文本区的光标位置（行/列）同步到状态栏
-function handleSourceCursor(payload: { line: number; col: number; selectionText: string }) {
-  handleEditorUpdate({
-    cursor: { line: payload.line, col: payload.col },
-    selectionText: payload.selectionText,
-  });
-}
-
 const workspaceSession = useWorkspaceSession({
   openDocument: handleOpenFile,
-  onCurrentDocumentDeleted: resetToEditor,
   onWorkspaceChanged: documentSession.handleWorkspaceChange,
 });
 const {
@@ -140,7 +276,7 @@ bindAiUsageRefresh();
 void refreshAiUsage();
 
 const { exportHtml, exportPdf, copyToWechat } = useExportActions({
-  editorRef,
+  editorRef: activeEditorRef,
   activeViewMode,
   fileStore,
   settingsStore,
@@ -154,17 +290,20 @@ const { syncMenuShortcuts, stopWatching: stopWatchingMenuShortcuts } = useMenuSh
 const {
   isSidebarOpen,
   isOutlineOpen,
-  isSourceMode,
   imagePasteWarning,
   isCommandPaletteOpen,
   isShortcutsModalOpen,
   toggleSidebar,
   toggleOutline,
-  toggleSourceMode,
   openCommandPalette,
   openShortcutsModal,
   showImagePasteWarning,
 } = useAppUiState();
+
+/** 源码模式是标签级状态：每个标签各记一份，切标签不会串。 */
+function toggleSourceMode() {
+  tabsStore.setView(tabsStore.activeTabId, { isSourceMode: !isSourceMode.value });
+}
 
 // ── 三栏宽度拖动 ──────────────────────────────────────────────
 // 宽度在拖动过程中只写本地 ref（每帧更新配置会触发主题重应用，掉帧），
@@ -196,23 +335,29 @@ watch(
   { immediate: true },
 );
 
-// 模式切换时，把「切换前所在源码行」暂存下来，供两个视图挂载后恢复光标位置
-const pendingCursorLine = ref<number | null>(null);
-function onToggleSource() {
-  pendingCursorLine.value = stats.cursor.line;
+// 源码 ↔ 编辑互切：记下切换前光标行，挂载/切换后把光标与视线还回去。
+// keep-alive 下两个视图都常驻，用 setCursorLine 直接定位，不再依赖重挂载。
+async function onToggleSource() {
+  // 先 flush 防抖内容，再切视图：否则源码视图可能拿到 300ms 前的旧内容
+  flushTab(tabsStore.activeTabId);
+  const line = Math.max(1, stats.cursor.line || 1);
+  const next = !isSourceMode.value;
   toggleSourceMode();
-  nextTick(() => {
-    pendingCursorLine.value = null;
-  });
+  await nextTick();
+  await nextTick();
+  if (next) {
+    activeSourceEditorRef.value?.gotoLine(line);
+  } else {
+    activeEditorRef.value?.setCursorLine?.(line);
+  }
 }
 
 // 标题栏中央显示的文件名（macOS Overlay 模式下 native titlebar 文本不再可见，
 // 需要在 HTML TitleBar 中画文件名替代显示）
 const titleBarFileTitle = computed(() => {
-  const path = fileStore.currentFile.path;
+  const path = activeTab.value.path;
   if (!path) return '未命名';
-  const parts = path.split(/[/\\]/).filter(Boolean);
-  return parts[parts.length - 1] ?? path;
+  return basename(path) || path;
 });
 
 function folderNameFromPath(path: string): string {
@@ -256,11 +401,17 @@ async function clearRecentFolders() {
   await recentFilesStore.clear();
 }
 
+/**
+ * 关闭文件夹 = 关闭该工作区下的全部标签（脏标签逐个确认）。
+ * 用户在某个标签上取消时停止后续关闭，工作区保持打开。
+ */
 async function handleCloseFolder() {
+  if (!(await documentSession.closeAllTabs())) {
+    return;
+  }
   workspaceSession.closeWorkspace();
-  fileStore.reset();
   resetToEditor();
-  // 关闭文件夹后当前文档已不存在，清空侧栏大纲（编辑器重挂载时不会主动回发黄框大纲）
+  // 关闭文件夹后当前文档已不存在，清空侧栏大纲
   outlineItems.value = [];
   activeOutlinePos.value = null;
 }
@@ -273,39 +424,54 @@ function handleFileCreatedWrapper(name: string, isFolder: boolean, targetDir?: s
   void workspaceSession.createEntry(name, isFolder, targetDir ?? undefined);
 }
 
-/** 每次新建未命名文档自增，作为编辑器 key 的一部分，确保点击 + 时编辑器始终重挂载出全新空白文档（即使原本就处于空白态也可见）。 */
-const newDocSeq = ref(0);
+/** 标签栏：激活 / 关闭 / 排序 / 新建。 */
+function handleTabActivate(id: string) {
+  tabsStore.activate(id);
+}
+
+async function handleTabClose(id: string) {
+  await documentSession.requestCloseTab(id);
+}
+
+function handleTabMove(from: number, to: number) {
+  tabsStore.move(from, to);
+}
+
+function handleTabNew() {
+  void documentSession.handleNewDocument();
+}
 
 /** 点击侧栏 + 号：在当前打开文件所在目录新建一个未命名 Markdown 文档。 */
 async function handleNewMarkdownFromSidebar() {
-  const currentPath = fileStore.currentFile.path;
-  const dir = currentPath ? dirname(currentPath) : (rootFolder.value ?? null);
+  const dir = currentFilePath.value ? dirname(currentFilePath.value) : (rootFolder.value ?? null);
   const created = await documentSession.createNewMarkdown(dir || null);
   if (created) {
-    newDocSeq.value++;
-    // 等待编辑器因 key 变化重挂载完成后聚焦，确保「新建文档」有可见的光标反馈
+    // 等编辑器因新标签挂载完成后聚焦，确保「新建文档」有可见的光标反馈
     await nextTick();
-    editorRef.value?.focus();
+    activeEditorRef.value?.focus();
   }
 }
 
 const windowTitle = computed(() => {
-  const file = fileStore.currentFile;
   let fileName = '未命名';
 
   if (activeViewMode.value === 'editor') {
-    fileName = file.path ? file.path.split(/[/\\]/).pop() || '未命名' : '未命名';
+    fileName = activeTab.value.path ? basename(activeTab.value.path) || '未命名' : '未命名';
   } else if (activeViewMode.value === 'image' && imagePreviewUrl.value) {
     fileName = '查看图片';
   }
 
-  return file.isDirty ? `${fileName} ●` : fileName;
+  return activeTab.value.isDirty ? `${fileName} ●` : fileName;
 });
 
 const windowSession = useAppWindowSession({
   openDocument: handleOpenFile,
-  saveDocument: documentSession.saveCurrentDocument,
-  isDirty: () => fileStore.currentFile.isDirty,
+  getDirtyTabs: () =>
+    tabsStore.dirtyTabs.map((tab) => ({
+      id: tab.id,
+      name: tab.path ? basename(tab.path) || tab.path : '未命名',
+    })),
+  saveAllDocuments: documentSession.saveAllTabs,
   windowTitle,
 });
 
@@ -315,7 +481,6 @@ const isAboutModalOpen = ref(false);
 // 三种模式共用一个输入框：编辑 / 阅读模式走 TipTap 的 gotoLine，
 // 源码模式走 textarea 的 gotoLine；行数与当前行按当前模式取。
 const isGotoLineOpen = ref(false);
-const sourceEditorRef = ref<InstanceType<typeof SourceEditorView> | null>(null);
 
 function openGotoLine() {
   isGotoLineOpen.value = true;
@@ -327,9 +492,9 @@ function closeGotoLine() {
 
 function getGotoLineTotal() {
   if (isSourceMode.value) {
-    return sourceEditorRef.value?.getTotalLines() ?? 1;
+    return activeSourceEditorRef.value?.getTotalLines() ?? 1;
   }
-  const content = fileStore.currentFile.content ?? '';
+  const content = activeTab.value.content ?? '';
   return Math.max(1, content.split('\n').length);
 }
 
@@ -340,17 +505,16 @@ function getGotoLineCurrent() {
 function confirmGotoLine(line: number) {
   isGotoLineOpen.value = false;
   if (isSourceMode.value) {
-    sourceEditorRef.value?.gotoLine(line);
+    activeSourceEditorRef.value?.gotoLine(line);
     return;
   }
-  editorRef.value?.gotoLine?.(line);
+  activeEditorRef.value?.gotoLine?.(line);
 }
 
 // 源码模式的 textarea 输入都是用户编辑：先写回内容，再补脏状态。
-// setContent 本身只在 hasUserEdit 后标脏，这里显式标记，避免「已输入但未保存」。
-function handleSourceContentUpdate(content: string) {
-  fileStore.setContent(content);
-  fileStore.markUserEdit();
+function handleSourceContentUpdate(tabId: string, content: string) {
+  tabsStore.markUserEdit(tabId);
+  tabsStore.updateContent(tabId, content);
 }
 
 // ── 纯文本粘贴（Ctrl/Cmd+Shift+V）──────────────────────────────
@@ -361,13 +525,14 @@ async function insertPlainText(text: string): Promise<boolean> {
     return false;
   }
   if (isSourceMode.value) {
-    if (!sourceEditorRef.value) {
+    const sourceEditor = activeSourceEditorRef.value;
+    if (!sourceEditor) {
       return false;
     }
-    sourceEditorRef.value.insertPlainText(text);
+    sourceEditor.insertPlainText(text);
     return true;
   }
-  return (await editorRef.value?.insertMarkdown?.(text)) ?? false;
+  return (await activeEditorRef.value?.insertMarkdown?.(text)) ?? false;
 }
 
 function showAbout() {
@@ -378,7 +543,7 @@ function showAbout() {
 const { startAutoCheck: startUpdateCheck } = useUpdateChecker();
 
 const { executeCommand } = useCommandDispatcher({
-  editorRef,
+  editorRef: activeEditorRef,
   activeViewMode,
   isSourceMode,
   handleNew: documentSession.handleNewDocument,
@@ -391,7 +556,8 @@ const { executeCommand } = useCommandDispatcher({
   exportPdf,
   copyToWechat,
   toggleSidebar,
-  toggleSourceMode,
+  // 统一走 onToggleSource：快捷键路径也要做 flush + 光标还原
+  toggleSourceMode: onToggleSource,
   openSettings: () => settingsStore.openModal(),
   openCommandPalette,
   openShortcuts: openShortcutsModal,
@@ -413,7 +579,7 @@ const { executeCommand } = useCommandDispatcher({
 });
 
 useAppDomEvents({
-  editorRef,
+  editorRef: activeEditorRef,
   activeViewMode,
   isSourceMode,
   isFullscreenPreview,
@@ -430,7 +596,7 @@ useAppDomEvents({
 });
 
 watch(
-  () => [fileStore.currentFile.path, activeViewMode.value] as const,
+  () => [activeTab.value.path, activeViewMode.value] as const,
   ([path, viewMode]) => {
     if (path && viewMode === 'editor') {
       workspaceSession.syncWorkspaceFromDocumentPath(path);
@@ -507,7 +673,7 @@ onUnmounted(() => {
         <Sidebar
           :tree-nodes="treeNodes"
           :root-folder="rootFolder"
-          :current-file-path="fileStore.currentFile.path"
+          :current-file-path="currentFilePath"
           :pending-rename-path="pendingRenamePath"
           :recent-folders="recentFoldersForSidebar"
           :recent-files="recentFilesForSidebar"
@@ -539,34 +705,57 @@ onUnmounted(() => {
       />
 
       <main
-        class="flex-1 min-w-0 relative overflow-hidden select-text"
+        class="flex-1 min-w-0 relative overflow-hidden select-text flex flex-col"
         :class="{ 'focus-mode-editor': settingsStore.isFocusMode }"
       >
-        <MarkdownEditor
-          v-if="activeViewMode === 'editor' && !isSourceMode"
-          :key="fileStore.currentFile.path || 'new-' + newDocSeq"
-          ref="editorRef"
-          :initial-content="fileStore.currentFile.content"
-          :initial-line="pendingCursorLine"
-          @update="handleEditorUpdate"
-          @ai-command="handleEditorAiCommand"
-          @wikilink-open="handleWikilinkOpen"
+        <TabBar
+          v-if="!settingsStore.isFocusMode"
+          :tabs="tabList"
+          :active-id="activeTabId"
+          @activate="handleTabActivate"
+          @close="handleTabClose"
+          @move="handleTabMove"
+          @new="handleTabNew"
         />
 
-        <ImagePreviewView
-          v-else-if="activeViewMode === 'image' && imagePreviewUrl"
-          :image-url="imagePreviewUrl"
-          @open-fullscreen="isFullscreenPreview = true"
-        />
+        <div class="tab-panes relative flex-1 min-h-0 overflow-hidden">
+          <div
+            v-for="tab in tabList"
+            :key="tab.id"
+            class="tab-pane"
+            :class="{ 'is-active': tab.id === activeTabId }"
+            :inert="tab.id !== activeTabId || undefined"
+            :aria-hidden="tab.id === activeTabId ? undefined : 'true'"
+          >
+            <!-- 一个标签一个常驻实例：切标签只切可见性，撤销栈/滚动/选区都留在实例里 -->
+            <MarkdownEditor
+              v-if="tab.everActivated"
+              v-show="tab.view.viewMode === 'editor' && !tab.view.isSourceMode"
+              :ref="(el) => bindEditor(tab.id, el)"
+              :tab-id="tab.id"
+              :initial-content="tab.content"
+              :initial-line="tab.initialLine"
+              @update="(payload) => handleTabEditorUpdate(tab.id, payload)"
+              @ai-command="handleEditorAiCommand"
+              @wikilink-open="handleWikilinkOpen"
+            />
 
-        <SourceEditorView
-          v-else
-          ref="sourceEditorRef"
-          :content="fileStore.currentFile.content"
-          :initial-line="pendingCursorLine"
-          @update-content="handleSourceContentUpdate"
-          @cursor="handleSourceCursor"
-        />
+            <SourceEditorView
+              v-if="tab.everActivated && tab.view.isSourceMode"
+              :ref="(el) => bindSourceEditor(tab.id, el)"
+              :content="tab.content"
+              :initial-line="tab.cursor.line"
+              @update-content="(content) => handleSourceContentUpdate(tab.id, content)"
+              @cursor="(payload) => handleSourceCursor(tab.id, payload)"
+            />
+
+            <ImagePreviewView
+              v-if="tab.everActivated && tab.view.viewMode === 'image' && tab.view.imagePreviewUrl"
+              :image-url="tab.view.imagePreviewUrl"
+              @open-fullscreen="isFullscreenPreview = true"
+            />
+          </div>
+        </div>
 
         <!-- 阅读模式宽度切换：浮动在编辑区右上角（退出阅读模式走标题栏按钮） -->
         <div
@@ -605,7 +794,7 @@ onUnmounted(() => {
         }"
       >
         <SidebarOutlinePanel
-          :doc-id="fileStore.currentFile.path || 'new-' + newDocSeq"
+          :doc-id="activeTabId"
           :items="outlineItems"
           :active-pos="activeOutlinePos"
           @scroll-to="scrollToHeading"
@@ -643,9 +832,9 @@ onUnmounted(() => {
     <AiDock
       v-if="activeViewMode === 'editor' && !isSourceMode"
       ref="aiDockRef"
-      :editor-ref="editorRef"
+      :editor-ref="activeEditorRef"
       :workspace-root="rootFolder"
-      :current-file-path="fileStore.currentFile.path"
+      :current-file-path="currentFilePath"
     />
 
     <ShortcutsModal :visible="isShortcutsModalOpen" @close="isShortcutsModalOpen = false" />
@@ -670,6 +859,19 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+/* 多标签面板：每个标签一个绝对定位层，非活动项用 visibility 隐藏。
+ * 不用 display:none —— 那会让 ProseMirror 的坐标/滚动测量全部失效，
+ * 切回来要重新测量，滚动位置也会丢。visibility 保留布局，切回即原样。 */
+.tab-pane {
+  position: absolute;
+  inset: 0;
+}
+
+.tab-pane:not(.is-active) {
+  visibility: hidden;
+  pointer-events: none;
+}
+
 /* 阅读模式宽度切换器：浮动在编辑区右上角 */
 .reading-width-switcher {
   position: absolute;

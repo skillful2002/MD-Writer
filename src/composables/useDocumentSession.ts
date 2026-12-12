@@ -1,13 +1,14 @@
-import { onUnmounted, ref, watch } from 'vue';
+import { nextTick, onUnmounted, ref, watch } from 'vue';
 import { openDocument, saveDocument, type DocumentOpenResult } from '../services/tauri/document';
 import { normalizeTauriError } from '../services/tauri/client';
 import { confirm, message, open, save } from '../services/tauri/dialog';
 import type { WorkspaceChangedPayload } from '../services/tauri/events';
-import { useFileStore } from '../stores/file';
+import { MAX_OPEN_TABS, useTabsStore, type TabState } from '../stores/tabs';
 import { useSettingsStore } from '../stores/settings';
 import { useRecentFilesStore } from '../stores/recentFiles';
 import { basename, dirname } from '../utils/path';
 import { CODE_FILE_EXTENSIONS, languageFromPath } from '../utils/code-language';
+import { confirmUnsavedChanges } from './unsavedChanges';
 
 export interface AutoSaveStatus {
   message: string;
@@ -15,11 +16,12 @@ export interface AutoSaveStatus {
 }
 
 interface DocumentSessionOptions {
-  resetViewMode: () => void;
+  /** 把活动标签编辑器 300ms 防抖里的内容立刻落库（保存 / 关闭 / 自动保存前）。 */
+  flushTab?: (tabId: string) => void;
 }
 
-export function useDocumentSession(options: DocumentSessionOptions) {
-  const fileStore = useFileStore();
+export function useDocumentSession(options: DocumentSessionOptions = {}) {
+  const tabsStore = useTabsStore();
   const settingsStore = useSettingsStore();
   const recentFilesStore = useRecentFilesStore();
 
@@ -29,10 +31,16 @@ export function useDocumentSession(options: DocumentSessionOptions) {
   let autoSaveIntervalId: ReturnType<typeof setInterval> | null = null;
   let autoSaveStatusTimer: ReturnType<typeof setTimeout> | null = null;
   let externalWarningTimer: ReturnType<typeof setTimeout> | null = null;
-  // 保存防重入锁：一次 Cmd+S 会同时触发系统菜单加速键与前端 keydown 两条路径，
-  // 若并发执行会在编码选择框弹出期间重复弹框、并因 mtime 竞争触发"强制覆盖"。
-  // 已有保存流程进行中时，后续调用直接忽略。
-  let saveInProgress = false;
+  // 保存防重入锁（按标签）：一次 Cmd+S 会同时触发系统菜单加速键与前端 keydown
+  // 两条路径，若并发执行会在编码选择框弹出期间重复弹框、并因 mtime 竞争触发"强制覆盖"。
+  // 多标签「全部保存」也可能并发命中同一标签，因此锁粒度改为标签。
+  const saveInProgress = new Set<string>();
+
+  /** 标签显示名（对话框 / 提示用）。 */
+  function tabLabel(tab: TabState): string {
+    if (!tab.path) return '未命名';
+    return basename(tab.path) || tab.path;
+  }
 
   // 把内部编码名映射为对用户友好的描述, 便于在选择框中展示原编码格式。
   function encodingLabel(encoding: string): string {
@@ -47,11 +55,47 @@ export function useDocumentSession(options: DocumentSessionOptions) {
     return encoding.toUpperCase();
   }
 
-  async function loadDocumentFromPath(path: string, resetEncodingState = true): Promise<boolean> {
+  function applyLoadedDocument(
+    tabId: string,
+    document: DocumentOpenResult,
+    resetEncodingState = true,
+  ) {
+    const language = languageFromPath(document.path);
+    const isNonUtf = !!document.encoding && !document.encoding.toLowerCase().startsWith('utf');
+    // 非 UTF-8 文件加载后标记"编码待确认"(保存时只问一次)，UTF-8 文件直接视为已确认。
+    // 仅当用户主动打开新文件时重置该状态；外部同步重载(resetEncodingState=false)保留已确认状态,
+    // 避免反复弹窗。
+    const tab = tabsStore.tabs.find((item) => item.id === tabId);
+    const resolved = resetEncodingState ? !isNonUtf : (tab?.encodingResolved ?? true);
+    tabsStore.replaceDocument(tabId, {
+      content: document.content,
+      path: document.path,
+      lastModifiedTime: document.lastModifiedMs,
+      language,
+      encoding: document.encoding,
+      encodingResolved: resolved,
+    });
+  }
+
+  /**
+   * 把磁盘文件读进指定标签。
+   * 读盘期间标签可能已被关闭（用户手快点了关闭），返回 false 且不改动任何状态。
+   */
+  async function loadDocumentIntoTab(
+    tabId: string,
+    path: string,
+    resetEncodingState = true,
+  ): Promise<boolean> {
+    if (!tabsStore.tabs.some((tab) => tab.id === tabId)) {
+      return false;
+    }
     try {
-      fileStore.setLoading(true);
+      tabsStore.setLoading(tabId, true);
       const document = await openDocument(path);
-      applyLoadedDocument(document, resetEncodingState);
+      if (!tabsStore.tabs.some((tab) => tab.id === tabId)) {
+        return false;
+      }
+      applyLoadedDocument(tabId, document, resetEncodingState);
       return true;
     } catch (error) {
       const { message: errorMessage } = normalizeTauriError(error);
@@ -59,40 +103,15 @@ export function useDocumentSession(options: DocumentSessionOptions) {
       await message(`打开文件失败: ${errorMessage}`, { title: '错误', kind: 'error' });
       return false;
     } finally {
-      fileStore.setLoading(false);
+      if (tabsStore.tabs.some((tab) => tab.id === tabId)) {
+        tabsStore.setLoading(tabId, false);
+      }
     }
   }
 
-  function applyLoadedDocument(document: DocumentOpenResult, resetEncodingState = true) {
-    const language = languageFromPath(document.path);
-    const isNonUtf = !!document.encoding && !document.encoding.toLowerCase().startsWith('utf');
-    // 非 UTF-8 文件加载后标记"编码待确认"(保存时只问一次)，UTF-8 文件直接视为已确认。
-    // 仅当用户主动打开新文件时重置该状态；外部同步重载(resetEncodingState=false)保留已确认状态, 避免反复弹窗。
-    const resolved = resetEncodingState ? !isNonUtf : fileStore.currentFile.encodingResolved;
-    fileStore.setFile(
-      document.content,
-      document.path,
-      document.lastModifiedMs,
-      language,
-      document.encoding,
-      resolved,
-    );
-  }
-
-  async function confirmDiscardUnsavedChanges() {
-    if (!fileStore.currentFile.path && !fileStore.currentFile.content.trim()) {
-      return true;
-    }
-    if (!fileStore.currentFile.isDirty) {
-      return true;
-    }
-
-    return confirm('当前文件有未保存的更改，是否放弃更改？', {
-      title: '未保存的更改',
-      kind: 'warning',
-      okLabel: '放弃更改',
-      cancelLabel: '取消',
-    });
+  /** 兼容旧签名：把文件读进当前活动标签（外部调用方仍可用）。 */
+  async function loadDocumentFromPath(path: string, resetEncodingState = true) {
+    return loadDocumentIntoTab(tabsStore.activeTabId, path, resetEncodingState);
   }
 
   /**
@@ -104,47 +123,75 @@ export function useDocumentSession(options: DocumentSessionOptions) {
     recentFilesStore.add(path, basename(path));
   }
 
+  /**
+   * 打开文件：同路径已有标签则激活（脏标签不从盘刷新，避免覆盖未保存内容），
+   * 否则新建标签并读盘。多标签后不再需要「当前文档脏 → 询问放弃」这一步。
+   */
   async function openDocumentWithPrompt(path: string, recordAsRecent = false) {
-    if (!(await confirmDiscardUnsavedChanges())) {
+    const existing = tabsStore.findTabByPath(path);
+    if (existing) {
+      tabsStore.activate(existing.id);
+      if (existing.isDirty) {
+        return true;
+      }
+    }
+
+    const { id, created } = (() => {
+      // 空白未命名标签直接顶替，避免打开文件后留下一个多余的空标签
+      const reusableId = tabsStore.findReusableBlankTab();
+      if (reusableId) {
+        tabsStore.activate(reusableId);
+        return { id: reusableId, created: false };
+      }
+      return tabsStore.ensurePathTab(path);
+    })();
+    if (!id) {
+      await message(`最多同时打开 ${MAX_OPEN_TABS} 个标签，请先关闭一些标签。`, {
+        title: '标签数量已达上限',
+        kind: 'warning',
+      });
       return false;
     }
 
-    const loaded = await loadDocumentFromPath(path);
-    if (loaded) {
-      clearExternalWarning();
-      options.resetViewMode();
-      if (recordAsRecent) {
-        recordRecentFile(path);
-      }
-    }
-    return loaded;
-  }
-
-  async function handleNewDocument() {
-    if (!(await confirmDiscardUnsavedChanges())) {
-      return;
+    const loaded = await loadDocumentIntoTab(id, path);
+    if (!loaded) {
+      // 新开出来的标签读盘失败：撤掉空标签，避免留下空白占位
+      if (created) tabsStore.removeTab(id);
+      return false;
     }
 
     clearExternalWarning();
-    fileStore.reset();
-    options.resetViewMode();
+    if (recordAsRecent) {
+      recordRecentFile(path);
+    }
+    return true;
+  }
+
+  /** 新建未命名标签（内存态，首次保存时弹另存为）。 */
+  function createUntitledTab(dir: string | null): string {
+    const id = tabsStore.createUntitled(dir);
+    if (!id) {
+      void message(`最多同时打开 ${MAX_OPEN_TABS} 个标签，请先关闭一些标签。`, {
+        title: '标签数量已达上限',
+        kind: 'warning',
+      });
+    }
+    return id;
+  }
+
+  async function handleNewDocument() {
+    clearExternalWarning();
+    createUntitledTab(null);
   }
 
   /**
    * 在指定目录下新建一个「未命名」Markdown 文档（内存态，不立即落盘）。
    * 首次保存（Ctrl+S）时会弹系统「另存为」对话框，defaultPath 默认定位到 targetDir。
-   * @returns 成功新建返回 true（用户取消放弃更改时返回 false）。
+   * @returns 成功新建返回 true（标签数量超限时返回 false）。
    */
   async function createNewMarkdown(targetDir: string | null): Promise<boolean> {
-    if (!(await confirmDiscardUnsavedChanges())) {
-      return false;
-    }
-
     clearExternalWarning();
-    fileStore.reset();
-    fileStore.setSuggestedDir(targetDir || null);
-    options.resetViewMode();
-    return true;
+    return Boolean(createUntitledTab(targetDir || null));
   }
 
   async function handleOpenDocument() {
@@ -162,66 +209,67 @@ export function useDocumentSession(options: DocumentSessionOptions) {
     }
   }
 
-  async function persistDocument(
+  async function persistTab(
+    tab: TabState,
     path: string,
     force: boolean,
     expectedLastModifiedMs?: number | null,
   ) {
     // 非 UTF-8 文件且尚未确认过编码时, 保存前让用户选择回写方式(每个文件只问一次)。
-    let encoding = fileStore.currentFile.encoding;
-    if (
-      !fileStore.currentFile.encodingResolved &&
-      encoding &&
-      !encoding.toLowerCase().startsWith('utf')
-    ) {
+    let encoding = tab.encoding;
+    if (!tab.encodingResolved && encoding && !encoding.toLowerCase().startsWith('utf')) {
       const label = encodingLabel(encoding);
-      const keepOriginal = await confirm(
-        `文件原为 ${label} 编码。保存时如何写入？`,
-        {
-          title: '编码选择',
-          kind: 'warning',
-          okLabel: `按原编码（${label}）保存`,
-          cancelLabel: '转为 UTF-8 保存',
-        },
-      );
+      const keepOriginal = await confirm(`文件原为 ${label} 编码。保存时如何写入？`, {
+        title: '编码选择',
+        kind: 'warning',
+        okLabel: `按原编码（${label}）保存`,
+        cancelLabel: '转为 UTF-8 保存',
+      });
       encoding = keepOriginal ? encoding : 'utf-8';
-      fileStore.currentFile.encoding = encoding;
-      fileStore.currentFile.encodingResolved = true;
+      tabsStore.markEncodingResolved(tab.id, encoding);
     }
 
-    return saveDocument(
-      path,
-      fileStore.currentFile.content,
-      expectedLastModifiedMs,
-      force,
-      encoding,
-    );
+    return saveDocument(path, tab.content, expectedLastModifiedMs, force, encoding);
   }
 
-  async function saveCurrentDocument(force = false): Promise<boolean> {
+  async function saveTab(id: string, force = false): Promise<boolean> {
     // 防重入：菜单加速键与前端 keydown 会并发触发保存，这里合并为一次。
-    if (saveInProgress) {
+    if (saveInProgress.has(id)) {
       return false;
     }
-    saveInProgress = true;
+    saveInProgress.add(id);
     try {
-      return await saveCurrentDocumentInternal(force);
+      return await saveTabInternal(id, force);
     } finally {
-      saveInProgress = false;
+      saveInProgress.delete(id);
     }
   }
 
-  async function saveCurrentDocumentInternal(force = false): Promise<boolean> {
-    const currentFile = fileStore.currentFile;
-    if (!currentFile.path) {
+  async function saveTabInternal(id: string, force: boolean): Promise<boolean> {
+    const tab = tabsStore.tabs.find((item) => item.id === id);
+    if (!tab) return false;
+
+    // 保存前先 flush 活动标签的防抖内容，否则最后 300ms 的输入不落盘
+    if (id === tabsStore.activeTabId) {
+      options.flushTab?.(id);
+    }
+
+    if (!tab.path) {
+      // 未命名标签走另存为：先切到该标签再弹框，保证保存的是用户看到的那个文档
+      if (id !== tabsStore.activeTabId) {
+        tabsStore.activate(id);
+        await nextTick();
+        options.flushTab?.(id);
+      }
       return saveCurrentDocumentAs();
     }
 
+    const path = tab.path;
     try {
-      const result = await persistDocument(currentFile.path, force, currentFile.lastModifiedTime);
-      fileStore.markSaved(result.lastModifiedMs);
+      const result = await persistTab(tab, path, force, tab.lastModifiedTime);
+      tabsStore.markSaved(id, result.lastModifiedMs);
       // 编辑并保存成功的文件记入历史（规则 2：文件列表中打开后编辑保存的文件）
-      recordRecentFile(currentFile.path);
+      recordRecentFile(path);
       return true;
     } catch (error) {
       const appError = normalizeTauriError(error);
@@ -235,7 +283,8 @@ export function useDocumentSession(options: DocumentSessionOptions) {
         if (!confirmed) {
           return false;
         }
-        return saveCurrentDocumentInternal(true);
+        // 直接走内部实现，避免撞上自己的防重入锁
+        return saveTabInternal(id, true);
       }
 
       console.error('Failed to save document:', appError.message);
@@ -244,11 +293,15 @@ export function useDocumentSession(options: DocumentSessionOptions) {
     }
   }
 
+  async function saveCurrentDocument(force = false): Promise<boolean> {
+    return saveTab(tabsStore.activeTabId, force);
+  }
+
   async function saveCurrentDocumentAs(): Promise<boolean> {
-    const currentFile = fileStore.currentFile;
-    const defaultPath = currentFile.path
-      ? dirname(currentFile.path)
-      : fileStore.suggestedDir ?? undefined;
+    const tab = tabsStore.tabs.find((item) => item.id === tabsStore.activeTabId);
+    if (!tab) return false;
+
+    const defaultPath = tab.path ? dirname(tab.path) : (tab.suggestedDir ?? undefined);
     const selected = await save({
       defaultPath,
       filters: [{ name: 'Markdown', extensions: ['md'] }],
@@ -257,10 +310,24 @@ export function useDocumentSession(options: DocumentSessionOptions) {
       return false;
     }
 
+    const current = tabsStore.tabs.find((item) => item.id === tab.id);
+    if (!current) return false;
+
     try {
-      const result = await persistDocument(selected, true, null);
-      fileStore.setFile(fileStore.currentFile.content, result.path, result.lastModifiedMs);
-      fileStore.markSaved(result.lastModifiedMs);
+      const result = await persistTab(current, selected, true, null);
+      const occupant = tabsStore.findTabByPath(result.path);
+      if (occupant && occupant.id !== current.id) {
+        // 另存到另一个已打开标签的路径：内容已落盘，关闭本标签并刷新对方，
+        // 避免出现「两个标签同一路径」或对方显示旧内容
+        tabsStore.removeTab(current.id);
+        tabsStore.activate(occupant.id);
+        await loadDocumentIntoTab(occupant.id, result.path);
+      } else {
+        // 标签 id 保持不变，只更新路径与基准（另存为不算一次「新文档」）
+        tabsStore.resolvePath(current.id, result.path);
+        tabsStore.setBaseline(current.id, current.content);
+        tabsStore.markSaved(current.id, result.lastModifiedMs);
+      }
       clearExternalWarning();
       // 另存为后新路径记入历史
       recordRecentFile(result.path);
@@ -271,6 +338,52 @@ export function useDocumentSession(options: DocumentSessionOptions) {
       await message(`保存失败: ${appError.message}`, { title: '错误', kind: 'error' });
       return false;
     }
+  }
+
+  /** 全部保存：先 flush 活动标签，再按标签顺序串行保存脏标签。 */
+  async function saveAllTabs(): Promise<boolean> {
+    options.flushTab?.(tabsStore.activeTabId);
+    for (const tab of [...tabsStore.tabs]) {
+      if (!tab.isDirty) continue;
+      if (!(await saveTab(tab.id))) return false;
+    }
+    return true;
+  }
+
+  /**
+   * 关闭单个标签：脏标签先确认（保存 / 不保存 / 取消）。
+   * @returns false 表示用户取消或保存失败，标签保持打开。
+   */
+  async function requestCloseTab(id: string): Promise<boolean> {
+    const tab = tabsStore.tabs.find((item) => item.id === id);
+    if (!tab) return true;
+
+    if (tab.isDirty) {
+      // 切到该标签再问，让用户在正确的上下文里判断要不要保存
+      if (tabsStore.activeTabId !== id) {
+        tabsStore.activate(id);
+        await nextTick();
+      }
+      options.flushTab?.(id);
+      const decision = await confirmUnsavedChanges([tabLabel(tab)]);
+      if (decision === 'cancel') return false;
+      if (decision === 'save') {
+        const saved = await saveTab(id);
+        if (!saved) return false;
+      }
+    }
+
+    tabsStore.removeTab(id);
+    return true;
+  }
+
+  /** 关闭全部标签（关闭文件夹语义）：任一标签用户取消则停止后续关闭。 */
+  async function closeAllTabs(): Promise<boolean> {
+    for (const tab of [...tabsStore.tabs]) {
+      if (!tabsStore.tabs.some((item) => item.id === tab.id)) continue;
+      if (!(await requestCloseTab(tab.id))) return false;
+    }
+    return true;
   }
 
   function clearExternalWarning() {
@@ -291,15 +404,23 @@ export function useDocumentSession(options: DocumentSessionOptions) {
   }
 
   async function handleWorkspaceChange(payload: WorkspaceChangedPayload) {
-    const currentPath = fileStore.currentFile.path;
-    if (!currentPath || !payload.paths.includes(currentPath)) {
-      return;
-    }
+    const affected = tabsStore.tabs.filter(
+      (tab) => tab.path && payload.paths.includes(tab.path),
+    );
+    if (affected.length === 0) return;
 
     if (payload.kind === 'remove') {
-      fileStore.reset();
-      options.resetViewMode();
-      showExternalWarning('当前文件已在外部被删除');
+      let hitCount = 0;
+      for (const path of payload.paths) {
+        const hits = tabsStore.dropPath(path);
+        hitCount += hits.length;
+      }
+      if (hitCount > 0) {
+        // 保留缓冲区并提示，不静默清空——用户可能还想把内容另存到别处
+        showExternalWarning(
+          hitCount === 1 ? '当前文件已在外部被删除' : `${hitCount} 个标签的文件已在外部被删除`,
+        );
+      }
       return;
     }
 
@@ -307,14 +428,22 @@ export function useDocumentSession(options: DocumentSessionOptions) {
       return;
     }
 
-    if (fileStore.currentFile.isDirty) {
-      showExternalWarning('检测到外部修改，保存时会再次确认');
-      return;
+    let reloaded = 0;
+    let conflict = false;
+    for (const tab of affected) {
+      if (!tab.path) continue;
+      if (tab.isDirty) {
+        conflict = true;
+        continue;
+      }
+      if (await loadDocumentIntoTab(tab.id, tab.path, false)) {
+        reloaded += 1;
+      }
     }
-
-    const loaded = await loadDocumentFromPath(currentPath, false);
-    if (loaded) {
-      showExternalWarning('已同步外部修改');
+    if (conflict) {
+      showExternalWarning('检测到外部修改，保存时会再次确认');
+    } else if (reloaded > 0) {
+      showExternalWarning(reloaded === 1 ? '已同步外部修改' : `已同步 ${reloaded} 个文件的外部修改`);
     }
   }
 
@@ -351,13 +480,19 @@ export function useDocumentSession(options: DocumentSessionOptions) {
       }
 
       autoSaveIntervalId = setInterval(async () => {
-        if (!fileStore.currentFile.isDirty || !fileStore.currentFile.path) {
-          return;
-        }
+        // 先把活动标签防抖中的内容落库，再扫全量脏标签（串行，避免 mtime 竞争）
+        options.flushTab?.(tabsStore.activeTabId);
+        const targets = tabsStore.tabs.filter((tab) => tab.isDirty && tab.path);
+        if (targets.length === 0) return;
 
-        const saved = await saveCurrentDocument();
-        if (saved) {
-          updateAutoSaveStatus('已自动保存');
+        let savedCount = 0;
+        for (const target of targets) {
+          if (await saveTab(target.id)) savedCount += 1;
+        }
+        if (savedCount > 0) {
+          updateAutoSaveStatus(
+            savedCount === 1 ? '已自动保存' : `已自动保存 ${savedCount} 个文件`,
+          );
         }
       }, intervalSeconds * 1000);
     },
@@ -382,6 +517,10 @@ export function useDocumentSession(options: DocumentSessionOptions) {
     handleOpenDocument,
     saveCurrentDocument,
     saveCurrentDocumentAs,
+    saveTab,
+    saveAllTabs,
+    requestCloseTab,
+    closeAllTabs,
     handleWorkspaceChange,
   };
 }

@@ -511,4 +511,20 @@ describe('tabs store：会话快照', () => {
     // 图片标签没有内容可丢，不需要内容快照
     expect(entry?.snapshot).toBeUndefined();
   });
+
+  it('空白未命名标签可被复用，写过内容的不复用', () => {
+    const tabs = useTabsStore();
+    // 初始就是空白未命名标签
+    expect(tabs.findReusableBlankTab()).toBe(tabs.activeTabId);
+
+    // 用户输入过内容后不再复用
+    tabs.updateContent(tabs.activeTabId, 'draft');
+    tabs.markUserEdit();
+    expect(tabs.findReusableBlankTab()).toBeNull();
+
+    // 已落盘的标签更不复用
+    const parsed = useTabsStore();
+    parsed.replaceDocument(parsed.activeTabId, { content: 'x', path: '/docs/a.md' });
+    expect(parsed.findReusableBlankTab()).toBeNull();
+  });
 });

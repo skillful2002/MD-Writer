@@ -1,3 +1,4 @@
+import type { Ref } from 'vue';
 import { reactive, ref } from 'vue';
 import type { Node as PMNode } from '@tiptap/pm/model';
 import type { EditorView } from '@tiptap/pm/view';
@@ -10,6 +11,12 @@ export type AppEditorExpose = {
   openSearch: (showReplace?: boolean) => void;
   /** 按源码行号定位光标，并把该行滚动到视口约 40% 高度处。 */
   gotoLine?: (line: number) => void;
+  /** 把 300ms 防抖里待写入的内容立刻落库（保存 / 切标签 / 关闭前调用）。 */
+  flushUpdate?: () => void;
+  getScrollTop?: () => number;
+  setScrollTop?: (top: number) => void;
+  /** 按源码行号定位光标（不改变视图模式），用于标签切换后的光标恢复。 */
+  setCursorLine?: (line: number) => void;
   getContent?: () => string;
   getDoc?: () => PMNode | null;
   getSelectionMarkdown?: () => string;
@@ -34,8 +41,15 @@ export type AppEditorUpdatePayload = {
   activeOutlinePos?: number | null;
 };
 
-export function useAppEditorState() {
-  const editorRef = ref<AppEditorExpose | null>(null);
+/**
+ * 编辑器展示态（状态栏 / 大纲面板）。
+ *
+ * 多标签后编辑器是「每个标签一个实例」，这里不再自己持有活动实例引用，
+ * 而是接收外部传入的 `activeEditorRef`（活动标签对应的实例），
+ * `stats/outlineItems` 仍是全局展示态，由 App 在切换标签时按标签缓存投影过来。
+ */
+export function useAppEditorState(externalEditorRef?: Ref<AppEditorExpose | null>) {
+  const editorRef = externalEditorRef ?? ref<AppEditorExpose | null>(null);
   const stats = reactive({
     wordCount: 0,
     cursor: { line: 1, col: 1 },

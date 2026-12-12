@@ -94,8 +94,8 @@ describe('useAppWindowSession', () => {
     const { useAppWindowSession } = await import('../useAppWindowSession');
     const session = useAppWindowSession({
       openDocument,
-      saveDocument: vi.fn(),
-      isDirty: () => false,
+      getDirtyTabs: () => [],
+      saveAllDocuments: vi.fn(),
       windowTitle: ref('Demo'),
     });
 
@@ -120,8 +120,8 @@ describe('useAppWindowSession', () => {
     const { useAppWindowSession } = await import('../useAppWindowSession');
     const session = useAppWindowSession({
       openDocument,
-      saveDocument: vi.fn(),
-      isDirty: () => false,
+      getDirtyTabs: () => [],
+      saveAllDocuments: vi.fn(),
       windowTitle: ref('Demo'),
     });
 
@@ -131,7 +131,7 @@ describe('useAppWindowSession', () => {
   });
 
   it('saves and closes after a close request confirms save', async () => {
-    const saveDocument = vi.fn().mockResolvedValue(true);
+    const saveAllDocuments = vi.fn().mockResolvedValue(true);
     consumeStartupOpenRequestMock.mockResolvedValue(null);
     consumeWindowOpenRequestMock.mockResolvedValue(null);
     messageMock.mockResolvedValueOnce('保存');
@@ -139,21 +139,21 @@ describe('useAppWindowSession', () => {
     const { useAppWindowSession } = await import('../useAppWindowSession');
     const session = useAppWindowSession({
       openDocument: vi.fn(),
-      saveDocument,
-      isDirty: () => true,
+      getDirtyTabs: () => [{ id: 'tab-1', name: 'demo.md' }],
+      saveAllDocuments,
       windowTitle: ref('Dirty'),
     });
 
     await session.setup();
     await listeners.get(APP_EVENT_NAMES.windowCloseRequested)?.(null);
 
-    expect(saveDocument).toHaveBeenCalled();
+    expect(saveAllDocuments).toHaveBeenCalled();
     expect(saveAllWindowStateMock).toHaveBeenCalled();
     expect(destroyCurrentWindowMock).toHaveBeenCalled();
   });
 
   it('discards and closes after close request chooses not to save', async () => {
-    const saveDocument = vi.fn();
+    const saveAllDocuments = vi.fn();
     consumeStartupOpenRequestMock.mockResolvedValue(null);
     consumeWindowOpenRequestMock.mockResolvedValue(null);
     messageMock.mockResolvedValueOnce('不保存');
@@ -161,15 +161,15 @@ describe('useAppWindowSession', () => {
     const { useAppWindowSession } = await import('../useAppWindowSession');
     const session = useAppWindowSession({
       openDocument: vi.fn(),
-      saveDocument,
-      isDirty: () => true,
+      getDirtyTabs: () => [{ id: 'tab-1', name: 'demo.md' }],
+      saveAllDocuments,
       windowTitle: ref('Dirty'),
     });
 
     await session.setup();
     await listeners.get(APP_EVENT_NAMES.windowCloseRequested)?.(null);
 
-    expect(saveDocument).not.toHaveBeenCalled();
+    expect(saveAllDocuments).not.toHaveBeenCalled();
     expect(saveAllWindowStateMock).toHaveBeenCalled();
     expect(destroyCurrentWindowMock).toHaveBeenCalled();
   });

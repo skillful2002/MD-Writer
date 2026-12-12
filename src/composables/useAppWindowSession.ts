@@ -1,6 +1,5 @@
 import type { Ref } from 'vue';
 import { onUnmounted, watch } from 'vue';
-import { message } from '../services/tauri/dialog';
 import type { AppOpenPathsPayload } from '../services/tauri/events';
 import { listenAppOpenPaths, listenWindowCloseRequested } from '../services/tauri/events';
 import { listenCurrentWebviewDragDrop } from '../services/tauri/webview';
@@ -16,39 +15,19 @@ import {
   setCurrentWindowTitle,
 } from '../services/tauri/window';
 import { saveAllWindowState } from '../services/tauri/window-state';
+import { confirmUnsavedChanges } from './unsavedChanges';
+
+export { confirmUnsavedChanges };
 
 interface AppWindowSessionOptions {
   openDocument: (path: string) => void | Promise<void>;
-  saveDocument: () => Promise<boolean>;
-  isDirty: () => boolean;
+  /** 未保存的标签（文件名用于确认框）。 */
+  getDirtyTabs: () => { id: string; name: string }[];
+  /** 保存全部脏标签，任一失败即中止关闭窗口。 */
+  saveAllDocuments: () => Promise<boolean>;
   windowTitle: Ref<string>;
 }
 
-const SAVE_LABEL = '保存';
-const DISCARD_LABEL = '不保存';
-const CANCEL_LABEL = '取消';
-
-export async function confirmUnsavedChanges(): Promise<'save' | 'discard' | 'cancel'> {
-  // 单个三按钮对话框（保存 / 不保存 / 取消），避免两段式确认弹出两个对话框。
-  // 注意：tauri-plugin-dialog 对自定义按钮返回的是「被点按钮的标签文本」
-  // （desktop.rs 将 rfd 结果映射为 Custom(label)），因此按标签比较；
-  // 同时保留 'yes'/'no' 等 key 形式作为防御。
-  const result = await message(
-    '文件未保存，是否保存后再继续？\n\n选择"保存"保存文件，选择"不保存"放弃更改，选择"取消"返回编辑。',
-    {
-      title: '未保存的更改',
-      kind: 'warning',
-      buttons: { yes: SAVE_LABEL, no: DISCARD_LABEL, cancel: CANCEL_LABEL },
-    },
-  );
-  if (result === SAVE_LABEL || result === 'yes' || result === 'Yes') {
-    return 'save';
-  }
-  if (result === DISCARD_LABEL || result === 'no' || result === 'No') {
-    return 'discard';
-  }
-  return 'cancel';
-}
 
 export function useAppWindowSession(options: AppWindowSessionOptions) {
   let unlistenAppOpenPaths: (() => void) | null = null;
@@ -64,11 +43,11 @@ export function useAppWindowSession(options: AppWindowSessionOptions) {
   let closeInProgress = false;
 
   async function handleOpenPayload(payload: AppOpenPathsPayload | null | undefined) {
-    const firstPath = payload?.paths[0];
-    if (!firstPath) {
-      return;
+    const paths = payload?.paths ?? [];
+    // 一次拖入 / 启动参数带多个文件：每个都开成标签
+    for (const path of paths) {
+      await options.openDocument(path);
     }
-    await options.openDocument(firstPath);
   }
 
   async function handleCloseRequest() {
@@ -77,13 +56,14 @@ export function useAppWindowSession(options: AppWindowSessionOptions) {
     }
     closeInProgress = true;
     try {
-      if (options.isDirty()) {
-        const result = await confirmUnsavedChanges();
+      const dirtyTabs = options.getDirtyTabs();
+      if (dirtyTabs.length > 0) {
+        const result = await confirmUnsavedChanges(dirtyTabs.map((tab) => tab.name));
         if (result === 'cancel') {
           return;
         }
         if (result === 'save') {
-          const saved = await options.saveDocument();
+          const saved = await options.saveAllDocuments();
           if (!saved) {
             return;
           }
@@ -116,11 +96,14 @@ export function useAppWindowSession(options: AppWindowSessionOptions) {
       if (event.payload.type !== 'drop') {
         return;
       }
-      const documentPath = event.payload.paths.find(
-        (path) => /\.(md|markdown|txt)$/i.test(path) || CODE_FILE_DROP_PATTERN.test(path) || isCodeFilePath(path),
+      const documentPaths = event.payload.paths.filter(
+        (path) =>
+          /\.(md|markdown|txt)$/i.test(path) ||
+          CODE_FILE_DROP_PATTERN.test(path) ||
+          isCodeFilePath(path),
       );
-      if (documentPath) {
-        await options.openDocument(documentPath);
+      for (const path of documentPaths) {
+        await options.openDocument(path);
       }
     });
   }

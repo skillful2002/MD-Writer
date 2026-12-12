@@ -12,7 +12,7 @@ import {
   watchWorkspace,
   type WorkspaceEntry,
 } from '../services/tauri/workspace';
-import { useFileStore } from '../stores/file';
+import { useTabsStore } from '../stores/tabs';
 import { wikilinkResolver } from '../services/wikilink-resolver';
 
 export interface TreeNode {
@@ -29,7 +29,8 @@ export interface TreeNode {
 
 interface WorkspaceSessionOptions {
   openDocument: (path: string) => void | Promise<void>;
-  onCurrentDocumentDeleted: () => void;
+  /** 应用内删除文件后的额外通知（多标签后由 tabs.dropPath 统一处理，可选）。 */
+  onCurrentDocumentDeleted?: () => void;
   onWorkspaceChanged?: (payload: WorkspaceChangedPayload) => void | Promise<void>;
 }
 
@@ -99,7 +100,7 @@ async function refreshExpandedNodes(nodes: TreeNode[]) {
 }
 
 export function useWorkspaceSession(options: WorkspaceSessionOptions) {
-  const fileStore = useFileStore();
+  const tabsStore = useTabsStore();
 
   const rootFolder = ref<string | null>(null);
   const treeNodes = ref<TreeNode[]>([]);
@@ -197,8 +198,11 @@ export function useWorkspaceSession(options: WorkspaceSessionOptions) {
     try {
       const renamed = await renameWorkspaceEntry(path, newName);
       await refreshTree();
-      if (fileStore.currentFile.path === path) {
-        fileStore.currentFile.path = renamed.path;
+      // 所有指向旧路径的标签一起改（重命名目录时可能命中多个）
+      for (const tab of [...tabsStore.tabs]) {
+        if (tab.path === path) {
+          tabsStore.resolvePath(tab.id, renamed.path);
+        }
       }
     } catch (error) {
       await message(`重命名失败: ${String(error)}`, { title: '错误', kind: 'error' });
@@ -209,9 +213,16 @@ export function useWorkspaceSession(options: WorkspaceSessionOptions) {
     try {
       await trashWorkspaceEntry(path);
       await refreshTree();
-      if (fileStore.currentFile.path === path) {
-        fileStore.reset();
-        options.onCurrentDocumentDeleted();
+      // 保留缓冲区，只打「文件已删除」标记：用户可能还想把内容另存到别处
+      const hitIds = tabsStore.dropPath(path);
+      if (hitIds.length > 0) {
+        options.onCurrentDocumentDeleted?.();
+        await message(
+          hitIds.length === 1
+            ? '文件已被删除，编辑器里保留了未保存的内容。'
+            : `${hitIds.length} 个标签的文件已被删除，编辑器里保留了未保存的内容。`,
+          { title: '文件已删除', kind: 'info' },
+        );
       }
     } catch (error) {
       await message(`删除失败: ${String(error)}`, { title: '错误', kind: 'error' });

@@ -1,34 +1,39 @@
-import { ref } from 'vue';
-import { useFileStore } from '../stores/file';
+import { computed, ref } from 'vue';
+import { useTabsStore } from '../stores/tabs';
 import { toAssetUrl } from '../services/tauri/asset';
-import { confirm } from '../services/tauri/dialog';
 import { authorizeImageAsset } from '../services/tauri/document';
 
+/**
+ * 图片预览的视图状态（下沉到标签）。
+ *
+ * 多标签改造后，「是否在看图」不再是全局状态：每个标签各自记录 viewMode 与
+ * asset URL，切换标签时图表不会串。打开图片不再是「占用当前文档视图」，
+ * 文档内容原样保留在同一个标签里，切回 editor 即可继续编辑。
+ *
+ * 独立的图片标签（每次看图新建一个标签）属于后续阶段，见
+ * docs/MULTI_TAB_DEV_PLAN.md 4.6。
+ */
 export function useImagePreview() {
-  const fileStore = useFileStore();
+  const tabsStore = useTabsStore();
 
-  const activeViewMode = ref<'editor' | 'image'>('editor');
-  const imagePreviewUrl = ref<string | null>(null);
+  const activeViewMode = computed(() => tabsStore.activeTab.view.viewMode);
+  const imagePreviewUrl = computed(() => tabsStore.activeTab.view.imagePreviewUrl);
   const isFullscreenPreview = ref(false);
 
   async function handleOpenImage(path?: string) {
-    if (path) {
-      if (fileStore.currentFile.isDirty) {
-        const confirmed = await confirm('当前文件有未保存的更改，是否放弃更改？', {
-          title: '未保存的更改',
-          kind: 'warning',
-          okLabel: '放弃更改',
-          cancelLabel: '取消',
-        });
-        if (!confirmed) return;
-      }
-      activeViewMode.value = 'image';
-      const authorized = await authorizeImageAsset(path);
-      imagePreviewUrl.value = toAssetUrl(authorized.path);
+    if (!path) {
       isFullscreenPreview.value = false;
-    } else {
-      isFullscreenPreview.value = false;
+      return;
     }
+    // 先授权（Tauri asset 协议只放行授权过的路径），拿到规范路径再拼 URL
+    const authorized = await authorizeImageAsset(path);
+    const url = toAssetUrl(authorized.path);
+    tabsStore.setView(tabsStore.activeTabId, {
+      viewMode: 'image',
+      imagePath: path,
+      imagePreviewUrl: url,
+    });
+    isFullscreenPreview.value = false;
   }
 
   function closeFullscreenPreview() {
@@ -36,8 +41,11 @@ export function useImagePreview() {
   }
 
   function resetToEditor() {
-    activeViewMode.value = 'editor';
-    imagePreviewUrl.value = null;
+    tabsStore.setView(tabsStore.activeTabId, {
+      viewMode: 'editor',
+      imagePath: null,
+      imagePreviewUrl: null,
+    });
   }
 
   return {

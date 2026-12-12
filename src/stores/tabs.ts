@@ -238,6 +238,19 @@ export const useTabsStore = defineStore('tabs', {
       return this.tabs.find((tab) => tab.path === path);
     },
 
+    /**
+     * 找可复用的「空白未命名」标签。
+     * 打开文件时优先顶替它，避免每次都留下一个空标签（启动 / 全部关闭后很常见）；
+     * 用户已经输入过内容的未命名标签不参与复用，防止误覆盖。
+     */
+    findReusableBlankTab(): string | null {
+      const isBlank = (tab: TabState) =>
+        tab.path === null && !tab.hasUserEdit && !tab.isDirty && tab.content.trim() === '';
+      if (isBlank(this.activeTab)) return this.activeTabId;
+      const found = this.tabs.find(isBlank);
+      return found?.id ?? null;
+    },
+
     activate(id: string): void {
       if (this.tabs.some((tab) => tab.id === id)) {
         this.activeTabId = id;

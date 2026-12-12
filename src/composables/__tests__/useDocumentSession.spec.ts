@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { createPinia, setActivePinia } from 'pinia';
 
 const openMock = vi.fn();
 const saveMock = vi.fn();
@@ -6,35 +7,6 @@ const confirmMock = vi.fn();
 const messageMock = vi.fn();
 const openDocumentMock = vi.fn();
 const saveDocumentMock = vi.fn();
-
-const fileStoreState = {
-  currentFile: {
-    path: null as string | null,
-    content: '',
-    isDirty: false,
-    lastModifiedTime: null as number | null,
-    language: null as string | null,
-    encoding: 'utf-8',
-    encodingResolved: true,
-  },
-  setLoading: vi.fn(),
-  setFile: vi.fn((content: string, path: string | null, lastModifiedTime: number | null) => {
-    fileStoreState.currentFile = {
-      path,
-      content,
-      isDirty: false,
-      lastModifiedTime,
-      language: null,
-      encoding: 'utf-8',
-      encodingResolved: true,
-    };
-  }),
-  markSaved: vi.fn((lastModifiedTime: number | null) => {
-    fileStoreState.currentFile.isDirty = false;
-    fileStoreState.currentFile.lastModifiedTime = lastModifiedTime;
-  }),
-  reset: vi.fn(),
-};
 
 const recentFilesStoreState = {
   add: vi.fn(),
@@ -59,10 +31,6 @@ vi.mock('../../services/tauri/document', () => ({
   saveDocument: saveDocumentMock,
 }));
 
-vi.mock('../../stores/file', () => ({
-  useFileStore: () => fileStoreState,
-}));
-
 vi.mock('../../stores/recentFiles', () => ({
   useRecentFilesStore: () => recentFilesStoreState,
 }));
@@ -81,29 +49,27 @@ vi.mock('vue', async () => {
 
 describe('useDocumentSession', () => {
   beforeEach(() => {
+    setActivePinia(createPinia());
     openMock.mockReset();
     saveMock.mockReset();
     confirmMock.mockReset();
     messageMock.mockReset();
     openDocumentMock.mockReset();
     saveDocumentMock.mockReset();
-    fileStoreState.currentFile = {
-      path: null,
-      content: '',
-      isDirty: false,
-      lastModifiedTime: null,
-      language: null,
-      encoding: 'utf-8',
-      encodingResolved: true,
-    };
-    fileStoreState.setLoading.mockReset();
-    fileStoreState.setFile.mockClear();
-    fileStoreState.markSaved.mockClear();
-    fileStoreState.reset.mockClear();
     recentFilesStoreState.add.mockClear();
   });
 
-  it('loads document content and mtime together', async () => {
+  async function loadSession() {
+    const { useDocumentSession } = await import('../useDocumentSession');
+    return useDocumentSession();
+  }
+
+  async function store() {
+    const { useTabsStore } = await import('../../stores/tabs');
+    return useTabsStore();
+  }
+
+  it('loads document content, path and mtime into the active tab', async () => {
     openDocumentMock.mockResolvedValue({
       path: '/tmp/demo.md',
       content: '# title',
@@ -111,27 +77,20 @@ describe('useDocumentSession', () => {
       encoding: 'utf-8',
     });
 
-    const { useDocumentSession } = await import('../useDocumentSession');
-    const session = useDocumentSession({
-      resetViewMode: vi.fn(),
-    });
+    const session = await loadSession();
+    const tabs = await store();
 
     await expect(session.loadDocumentFromPath('/tmp/demo.md')).resolves.toBe(true);
-    expect(fileStoreState.setLoading).toHaveBeenNthCalledWith(1, true);
-    expect(fileStoreState.setLoading).toHaveBeenLastCalledWith(false);
-    expect(fileStoreState.setFile).toHaveBeenCalledWith('# title', '/tmp/demo.md', 123, null, 'utf-8', true);
+
+    expect(tabs.activeTab.content).toBe('# title');
+    expect(tabs.activeTab.path).toBe('/tmp/demo.md');
+    expect(tabs.activeTab.lastModifiedTime).toBe(123);
+    expect(tabs.activeTab.encoding).toBe('utf-8');
+    expect(tabs.activeTab.encodingResolved).toBe(true);
+    expect(tabs.activeTab.loading).toBe(false);
   });
 
   it('retries save with force after a document conflict is confirmed', async () => {
-    fileStoreState.currentFile = {
-      path: '/tmp/demo.md',
-      content: 'draft',
-      isDirty: true,
-      lastModifiedTime: 1000,
-      language: null,
-      encoding: 'utf-8',
-      encodingResolved: true,
-    };
     saveDocumentMock
       .mockRejectedValueOnce({ code: 'document_conflict', message: 'conflict' })
       .mockResolvedValueOnce({
@@ -141,27 +100,37 @@ describe('useDocumentSession', () => {
       });
     confirmMock.mockResolvedValueOnce(true);
 
-    const { useDocumentSession } = await import('../useDocumentSession');
-    const session = useDocumentSession({
-      resetViewMode: vi.fn(),
+    const session = await loadSession();
+    const tabs = await store();
+    tabs.replaceDocument(tabs.activeTabId, {
+      content: 'draft',
+      path: '/tmp/demo.md',
+      lastModifiedTime: 1000,
     });
 
     await expect(session.saveCurrentDocument()).resolves.toBe(true);
-    expect(saveDocumentMock).toHaveBeenNthCalledWith(1, '/tmp/demo.md', 'draft', 1000, false, 'utf-8');
-    expect(saveDocumentMock).toHaveBeenNthCalledWith(2, '/tmp/demo.md', 'draft', 1000, true, 'utf-8');
-    expect(fileStoreState.markSaved).toHaveBeenCalledWith(1500);
+
+    expect(saveDocumentMock).toHaveBeenNthCalledWith(
+      1,
+      '/tmp/demo.md',
+      'draft',
+      1000,
+      false,
+      'utf-8',
+    );
+    expect(saveDocumentMock).toHaveBeenNthCalledWith(
+      2,
+      '/tmp/demo.md',
+      'draft',
+      1000,
+      true,
+      'utf-8',
+    );
+    expect(tabs.activeTab.lastModifiedTime).toBe(1500);
+    expect(tabs.activeTab.isDirty).toBe(false);
   });
 
-  it('saves a new document through save as', async () => {
-    fileStoreState.currentFile = {
-      path: null,
-      content: 'draft',
-      isDirty: true,
-      lastModifiedTime: null,
-      language: null,
-      encoding: 'utf-8',
-      encodingResolved: true,
-    };
+  it('saves an untitled tab through save as and keeps the tab id', async () => {
     saveMock.mockResolvedValue('/tmp/demo.md');
     saveDocumentMock.mockResolvedValue({
       path: '/tmp/demo.md',
@@ -169,70 +138,133 @@ describe('useDocumentSession', () => {
       encoding: 'utf-8',
     });
 
-    const { useDocumentSession } = await import('../useDocumentSession');
-    const session = useDocumentSession({
-      resetViewMode: vi.fn(),
-    });
+    const session = await loadSession();
+    const tabs = await store();
+    const tabId = tabs.activeTabId;
+    tabs.updateContent(tabId, 'draft');
 
     await expect(session.saveCurrentDocument()).resolves.toBe(true);
+
     expect(saveDocumentMock).toHaveBeenCalledWith('/tmp/demo.md', 'draft', null, true, 'utf-8');
-    expect(fileStoreState.setFile).toHaveBeenCalledWith('draft', '/tmp/demo.md', 2000);
-    expect(fileStoreState.markSaved).toHaveBeenCalledWith(2000);
+    expect(tabs.tabs).toHaveLength(1);
+    expect(tabs.activeTabId).toBe(tabId);
+    expect(tabs.activeTab.path).toBe('/tmp/demo.md');
+    expect(tabs.activeTab.lastModifiedTime).toBe(2000);
   });
 
-  it('reloads a clean current document after external workspace changes', async () => {
+  it('opens a second file into a new tab instead of replacing the current one', async () => {
+    openDocumentMock.mockImplementation(async (path: string) => ({
+      path,
+      content: `content of ${path}`,
+      lastModifiedMs: 100,
+      encoding: 'utf-8',
+    }));
+
+    const session = await loadSession();
+    const tabs = await store();
+
+    await session.openDocumentWithPrompt('/tmp/a.md');
+    const firstId = tabs.activeTabId;
+    await session.openDocumentWithPrompt('/tmp/b.md');
+
+    expect(tabs.tabs).toHaveLength(2);
+    expect(tabs.activeTabId).not.toBe(firstId);
+    expect(tabs.activeTab.path).toBe('/tmp/b.md');
+  });
+
+  it('activates the existing tab when the same path is opened twice', async () => {
+    openDocumentMock.mockImplementation(async (path: string) => ({
+      path,
+      content: 'same',
+      lastModifiedMs: 100,
+      encoding: 'utf-8',
+    }));
+
+    const session = await loadSession();
+    const tabs = await store();
+
+    await session.openDocumentWithPrompt('/tmp/a.md');
+    await session.openDocumentWithPrompt('/tmp/b.md');
+    const firstId = tabs.tabs[0].id;
+    await session.openDocumentWithPrompt('/tmp/a.md');
+
+    expect(tabs.tabs).toHaveLength(2);
+    expect(tabs.activeTabId).toBe(firstId);
+  });
+
+  it('keeps a dirty tab untouched when the same path is opened again', async () => {
+    openDocumentMock.mockImplementation(async (path: string) => ({
+      path,
+      content: 'from disk',
+      lastModifiedMs: 100,
+      encoding: 'utf-8',
+    }));
+
+    const session = await loadSession();
+    const tabs = await store();
+
+    await session.openDocumentWithPrompt('/tmp/a.md');
+    tabs.updateContent(tabs.activeTabId, 'unsaved edit');
+    tabs.markUserEdit();
+    openDocumentMock.mockClear();
+
+    await session.openDocumentWithPrompt('/tmp/a.md');
+
+    expect(openDocumentMock).not.toHaveBeenCalled();
+    expect(tabs.activeTab.content).toBe('unsaved edit');
+    expect(tabs.activeTab.isDirty).toBe(true);
+  });
+
+  it('reloads clean tabs after external workspace changes', async () => {
     vi.useFakeTimers();
-    fileStoreState.currentFile = {
-      path: '/tmp/demo.md',
-      content: 'old',
-      isDirty: false,
-      lastModifiedTime: 1000,
-      language: null,
-      encoding: 'utf-8',
-      encodingResolved: true,
-    };
-    openDocumentMock.mockResolvedValue({
-      path: '/tmp/demo.md',
-      content: 'updated',
-      lastModifiedMs: 1500,
-      encoding: 'utf-8',
-    });
+    openDocumentMock
+      .mockResolvedValueOnce({
+        path: '/tmp/demo.md',
+        content: 'old',
+        lastModifiedMs: 1000,
+        encoding: 'utf-8',
+      })
+      .mockResolvedValueOnce({
+        path: '/tmp/demo.md',
+        content: 'updated',
+        lastModifiedMs: 1500,
+        encoding: 'utf-8',
+      });
 
-    const { useDocumentSession } = await import('../useDocumentSession');
-    const session = useDocumentSession({
-      resetViewMode: vi.fn(),
-    });
+    const session = await loadSession();
+    const tabs = await store();
 
+    await session.openDocumentWithPrompt('/tmp/demo.md');
     await session.handleWorkspaceChange({
       rootPath: '/tmp',
       kind: 'modify',
       paths: ['/tmp/demo.md'],
     });
 
-    expect(openDocumentMock).toHaveBeenCalledWith('/tmp/demo.md');
-    expect(fileStoreState.setFile).toHaveBeenCalledWith('updated', '/tmp/demo.md', 1500, null, 'utf-8', true);
+    expect(tabs.activeTab.content).toBe('updated');
+    expect(tabs.activeTab.lastModifiedTime).toBe(1500);
     expect(session.externalFileWarning.value).toBe('已同步外部修改');
 
     vi.clearAllTimers();
     vi.useRealTimers();
   });
 
-  it('does not reload dirty documents after external workspace changes', async () => {
+  it('does not reload dirty tabs after external workspace changes', async () => {
     vi.useFakeTimers();
-    fileStoreState.currentFile = {
+    openDocumentMock.mockResolvedValue({
       path: '/tmp/demo.md',
-      content: 'draft',
-      isDirty: true,
-      lastModifiedTime: 1000,
-      language: null,
+      content: 'old',
+      lastModifiedMs: 1000,
       encoding: 'utf-8',
-      encodingResolved: true,
-    };
-
-    const { useDocumentSession } = await import('../useDocumentSession');
-    const session = useDocumentSession({
-      resetViewMode: vi.fn(),
     });
+
+    const session = await loadSession();
+    const tabs = await store();
+
+    await session.openDocumentWithPrompt('/tmp/demo.md');
+    tabs.updateContent(tabs.activeTabId, 'draft');
+    tabs.markUserEdit();
+    openDocumentMock.mockClear();
 
     await session.handleWorkspaceChange({
       rootPath: '/tmp',
@@ -241,41 +273,73 @@ describe('useDocumentSession', () => {
     });
 
     expect(openDocumentMock).not.toHaveBeenCalled();
+    expect(tabs.activeTab.content).toBe('draft');
     expect(session.externalFileWarning.value).toBe('检测到外部修改，保存时会再次确认');
 
     vi.clearAllTimers();
     vi.useRealTimers();
   });
 
-  it('resets the current document when workspace reports it was deleted', async () => {
+  it('keeps the buffer but flags the tab when the file is deleted externally', async () => {
     vi.useFakeTimers();
-    const resetViewMode = vi.fn();
-    fileStoreState.currentFile = {
+    openDocumentMock.mockResolvedValue({
       path: '/tmp/demo.md',
       content: 'draft',
-      isDirty: false,
-      lastModifiedTime: 1000,
-      language: null,
+      lastModifiedMs: 1000,
       encoding: 'utf-8',
-      encodingResolved: true,
-    };
-
-    const { useDocumentSession } = await import('../useDocumentSession');
-    const session = useDocumentSession({
-      resetViewMode,
     });
 
+    const session = await loadSession();
+    const tabs = await store();
+
+    await session.openDocumentWithPrompt('/tmp/demo.md');
     await session.handleWorkspaceChange({
       rootPath: '/tmp',
       kind: 'remove',
       paths: ['/tmp/demo.md'],
     });
 
-    expect(fileStoreState.reset).toHaveBeenCalledTimes(1);
-    expect(resetViewMode).toHaveBeenCalledTimes(1);
+    expect(tabs.tabs).toHaveLength(1);
+    expect(tabs.activeTab.content).toBe('draft');
+    expect(tabs.activeTab.fileDeleted).toBe(true);
     expect(session.externalFileWarning.value).toBe('当前文件已在外部被删除');
 
     vi.clearAllTimers();
     vi.useRealTimers();
+  });
+
+  it('keeps a dirty tab open when the close confirmation is cancelled', async () => {
+    const session = await loadSession();
+    const tabs = await store();
+    tabs.updateContent(tabs.activeTabId, 'draft');
+    tabs.markUserEdit();
+    messageMock.mockResolvedValue('取消');
+
+    await expect(session.requestCloseTab(tabs.activeTabId)).resolves.toBe(false);
+
+    expect(tabs.tabs).toHaveLength(1);
+    expect(tabs.activeTab.content).toBe('draft');
+  });
+
+  it('closes all tabs and leaves a blank untitled tab', async () => {
+    openDocumentMock.mockImplementation(async (path: string) => ({
+      path,
+      content: 'x',
+      lastModifiedMs: 100,
+      encoding: 'utf-8',
+    }));
+
+    const session = await loadSession();
+    const tabs = await store();
+
+    await session.openDocumentWithPrompt('/tmp/a.md');
+    await session.openDocumentWithPrompt('/tmp/b.md');
+    expect(tabs.tabs).toHaveLength(2);
+
+    await expect(session.closeAllTabs()).resolves.toBe(true);
+
+    expect(tabs.tabs).toHaveLength(1);
+    expect(tabs.activeTab.path).toBeNull();
+    expect(tabs.activeTab.content).toBe('');
   });
 });
