@@ -415,6 +415,9 @@ function createEditor(content: string) {
   const baseline = codeLanguage ? e.state.doc.textContent : serializeMarkdown(e.state.doc);
 
   fileStore.setContent(baseline);
+  // 把序列化结果同步为脏判定基准：磁盘原文可能因换行/列表标记等归一化差异与
+  // 编辑器输出不同，只比 baseline 才不会一打开就误判为脏。
+  fileStore.setBaseline(baseline);
 
   // 初始内容作为编辑器初始 doc 传入（而非建好后再 setContent），不会派发 onUpdate，
   // 因此大纲/字数不会走 debouncedUpdate 回发。这里主动同步一次，否则打开文档后
