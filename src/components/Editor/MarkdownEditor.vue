@@ -132,7 +132,12 @@ import { useEditorAppearance } from './tiptap/useEditorAppearance';
 import { useEditorSearch } from './tiptap/useEditorSearch';
 import { applySpellcheck, resolveSpellcheckAttribute } from './tiptap/editor-spellcheck';
 import { handleEditorLinkClick } from './tiptap/editor-link-click';
-import { handleHistoryShortcut, replaceDocumentWithoutHistory } from './tiptap/editor-document';import {
+import {
+  handleHistoryShortcut,
+  replaceDocumentAndResetHistory,
+  replaceDocumentWithoutHistory,
+} from './tiptap/editor-document';
+import {
   collapseAllHeadings as collapseAllHeadingsTx,
   expandAllHeadings as expandAllHeadingsTx,
   expandHeadingForPos,
@@ -470,7 +475,7 @@ function serializedContent(ed: TiptapEditor, isCode: boolean): string {
   return isCode ? ed.state.doc.textContent : serializeMarkdown(ed.state.doc);
 }
 
-function applyExternalContent(content: string) {
+function applyExternalContent(content: string, resetHistory = false) {
   const ed = editor.value;
   const tab = findTab();
   if (!ed || !tab) return;
@@ -492,7 +497,13 @@ function applyExternalContent(content: string) {
       }
     : parseMarkdown(ed.schema, content).toJSON();
 
-  replaceDocumentWithoutHistory(ed, document);
+  if (resetHistory) {
+    // 历史版本「覆盖恢复」：内容换成快照内容，且撤销栈必须归零，
+    // 否则用户按一次 Cmd/Ctrl+Z 就退回恢复前的版本。
+    replaceDocumentAndResetHistory(ed, document);
+  } else {
+    replaceDocumentWithoutHistory(ed, document);
+  }
 
   const baseline = serializedContent(ed, !!tab.language);
   lastSyncedContent = baseline;
@@ -503,6 +514,20 @@ function applyExternalContent(content: string) {
   emit('update', { wordCount: getEditorWordCount(ed), outline: extractEditorOutline(ed) });
   scheduleActiveOutlineUpdate();
 }
+
+// 覆盖恢复：内容由 replaceDocument 写入、撤销栈由这里重建。
+// 两个 watcher 放在同一个 tick 里时按创建顺序执行（内容在前、令牌在后），
+// 结果是「内容已是快照内容 + 状态树刚重建」，不会出现内容与撤销栈错位。
+watch(
+  () => findTab()?.historyResetToken,
+  (token, previous) => {
+    if (!token || token === previous) return;
+    const tab = findTab();
+    if (!tab || tab.view.isSourceMode) return;
+    applyExternalContent(tab.content, true);
+  },
+  { flush: 'post' },
+);
 
 watch(
   () => findTab()?.content,

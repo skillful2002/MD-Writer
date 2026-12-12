@@ -16,6 +16,77 @@ pub struct DocumentSaveResult {
     pub last_modified_ms: u64,
     /// 回写时实际使用的编码名称, 便于前端核对。
     pub encoding: String,
+    /// 保存前快照失败时的告警文本：保存本身仍然成功，前端只用状态栏提示。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snapshot_warning: Option<String>,
+}
+
+// ---------------------------------------------------------------------------
+// 文档历史（保存前快照）
+// ---------------------------------------------------------------------------
+
+/// 前端传入的历史设置；缺省时用内置默认（开启 / 30 份 / 7 天）。
+///
+/// 由前端传参而不是 Rust 自己去读 `settings.json`：保存是高频路径，
+/// 每次多一次配置文件读取不划算，而前端本来就有最新的设置对象。
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct HistoryOptions {
+    pub enabled: bool,
+    pub max_count: u32,
+    pub max_days: u32,
+}
+
+impl Default for HistoryOptions {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            max_count: 30,
+            max_days: 7,
+        }
+    }
+}
+
+/// 历史条目：只有元信息，不含正文，也不含校验结果（校验在预览 / 恢复时才做）。
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DocumentHistoryEntryDto {
+    /// 快照文件名，同时作为后续 read / restore / delete 的 `id`。
+    pub id: String,
+    pub created_at_ms: u64,
+    pub size: u64,
+    /// 校验文件里的摘要（hex）。只读文件内容，不重算。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
+    /// 校验文件缺失或格式非法：UI 提示「缺少校验信息」。
+    pub digest_missing: bool,
+}
+
+/// 预览结果：已通过校验的历史文本。
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DocumentHistoryReadDto {
+    pub content: String,
+    pub encoding: String,
+    pub sha256: String,
+}
+
+/// 恢复结果。
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DocumentRestoreResult {
+    pub path: String,
+    pub last_modified_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snapshot_warning: Option<String>,
+}
+
+/// 删除到回收站的返回值：历史清理失败只告警，不算删除失败。
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceTrashResult {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub history_warning: Option<String>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
@@ -87,10 +158,13 @@ pub struct WorkspaceEntryHandle {
     pub kind: WorkspaceEntryCreateKind,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct PathResult {
     pub path: String,
+    /// 重命名 / 移动成功后历史同步失败时的告警（文件操作本身已成功）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub history_warning: Option<String>,
 }
 
 // ---------------------------------------------------------------------------

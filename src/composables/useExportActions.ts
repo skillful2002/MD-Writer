@@ -71,7 +71,8 @@ export function useExportActions(options: {
     });
     if (!selected) return;
     try {
-      await saveDocument(selected, html, null, true);
+      // 显式 manual：导出到新路径时磁盘旧内容（若用户覆盖了同名文件）也要进历史
+      await saveDocument(selected, html, null, true, undefined, 'manual');
     } catch (error) {
       await message(`HTML 导出失败: ${error}`, { title: '错误', kind: 'error' });
     }

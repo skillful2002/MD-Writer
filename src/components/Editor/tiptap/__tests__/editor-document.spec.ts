@@ -14,7 +14,11 @@ import { createEditorExtensions } from '../editor-extensions';
 import type { SlashMenuController } from '../editor-extensions';
 import type { SlashCommandItem } from '../extensions/slash-commands';
 import { parseMarkdown } from '../markdown/parser';
-import { handleHistoryShortcut, replaceDocumentWithoutHistory } from '../editor-document';
+import {
+  handleHistoryShortcut,
+  replaceDocumentAndResetHistory,
+  replaceDocumentWithoutHistory,
+} from '../editor-document';
 
 let editor: Editor | null = null;
 let mount: HTMLElement | null = null;
@@ -80,6 +84,44 @@ describe('replaceDocumentWithoutHistory', () => {
     loadFile(ed);
 
     expect(replaceDocumentWithoutHistory(ed, parseMarkdown(ed.schema, MD).toJSON())).toBe(false);
+  });
+});
+
+describe('replaceDocumentAndResetHistory', () => {
+  it('覆盖恢复后撤销栈为空，撤销不会退回恢复前的内容', () => {
+    const ed = mountEditor();
+    loadFile(ed);
+    // 用户编辑一步，此时撤销栈里有内容
+    ed.commands.insertContentAt(1, 'X');
+    expect(ed.can().undo()).toBe(true);
+
+    replaceDocumentAndResetHistory(ed, parseMarkdown(ed.schema, '恢复后的内容\n').toJSON());
+
+    expect(ed.state.doc.textContent).toContain('恢复后的内容');
+    // 撤销栈被清空：这是与 replaceDocumentWithoutHistory 的关键区别
+    expect(ed.can().undo()).toBe(false);
+    ed.commands.undo();
+    expect(ed.state.doc.textContent).toContain('恢复后的内容');
+    expect(ed.state.doc.textContent).not.toContain('正文内容');
+  });
+
+  it('内容与当前一致时也要重建状态（否则撤销栈清不掉）', () => {
+    const ed = mountEditor();
+    loadFile(ed);
+    ed.commands.insertContentAt(1, 'X');
+    ed.commands.undo();
+    ed.commands.insertContentAt(1, 'Y');
+    expect(ed.can().undo()).toBe(true);
+
+    // 目标内容与当前文档相同，仍应返回 true 并清空撤销栈
+    expect(replaceDocumentAndResetHistory(ed, ed.state.doc.toJSON())).toBe(true);
+    expect(ed.can().undo()).toBe(false);
+  });
+
+  it('销毁后的编辑器直接返回 false', () => {
+    const ed = mountEditor();
+    ed.destroy();
+    expect(replaceDocumentAndResetHistory(ed, { type: 'doc', content: [] })).toBe(false);
   });
 });
 

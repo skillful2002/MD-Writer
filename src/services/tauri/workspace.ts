@@ -31,21 +31,37 @@ export async function createWorkspaceEntry(
   });
 }
 
+export interface WorkspacePathResult {
+  path: string;
+  /** 重命名 / 移动成功后历史快照同步失败时的告警（文件操作本身已成功）。 */
+  historyWarning?: string;
+}
+
+export interface WorkspaceTrashResult {
+  /** 文档删除成功、但历史快照清理失败时的告警。 */
+  historyWarning?: string;
+}
+
 export async function renameWorkspaceEntry(path: string, newName: string) {
-  return invokeCommand<{ path: string }>(TAURI_COMMANDS.renameWorkspaceEntry, { path, newName });
+  return invokeCommand<WorkspacePathResult>(TAURI_COMMANDS.renameWorkspaceEntry, {
+    path,
+    newName,
+  });
 }
 
 /** 把条目移动到另一个目录（文件树拖动）。目标目录等于源目录时后端原样返回源路径。 */
 export async function moveWorkspaceEntry(sourcePath: string, targetDir: string) {
-  return invokeCommand<{ path: string }>(TAURI_COMMANDS.moveWorkspaceEntry, {
+  return invokeCommand<WorkspacePathResult>(TAURI_COMMANDS.moveWorkspaceEntry, {
     sourcePath,
     targetDir,
   });
 }
 
 export async function trashWorkspaceEntry(path: string) {
-  await invokeCommand<void>(TAURI_COMMANDS.trashWorkspaceEntry, { path });
-}export async function watchWorkspace(rootPath: string) {
+  return invokeCommand<WorkspaceTrashResult>(TAURI_COMMANDS.trashWorkspaceEntry, { path });
+}
+
+export async function watchWorkspace(rootPath: string) {
   await invokeCommand<void>(TAURI_COMMANDS.watchWorkspace, { rootPath });
 }
 

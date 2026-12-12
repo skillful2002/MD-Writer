@@ -7,6 +7,9 @@ const autoSaveInterval = defineModel<number>('autoSaveInterval', { required: tru
 const recentFoldersInSidebar = defineModel<number>('recentFoldersInSidebar', { required: true });
 const recentFoldersInMenu = defineModel<number>('recentFoldersInMenu', { required: true });
 const recentFilesInSidebar = defineModel<number>('recentFilesInSidebar', { required: true });
+const historyEnabled = defineModel<boolean>('historyEnabled', { required: true });
+const historyMaxCount = defineModel<number>('historyMaxCount', { required: true });
+const historyMaxDays = defineModel<number>('historyMaxDays', { required: true });
 </script>
 
 <template>
@@ -49,6 +52,64 @@ const recentFilesInSidebar = defineModel<number>('recentFilesInSidebar', { requi
           min-label="10秒"
           max-label="120秒"
         />
+      </div>
+    </section>
+
+    <section class="settings-section-card">
+      <div class="settings-row">
+        <div>
+          <label class="settings-row-title">版本历史</label>
+          <p class="settings-row-desc">
+            保存前把磁盘上的旧内容备份到文档同目录的 .md-writer-history 中，可随时预览与恢复。
+          </p>
+        </div>
+        <SettingsSwitch v-model="historyEnabled" label="切换版本历史" />
+      </div>
+
+      <template v-if="historyEnabled">
+        <div class="settings-row settings-row--column">
+          <div>
+            <label class="settings-row-title">保留份数: {{ historyMaxCount }} 份</label>
+            <p class="settings-row-desc">每个文档最多保留的历史版本数量，超出后删除最早的。</p>
+          </div>
+          <SettingsRangeField
+            v-model="historyMaxCount"
+            class="w-full"
+            label="保留份数"
+            :min="5"
+            :max="100"
+            :step="5"
+            value-suffix=" 份"
+            min-label="5份"
+            max-label="100份"
+          />
+        </div>
+
+        <div class="settings-row settings-row--column">
+          <div>
+            <label class="settings-row-title">保留天数: {{ historyMaxDays }} 天</label>
+            <p class="settings-row-desc">超过该天数的历史版本在下次保存时清理。</p>
+          </div>
+          <SettingsRangeField
+            v-model="historyMaxDays"
+            class="w-full"
+            label="保留天数"
+            :min="1"
+            :max="90"
+            :step="1"
+            value-suffix=" 天"
+            min-label="1天"
+            max-label="90天"
+          />
+        </div>
+      </template>
+
+      <div class="settings-row">
+        <div>
+          <label class="settings-row-title">备份位置</label>
+          <p class="settings-row-desc">当前固定为「文档同目录（隐藏目录）」，全局备份目录在后续版本提供。</p>
+        </div>
+        <span class="settings-row-tag">同目录（默认）· 全局目录待 S2</span>
       </div>
     </section>
 
@@ -117,4 +178,12 @@ const recentFilesInSidebar = defineModel<number>('recentFilesInSidebar', { requi
   gap: 24px;
 }
 
+.settings-row-tag {
+  font-size: 12px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  color: var(--text-secondary);
+  background-color: var(--bg-tertiary, rgba(127, 127, 127, 0.12));
+  white-space: nowrap;
+}
 </style>

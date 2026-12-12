@@ -184,6 +184,9 @@ fn run_search(
     walker
         // 非 git 仓库目录里也让 .gitignore 生效：用户在工作区放 ignore 文件是明确意图。
         .require_git(false)
+        // 显式跳过隐藏项（这是 WalkBuilder 的默认值，写出来是为了防回归）：
+        // `.md-writer-history/` 下的历史快照不能被搜到，`.images/` 里的图片也不必进扫描。
+        .hidden(true)
         .follow_links(false);
     let mut walk = walker.build();
 
@@ -484,8 +487,25 @@ mod tests {
     }
 
     #[test]
-    fn literal_search_reports_char_columns_for_cjk() {
+    fn hidden_history_directory_is_not_searched() {
         let dir = test_dir();
+        fs::create_dir_all(dir.join(".md-writer-history")).unwrap();
+        fs::write(
+            dir.join(".md-writer-history").join("notes.20251212-120000.md"),
+            "needle\n",
+        )
+        .unwrap();
+        fs::write(dir.join("notes.md"), "needle\n").unwrap();
+
+        let response = search(&dir, "needle");
+
+        assert_eq!(response.total_files, 1);
+        assert_eq!(response.files[0].path, dir.join("notes.md").to_string_lossy());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn literal_search_reports_char_columns_for_cjk() {        let dir = test_dir();
         fs::write(dir.join("a.md"), "第一行\n这里有搜索关键字在中间\n").unwrap();
 
         let response = search(&dir, "搜索关键字");

@@ -1,5 +1,6 @@
 import { nextTick, onUnmounted, ref, watch } from 'vue';
 import { openDocument, saveDocument, type DocumentOpenResult } from '../services/tauri/document';
+import type { SaveReason } from '../services/tauri/history';
 import { normalizeTauriError } from '../services/tauri/client';
 import { confirm, message, open, save } from '../services/tauri/dialog';
 import type { WorkspaceChangedPayload } from '../services/tauri/events';
@@ -223,6 +224,7 @@ export function useDocumentSession(options: DocumentSessionOptions = {}) {
     path: string,
     force: boolean,
     expectedLastModifiedMs?: number | null,
+    reason: SaveReason = 'manual',
   ) {
     // 非 UTF-8 文件且尚未确认过编码时, 保存前让用户选择回写方式(每个文件只问一次)。
     let encoding = tab.encoding;
@@ -238,23 +240,35 @@ export function useDocumentSession(options: DocumentSessionOptions = {}) {
       tabsStore.markEncodingResolved(tab.id, encoding);
     }
 
-    return saveDocument(path, tab.content, expectedLastModifiedMs, force, encoding);
+    const { historyEnabled, historyMaxCount, historyMaxDays } = settingsStore.settings;
+    // 兜底到后端默认值：设置尚未加载完（或测试里只 mock 了部分字段）时也不能传 undefined
+    return saveDocument(path, tab.content, expectedLastModifiedMs, force, encoding, reason, {
+      enabled: historyEnabled ?? true,
+      maxCount: historyMaxCount ?? 30,
+      maxDays: historyMaxDays ?? 7,
+    });
   }
 
-  async function saveTab(id: string, force = false): Promise<boolean> {
+  /** 快照失败不弹框：保存已经成功，只在状态栏带一句告警。 */
+  function reportSnapshotWarning(warning?: string) {
+    if (!warning) return;
+    updateAutoSaveStatus(`已保存，但${warning}`);
+  }
+
+  async function saveTab(id: string, force = false, reason: SaveReason = 'manual'): Promise<boolean> {
     // 防重入：菜单加速键与前端 keydown 会并发触发保存，这里合并为一次。
     if (saveInProgress.has(id)) {
       return false;
     }
     saveInProgress.add(id);
     try {
-      return await saveTabInternal(id, force);
+      return await saveTabInternal(id, force, reason);
     } finally {
       saveInProgress.delete(id);
     }
   }
 
-  async function saveTabInternal(id: string, force: boolean): Promise<boolean> {
+  async function saveTabInternal(id: string, force: boolean, reason: SaveReason): Promise<boolean> {
     const tab = tabsStore.tabs.find((item) => item.id === id);
     if (!tab) return false;
 
@@ -275,10 +289,11 @@ export function useDocumentSession(options: DocumentSessionOptions = {}) {
 
     const path = tab.path;
     try {
-      const result = await persistTab(tab, path, force, tab.lastModifiedTime);
+      const result = await persistTab(tab, path, force, tab.lastModifiedTime, reason);
       tabsStore.markSaved(id, result.lastModifiedMs);
       // 编辑并保存成功的文件记入历史（规则 2：文件列表中打开后编辑保存的文件）
       recordRecentFile(path);
+      reportSnapshotWarning(result.snapshotWarning);
       return true;
     } catch (error) {
       const appError = normalizeTauriError(error);
@@ -293,7 +308,7 @@ export function useDocumentSession(options: DocumentSessionOptions = {}) {
           return false;
         }
         // 直接走内部实现，避免撞上自己的防重入锁
-        return saveTabInternal(id, true);
+        return saveTabInternal(id, true, reason);
       }
 
       console.error('Failed to save document:', appError.message);
@@ -650,7 +665,8 @@ export function useDocumentSession(options: DocumentSessionOptions = {}) {
 
         let savedCount = 0;
         for (const target of targets) {
-          if (await saveTab(target.id)) savedCount += 1;
+          // 自动保存传 auto：后端据此套用 5 分钟快照节流，避免每 30 秒一份快照
+          if (await saveTab(target.id, false, 'auto')) savedCount += 1;
         }
         if (savedCount > 0) {
           updateAutoSaveStatus(

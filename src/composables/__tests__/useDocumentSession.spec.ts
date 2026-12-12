@@ -110,6 +110,7 @@ describe('useDocumentSession', () => {
 
     await expect(session.saveCurrentDocument()).resolves.toBe(true);
 
+    const historyOptions = { enabled: true, maxCount: 30, maxDays: 7 };
     expect(saveDocumentMock).toHaveBeenNthCalledWith(
       1,
       '/tmp/demo.md',
@@ -117,6 +118,8 @@ describe('useDocumentSession', () => {
       1000,
       false,
       'utf-8',
+      'manual',
+      historyOptions,
     );
     expect(saveDocumentMock).toHaveBeenNthCalledWith(
       2,
@@ -125,6 +128,8 @@ describe('useDocumentSession', () => {
       1000,
       true,
       'utf-8',
+      'manual',
+      historyOptions,
     );
     expect(tabs.activeTab.lastModifiedTime).toBe(1500);
     expect(tabs.activeTab.isDirty).toBe(false);
@@ -145,7 +150,11 @@ describe('useDocumentSession', () => {
 
     await expect(session.saveCurrentDocument()).resolves.toBe(true);
 
-    expect(saveDocumentMock).toHaveBeenCalledWith('/tmp/demo.md', 'draft', null, true, 'utf-8');
+    expect(saveDocumentMock).toHaveBeenCalledWith('/tmp/demo.md', 'draft', null, true, 'utf-8', 'manual', {
+      enabled: true,
+      maxCount: 30,
+      maxDays: 7,
+    });
     expect(tabs.tabs).toHaveLength(1);
     expect(tabs.activeTabId).toBe(tabId);
     expect(tabs.activeTab.path).toBe('/tmp/demo.md');

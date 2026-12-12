@@ -1,14 +1,14 @@
 use crate::error::AppError;
 use crate::models::{
     DocumentImageImportResult, DocumentImageResolveResult, DocumentOpenResult, DocumentSaveResult,
-    ImageAssetAuthorizationResult,
+    HistoryOptions, ImageAssetAuthorizationResult,
 };
+use crate::commands::history::SnapshotReason;
 use base64::Engine;
 use encoding_rs::{Encoding, UTF_8};
 use std::fs;
-use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::UNIX_EPOCH;
 use tauri::{AppHandle, Manager};
 
 const IMAGE_EXTENSIONS: [&str; 6] = ["png", "jpg", "jpeg", "gif", "webp", "svg"];
@@ -77,6 +77,8 @@ pub fn save_document(
     expected_last_modified_ms: Option<u64>,
     force: bool,
     encoding: Option<String>,
+    reason: Option<String>,
+    history: Option<HistoryOptions>,
 ) -> Result<DocumentSaveResult, AppError> {
     let path_ref = Path::new(&path);
     if !force {
@@ -93,6 +95,16 @@ pub fn save_document(
 
     let encoding = encoding.unwrap_or_else(|| "utf-8".to_string());
     let bytes = encode_content(&content, &encoding);
+
+    // 快照必须在 atomic_write 之前：备份的是磁盘上的旧内容，不是即将写入的新内容。
+    // 快照失败只带一条告警，绝不阻断保存。
+    let snapshot_warning = crate::commands::history::maybe_snapshot(
+        path_ref,
+        &bytes,
+        SnapshotReason::from_param(reason.as_deref()),
+        history.unwrap_or_default(),
+    );
+
     atomic_write(path_ref, &bytes)?;
     let last_modified_ms = read_modified_time_ms(path_ref)?;
 
@@ -100,6 +112,7 @@ pub fn save_document(
         path,
         last_modified_ms,
         encoding,
+        snapshot_warning,
     })
 }
 
@@ -302,6 +315,8 @@ mod tests {
             Some(opened.last_modified_ms),
             false,
             None,
+            None,
+            None,
         )
         .unwrap_err();
 
@@ -310,6 +325,114 @@ mod tests {
             other => panic!("expected conflict error, got {:?}", other),
         }
 
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    fn save(path: &std::path::Path, content: &str, force: bool, reason: Option<&str>) {
+        save_document(
+            path.to_string_lossy().to_string(),
+            content.to_string(),
+            None,
+            force,
+            None,
+            reason.map(|value| value.to_string()),
+            None,
+        )
+        .unwrap();
+    }
+
+    fn snapshot_entries(path: &std::path::Path) -> Vec<crate::models::DocumentHistoryEntryDto> {
+        crate::commands::history::list_document_history(path.to_string_lossy().to_string()).unwrap()
+    }
+
+    #[test]
+    fn save_document_snapshots_disk_old_content_before_overwrite() {
+        let dir = test_dir();
+        let path = dir.join("demo.md");
+        save(&path, "first", false, None);
+        // 首次保存时文件还不存在，不该有快照
+        assert!(snapshot_entries(&path).is_empty());
+
+        save(&path, "second", false, None);
+
+        let entries = snapshot_entries(&path);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].size, "first".len() as u64);
+        let snapshot_name = entries[0].id.clone();
+        let read = crate::commands::history::read_document_history(
+            path.to_string_lossy().to_string(),
+            snapshot_name,
+        )
+        .unwrap();
+        assert_eq!(read.content, "first");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "second");
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn conflict_produces_no_snapshot() {
+        let dir = test_dir();
+        let path = dir.join("demo.md");
+        fs::write(&path, b"disk").unwrap();
+        let opened = open_document(path.to_string_lossy().to_string()).unwrap();
+        thread::sleep(Duration::from_millis(5));
+        atomic_write(&path, b"external").unwrap();
+
+        let _ = save_document(
+            opened.path.clone(),
+            "mine".to_string(),
+            Some(opened.last_modified_ms),
+            false,
+            None,
+            None,
+            None,
+        )
+        .unwrap_err();
+
+        assert!(snapshot_entries(&path).is_empty());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn force_save_still_snapshots() {
+        let dir = test_dir();
+        let path = dir.join("demo.md");
+        fs::write(&path, b"disk").unwrap();
+
+        // force 覆盖是最需要历史的场景：必须照常快照。
+        save(&path, "forced", true, None);
+
+        assert_eq!(snapshot_entries(&path).len(), 1);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn snapshot_failure_yields_warning_but_keeps_save_successful() {
+        let dir = test_dir();
+        let path = dir.join("demo.md");
+        fs::write(&path, b"old").unwrap();
+        // 用同名普通文件占住历史目录路径，制造 create_dir_all 失败
+        fs::write(dir.join(".md-writer-history"), b"blocker").unwrap();
+
+        let result = save_document(
+            path.to_string_lossy().to_string(),
+            "new".to_string(),
+            None,
+            false,
+            None,
+            Some("manual".to_string()),
+            None,
+        )
+        .unwrap();
+
+        assert_eq!(result.path, path.to_string_lossy());
+        assert!(result
+            .snapshot_warning
+            .as_deref()
+            .unwrap_or_default()
+            .contains("历史版本快照失败"));
+        assert_eq!(fs::read_to_string(&path).unwrap(), "new");
         let _ = fs::remove_dir_all(dir);
     }
 

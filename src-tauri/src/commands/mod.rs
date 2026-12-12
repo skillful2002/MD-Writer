@@ -2,6 +2,7 @@ pub mod ai;
 pub mod config;
 pub mod document;
 pub mod fonts;
+pub mod history;
 pub mod image;
 pub mod search;
 pub mod session;
@@ -23,6 +24,10 @@ pub use config::{
 pub use document::{
     authorize_image_asset, import_document_image, open_document, resolve_document_image_path,
     save_document, save_document_image,
+};
+pub use history::{
+    clear_document_history, delete_document_history, list_document_history,
+    read_document_history, restore_document_history,
 };
 pub use image::fetch_remote_image;
 pub use search::{cancel_search, search_workspace};

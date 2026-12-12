@@ -199,6 +199,9 @@ function onKeyDown(e: KeyboardEvent) {
                   v-model:recent-folders-in-sidebar="settings.recentFoldersInSidebar"
                   v-model:recent-folders-in-menu="settings.recentFoldersInMenu"
                   v-model:recent-files-in-sidebar="settings.recentFilesInSidebar"
+                  v-model:history-enabled="settings.historyEnabled"
+                  v-model:history-max-count="settings.historyMaxCount"
+                  v-model:history-max-days="settings.historyMaxDays"
                 />
 
                 <!-- 导出设置 -->

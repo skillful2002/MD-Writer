@@ -1,5 +1,6 @@
 import { invokeCommand } from './client';
 import { TAURI_COMMANDS } from './command-names';
+import type { HistoryOptions, SaveReason } from './history';
 
 export interface DocumentOpenResult {
   path: string;
@@ -14,6 +15,8 @@ export interface DocumentSaveResult {
   lastModifiedMs: number;
   /** 回写时实际使用的编码名称 */
   encoding: string;
+  /** 保存前快照失败时的告警：保存本身已经成功，只需状态栏提示。 */
+  snapshotWarning?: string;
 }
 
 export interface DocumentImageImportResult {
@@ -38,6 +41,8 @@ export async function saveDocument(
   expectedLastModifiedMs?: number | null,
   force = false,
   encoding?: string,
+  reason?: SaveReason,
+  history?: HistoryOptions,
 ) {
   return invokeCommand<DocumentSaveResult>(TAURI_COMMANDS.saveDocument, {
     path,
@@ -45,6 +50,9 @@ export async function saveDocument(
     expectedLastModifiedMs,
     force,
     encoding,
+    // 缺省 manual：后端据此决定是否套用自动保存的 5 分钟节流
+    reason: reason ?? 'manual',
+    history,
   });
 }
 

@@ -284,6 +284,10 @@ pub(crate) fn aggregate_workspace_events(
                 .paths
                 .iter()
                 .filter(|path| path.starts_with(root))
+                // 历史目录的事件一律丢弃：快照写入 / 迁移 / 清理都会在
+                // `.md-writer-history/` 里产生 create/modify/remove，
+                // 不拦会让文件树在每次保存后抖动一次。
+                .filter(|path| !crate::commands::history::is_history_path(path))
                 .filter_map(|path| path_to_string(path.as_path()))
                 .collect::<Vec<_>>();
             if matched_paths.is_empty() {
@@ -340,8 +344,7 @@ mod tests {
     }
 
     #[test]
-    fn aggregates_workspace_changes_by_root_and_kind() {
-        let roots = HashSet::from([
+    fn aggregates_workspace_changes_by_root_and_kind() {        let roots = HashSet::from([
             PathBuf::from("/tmp/project-a"),
             PathBuf::from("/tmp/project-b"),
         ]);
@@ -376,5 +379,43 @@ mod tests {
         assert_eq!(payloads[1].root_path, "/tmp/project-b");
         assert_eq!(payloads[1].kind, WorkspaceChangeKind::Remove);
         assert_eq!(payloads[1].paths, vec!["/tmp/project-b/old.md".to_string()]);
+    }
+
+    #[test]
+    fn history_directory_events_are_ignored() {
+        let roots = HashSet::from([PathBuf::from("/tmp/project-a")]);
+        let events = vec![
+            // 快照写入：整个事件应被丢弃，不触发文件树刷新
+            Ok(Event {
+                kind: EventKind::Create(notify::event::CreateKind::File),
+                paths: vec![PathBuf::from(
+                    "/tmp/project-a/.md-writer-history/demo.20251212-183000.md",
+                )],
+                attrs: Default::default(),
+            }),
+            // 同一批里混着真实文档变更：只保留真实文档
+            Ok(Event {
+                kind: EventKind::Modify(notify::event::ModifyKind::Any),
+                paths: vec![
+                    PathBuf::from("/tmp/project-a/.md-writer-history/demo.20251212-183000.md.sha256"),
+                    PathBuf::from("/tmp/project-a/demo.md"),
+                    // 名字里含目标目录名但不是历史目录，不能误伤
+                    PathBuf::from("/tmp/project-a/demo.md-writer-history-old.md"),
+                ],
+                attrs: Default::default(),
+            }),
+        ];
+
+        let payloads = aggregate_workspace_events(&roots, events);
+
+        assert_eq!(payloads.len(), 1);
+        assert_eq!(payloads[0].kind, WorkspaceChangeKind::Modify);
+        assert_eq!(
+            payloads[0].paths,
+            vec![
+                "/tmp/project-a/demo.md".to_string(),
+                "/tmp/project-a/demo.md-writer-history-old.md".to_string()
+            ]
+        );
     }
 }

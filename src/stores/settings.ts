@@ -53,6 +53,12 @@ export interface Settings {
   recentFilesInSidebar: number;
   /** 菜单「打开历史记录」中显示的最近打开文件夹数量 */
   recentFoldersInMenu: number;
+  /** 是否在保存前备份磁盘旧内容（文档历史版本） */
+  historyEnabled: boolean;
+  /** 每个文档保留的历史版本份数上限 */
+  historyMaxCount: number;
+  /** 历史版本保留天数上限 */
+  historyMaxDays: number;
   /** 左侧文件列表面板宽度（px） */
   sidebarWidth: number;
   /** 右侧大纲面板宽度（px） */
@@ -82,12 +88,15 @@ const DEFAULT_SETTINGS: Settings = {
   recentFoldersInSidebar: 10,
   recentFoldersInMenu: 10,
   recentFilesInSidebar: 10,
+  historyEnabled: true,
+  historyMaxCount: 30,
+  historyMaxDays: 7,
   sidebarWidth: PANEL_WIDTH_LIMITS.sidebar.default,
   outlineWidth: PANEL_WIDTH_LIMITS.outline.default,
   configVersion: 6,
 };
 
-const CURRENT_CONFIG_VERSION = 10;
+const CURRENT_CONFIG_VERSION = 11;
 let saveTimeout: ReturnType<typeof setTimeout> | null = null;
 let stopSettingsWatcher: WatchStopHandle | null = null;
 let stopFocusModeWatcher: WatchStopHandle | null = null;
@@ -98,6 +107,10 @@ let stopFocusModeWatcher: WatchStopHandle | null = null;
  *
  * 只在旧版本配置上执行一次：用户若在新版本里主动把聚焦模式设回
  * `Mod-Shift-f`，那是他的明确选择，后续加载不再覆盖。
+ *
+ * 配置迁移（v11）：新增文档历史三项（开关 / 份数 / 天数）。归一化时
+ * `DEFAULT_SETTINGS` 已经补齐缺失字段，这里只负责把「用户显式关掉自动保存」
+ * 这类旧配置与新增默认值对齐，避免把历史版本功能意外带入老用户。
  */
 function migrateSettings(stored: Partial<Settings>): Partial<Settings> {
   const version = stored.configVersion ?? 0;
@@ -108,7 +121,16 @@ function migrateSettings(stored: Partial<Settings>): Partial<Settings> {
     // 删除而非改写：让它回落到 registry 里的新默认值，避免留下与默认值重复的冗余项
     delete shortcuts['view.focusMode'];
   }
-  return { ...stored, customShortcuts: shortcuts };
+
+  const next: Partial<Settings> = { ...stored, customShortcuts: shortcuts };
+  if (version < 11) {
+    // 老配置没有这三个字段：给默认值（开启 / 30 份 / 7 天）。
+    // 显式写出来而不是只依赖默认合并，便于以后翻查「哪一版引入了什么」。
+    next.historyEnabled = stored.historyEnabled ?? true;
+    next.historyMaxCount = stored.historyMaxCount ?? 30;
+    next.historyMaxDays = stored.historyMaxDays ?? 7;
+  }
+  return next;
 }
 
 export function normalizeSettings(storedSettings?: Partial<Settings> | null): Settings {

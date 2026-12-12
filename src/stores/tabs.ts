@@ -69,6 +69,11 @@ export interface TabState {
   loading: boolean;
   /** 文件已在外部/应用内被删除，缓冲区保留 */
   fileDeleted: boolean;
+  /**
+   * 撤销栈重置令牌：历史版本「覆盖恢复」成功后自增，
+   * 编辑器据此把内容灌回并清空 prosemirror-history，避免恢复后按一次撤销退回旧内容。
+   */
+  historyResetToken: number;
 }
 
 /** 标签打开数量上限：超出后拒绝新开，提示用户先关闭（不做静默驱逐，避免丢未保存内容）。 */
@@ -177,6 +182,7 @@ export function createTab(options: CreateTabOptions = {}): TabState {
     everActivated: options.everActivated ?? false,
     loading: options.loading ?? false,
     fileDeleted: options.fileDeleted ?? false,
+    historyResetToken: 0,
   };
   recomputeDirty(tab);
   return tab;
@@ -392,6 +398,17 @@ export const useTabsStore = defineStore('tabs', {
       const tab = this.resolveTab(id);
       tab.hasUserEdit = true;
       recomputeDirty(tab);
+    },
+
+    /**
+     * 请求编辑器在灌入新内容时清空撤销栈。
+     *
+     * 只自增令牌、不在这里动内容：内容由 `replaceDocument` 写入，
+     * 编辑器看到令牌变化后走「重建 EditorState」的实现，两者职责分开。
+     */
+    requestHistoryReset(id?: string): void {
+      const tab = this.resolveTab(id);
+      tab.historyResetToken += 1;
     },
 
     markSaved(id: string | undefined, lastModifiedTime: number | null = null): void {

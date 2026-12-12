@@ -1,7 +1,8 @@
+use crate::commands::history;
 use crate::error::AppError;
 use crate::models::{
     PathResult, WorkspaceEntryCreateKind, WorkspaceEntryDto, WorkspaceEntryHandle,
-    WorkspaceEntryKind,
+    WorkspaceEntryKind, WorkspaceTrashResult,
 };
 use crate::state::WorkspaceWatcherState;
 use std::fs;
@@ -55,6 +56,11 @@ pub fn list_workspace_entries(root_path: String) -> Result<Vec<WorkspaceEntryDto
         let name = entry.file_name().to_string_lossy().to_string();
 
         let kind = if metadata.is_dir() {
+            // 以 `.` 开头的目录一律不展示：`.md-writer-history`（文档历史）、`.images`
+            // （粘贴图片）都是应用自己的内部目录，不该出现在用户的文件树里。
+            if name.starts_with('.') {
+                continue;
+            }
             WorkspaceEntryKind::Directory
         } else if let Some(kind) = file_kind_from_path(&path) {
             kind
@@ -124,10 +130,22 @@ pub fn rename_workspace_entry(path: String, new_name: String) -> Result<PathResu
         return Err(AppError::validation("目标名称已存在"));
     }
 
+    // rename 之后旧路径就不存在了，是否文件的判断必须放在前面。
+    let was_file = current_path.is_file();
     fs::rename(current_path, &next_path)?;
+
+    // 目录重命名不需要处理历史：历史目录在目录内部，会跟着走。
+    let history_warning = if was_file {
+        history::relocate_document_history(current_path, &next_path)
+            .err()
+            .map(|error| format!("历史版本迁移失败：{error}"))
+    } else {
+        None
+    };
 
     Ok(PathResult {
         path: next_path.to_string_lossy().to_string(),
+        history_warning,
     })
 }
 
@@ -148,7 +166,10 @@ pub fn move_workspace_entry(source_path: String, target_dir: String) -> Result<P
         return Err(AppError::validation("目标位置不是文件夹"));
     }
     if source.parent() == Some(target) {
-        return Ok(PathResult { path: source_path });
+        return Ok(PathResult {
+            path: source_path,
+            history_warning: None,
+        });
     }
 
     // 目录不能被移动到自己或自己的子树里，否则整棵子树会从原位置消失
@@ -168,10 +189,21 @@ pub fn move_workspace_entry(source_path: String, target_dir: String) -> Result<P
         return Err(AppError::validation("目标文件夹里已有同名文件或文件夹"));
     }
 
+    let was_file = source.is_file();
     relocate(source, &next_path)?;
+
+    // 文件跨目录移动时，历史快照跟着搬到新目录并改前缀；目录移动无需处理。
+    let history_warning = if was_file {
+        history::relocate_document_history(source, &next_path)
+            .err()
+            .map(|error| format!("历史版本迁移失败：{error}"))
+    } else {
+        None
+    };
 
     Ok(PathResult {
         path: next_path.to_string_lossy().to_string(),
+        history_warning,
     })
 }
 
@@ -214,8 +246,20 @@ fn copy_dir_all(source: &Path, target: &Path) -> Result<(), AppError> {
 }
 
 #[tauri::command]
-pub fn trash_workspace_entry(path: String) -> Result<(), AppError> {
-    trash::delete(path).map_err(|error| AppError::Io(error.to_string()))
+pub fn trash_workspace_entry(path: String) -> Result<WorkspaceTrashResult, AppError> {
+    let target = Path::new(&path);
+    let was_file = target.is_file();
+
+    trash::delete(target).map_err(|error| AppError::Io(error.to_string()))?;
+
+    // 文档已经进回收站了，再清理它的历史：失败只告警，绝不把删除报成失败。
+    let history_warning = if was_file {
+        history::trash_document_history(target)
+    } else {
+        None
+    };
+
+    Ok(WorkspaceTrashResult { history_warning })
 }
 
 #[tauri::command]
@@ -323,6 +367,101 @@ mod tests {
             std::env::temp_dir().join(format!("markdown-ed-workspace-test-{}-{}", millis, seq));
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    fn history_count(path: &PathBuf) -> usize {
+        crate::commands::history::list_document_history(path.to_string_lossy().to_string())
+            .unwrap()
+            .len()
+    }
+
+    fn seed_snapshot(doc: &PathBuf) {
+        fs::write(doc, b"v1").unwrap();
+        crate::commands::history::maybe_snapshot(
+            doc,
+            b"v2",
+            crate::commands::history::SnapshotReason::Manual,
+            crate::models::HistoryOptions::default(),
+        );
+        assert_eq!(history_count(doc), 1);
+    }
+
+    #[test]
+    fn list_workspace_entries_skips_hidden_directories() {
+        let dir = test_dir();
+        fs::create_dir_all(dir.join(".md-writer-history")).unwrap();
+        fs::create_dir_all(dir.join(".images")).unwrap();
+        fs::write(dir.join(".md-writer-history").join("demo.20251212-120000.md"), b"x").unwrap();
+        fs::write(dir.join(".images").join("cover.png"), b"x").unwrap();
+        fs::write(dir.join("notes.md"), b"# notes").unwrap();
+
+        let entries = list_workspace_entries(dir.to_string_lossy().to_string()).unwrap();
+
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].name, "notes.md");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn rename_carries_history_to_new_name() {
+        let dir = test_dir();
+        let doc = dir.join("notes.md");
+        seed_snapshot(&doc);
+
+        let renamed = rename_workspace_entry(
+            doc.to_string_lossy().to_string(),
+            "renamed.md".to_string(),
+        )
+        .unwrap();
+
+        assert!(renamed.history_warning.is_none());
+        assert_eq!(history_count(&doc), 0);
+        let target = PathBuf::from(&renamed.path);
+        assert_eq!(history_count(&target), 1);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn move_carries_history_to_target_directory() {
+        let dir = test_dir();
+        let doc = dir.join("notes.md");
+        let sub = dir.join("sub");
+        fs::create_dir_all(&sub).unwrap();
+        seed_snapshot(&doc);
+
+        let moved = move_workspace_entry(
+            doc.to_string_lossy().to_string(),
+            sub.to_string_lossy().to_string(),
+        )
+        .unwrap();
+
+        assert!(moved.history_warning.is_none());
+        let target = sub.join("notes.md");
+        assert_eq!(history_count(&target), 1);
+        // 源目录的历史目录被清理干净
+        assert!(!dir.join(".md-writer-history").exists());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn moving_directory_does_not_touch_history_of_inner_files() {
+        let dir = test_dir();
+        let folder = dir.join("folder");
+        let target = dir.join("target");
+        fs::create_dir_all(&folder).unwrap();
+        fs::create_dir_all(&target).unwrap();
+        let doc = folder.join("notes.md");
+        seed_snapshot(&doc);
+
+        move_workspace_entry(
+            folder.to_string_lossy().to_string(),
+            target.to_string_lossy().to_string(),
+        )
+        .unwrap();
+
+        // 历史目录在文件夹内部，跟着文件夹一起走，无需迁移
+        assert_eq!(history_count(&target.join("folder").join("notes.md")), 1);
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]

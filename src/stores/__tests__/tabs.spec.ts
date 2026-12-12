@@ -592,3 +592,33 @@ describe('tabs store：编辑器内容同步与脏标记', () => {
     expect(tab?.isDirty).toBe(false);
   });
 });
+
+describe('tabs store：历史版本覆盖恢复', () => {
+  beforeEach(() => setActivePinia(createPinia()));
+
+  it('requestHistoryReset 只自增令牌，不动内容与脏状态', () => {
+    const tabs = useTabsStore();
+    const id = tabs.ensurePathTab('/docs/c.md').id;
+    tabs.replaceDocument(id, { content: '# 原文', path: '/docs/c.md' });
+    tabs.markUserEdit(id);
+    tabs.updateContent(id, '# 改过');
+
+    tabs.requestHistoryReset(id);
+
+    const tab = tabs.tabs.find((item) => item.id === id);
+    expect(tab?.historyResetToken).toBe(1);
+    expect(tab?.content).toBe('# 改过');
+    expect(tab?.isDirty).toBe(true);
+  });
+
+  it('replaceDocument 不连带清撤销栈（外改同步仍复用同一个动作）', () => {
+    const tabs = useTabsStore();
+    const id = tabs.ensurePathTab('/docs/d.md').id;
+    tabs.requestHistoryReset(id);
+    const before = tabs.tabs.find((item) => item.id === id)?.historyResetToken;
+
+    tabs.replaceDocument(id, { content: '# 外部内容', path: '/docs/d.md' });
+
+    expect(tabs.tabs.find((item) => item.id === id)?.historyResetToken).toBe(before);
+  });
+});

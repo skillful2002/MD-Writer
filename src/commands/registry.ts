@@ -133,6 +133,16 @@ export const COMMANDS: CommandDefinition[] = [
     palette: true,
   },
   {
+    id: 'file.documentHistory',
+    title: '历史版本...',
+    description: '查看并恢复当前文档的历史版本',
+    icon: '🕘',
+    scope: 'app',
+    group: 'file',
+    menuSection: 'file',
+    palette: true,
+  },
+  {
     id: 'file.closeTab',
     title: '关闭标签',
     description: '关闭当前标签，有未保存更改时先确认',

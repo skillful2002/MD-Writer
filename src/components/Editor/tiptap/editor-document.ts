@@ -1,7 +1,7 @@
 import type { JSONContent } from '@tiptap/core';
 import type { Schema } from '@tiptap/pm/model';
 import { closeHistory } from '@tiptap/pm/history';
-import type { EditorState } from '@tiptap/pm/state';
+import { EditorState } from '@tiptap/pm/state';
 import type { EditorView } from '@tiptap/pm/view';
 
 /**
@@ -13,6 +13,23 @@ interface EditorLike {
   schema: Schema;
   state: EditorState;
   view: EditorView;
+}
+
+/**
+ * `@tiptap/vue-3` 的 Editor 把 `state` 覆盖成一个防抖 ref（`reactiveState`），
+ * 只在 `beforeTransaction` 事件里更新。直接 `view.updateState()` 会绕过这条链路，
+ * 导致 `editor.state` / `editor.commands` 仍读到旧状态——于是「重建状态」看着成功、
+ * 实际撤销栈和内容都没换。这里在重建后手动补一次同步。
+ */
+interface ReactiveStateHolder {
+  reactiveState?: { value: EditorState };
+}
+
+function syncReactiveState(editor: EditorLike, nextState: EditorState): void {
+  const holder = editor as EditorLike & ReactiveStateHolder;
+  if (holder.reactiveState) {
+    holder.reactiveState.value = nextState;
+  }
 }
 
 /**
@@ -55,10 +72,42 @@ export function replaceDocumentWithoutHistory(
   return true;
 }
 
+/**
+ * 用整篇文档替换编辑器内容，并把撤销栈**清空**。
+ *
+ * 与 `replaceDocumentWithoutHistory` 的区别：那个只是「本次事务不入历史」，
+ * 之前的撤销栈原样保留；这里要的是「恢复到某个历史版本之后，
+ * 用户按 Cmd/Ctrl+Z 不能退回到恢复前的状态」。
+ *
+ * prosemirror-history 没有 clear API，最可靠的做法是重建 EditorState：
+ * 插件状态（含 history 的空栈）会重新初始化，而 plugins / schema 沿用现状。
+ * 代价是选区、滚动锚点等自定义插件状态一并归零——调用方需要在之后
+ * 重新同步大纲并接受光标回到文首。
+ *
+ * @returns 始终返回 true（内容相同也要重建，否则撤销栈清不掉）。
+ */
+export function replaceDocumentAndResetHistory(
+  editor: EditorLike,
+  document: JSONContent,
+): boolean {
+  if (editor.isDestroyed) return false;
+
+  const next = editor.schema.nodeFromJSON(document);
+  const { state } = editor;
+  const nextState = EditorState.create({
+    schema: editor.schema,
+    doc: next,
+    plugins: state.plugins,
+  });
+
+  editor.view.updateState(nextState);
+  syncReactiveState(editor, nextState);
+  return true;
+}
+
 interface HistoryEditorLike extends EditorLike {
   commands: { undo(): boolean; redo(): boolean };
 }
-
 type HistoryKeyEvent = Pick<
   KeyboardEvent,
   'key' | 'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey'

@@ -35,6 +35,9 @@ regex = "1"
 ignore = "0.4"
 base64 = "0.22"
 encoding_rs = "0.8"
+# 文档历史快照的完整性校验（SHA-256）。Cargo.lock 中已有 0.10.9 的传递依赖，
+# 这里声明为直接依赖，不新增实际下载的 crate。
+sha2 = "0.10"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 tauri-plugin-window-state = "2.4.1"
 # tauri-plugin-store 已移除：配置统一 ~/.md-writer/（Rust commands/config.rs 管理）

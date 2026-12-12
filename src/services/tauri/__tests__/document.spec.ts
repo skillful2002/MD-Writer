@@ -46,6 +46,8 @@ describe('tauri document service', () => {
       expectedLastModifiedMs: 99,
       force: true,
       encoding: undefined,
+      reason: 'manual',
+      history: undefined,
     });
   });
 
@@ -60,6 +62,9 @@ describe('tauri document service', () => {
       expectedLastModifiedMs: undefined,
       force: false,
       encoding: undefined,
+      // 缺省 manual：自动保存节流只对显式 auto 生效
+      reason: 'manual',
+      history: undefined,
     });
   });
 

@@ -148,6 +148,8 @@ fn build_menu(
     let file_save = MenuItem::with_id(app, "file.save", "保存", true, save_accel.as_deref())?;
     let file_save_as = MenuItem::with_id(app, "file.saveAs", "另存为...", true, save_as_accel.as_deref())?;
     let file_save_all = MenuItem::with_id(app, "file.saveAll", "全部保存", true, save_all_accel.as_deref())?;
+    // 无默认加速键：历史版本是低频操作，避免占用快捷键位
+    let file_document_history = MenuItem::with_id(app, "file.documentHistory", "历史版本...", true, None::<&str>)?;
     let file_close_tab = MenuItem::with_id(app, "file.closeTab", "关闭标签", true, close_tab_accel.as_deref())?;
     let file_close_other_tabs = MenuItem::with_id(app, "file.closeOtherTabs", "关闭其他标签", true, None::<&str>)?;
     let export_html = MenuItem::with_id(app, "export.html", "导出为 HTML", true, export_html_accel.as_deref())?;
@@ -168,6 +170,7 @@ fn build_menu(
         &file_save,
         &file_save_as,
         &file_save_all,
+        &file_document_history,
         &sep2,
         &export_html,
         &export_pdf,

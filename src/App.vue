@@ -19,6 +19,8 @@ import ImageFullscreenOverlay from './components/Editor/ImageFullscreenOverlay.v
 import ImagePreviewView from './components/Editor/ImagePreviewView.vue';
 import ShortcutsModal from './components/Editor/ShortcutsModal.vue';
 import AboutModal from './components/AboutModal.vue';
+import HistoryPanel from './components/History/HistoryPanel.vue';
+import { message as showDialogMessage } from './services/tauri/dialog';
 import Sidebar from './components/Editor/Sidebar.vue';
 import SourceEditorView from './components/Editor/SourceEditorView.vue';
 import TabBar from './components/Editor/TabBar.vue';
@@ -684,6 +686,20 @@ const windowSession = useAppWindowSession({
 
 const isAboutModalOpen = ref(false);
 
+// ── 历史版本面板 ──────────────────────────────────────────────
+const isHistoryPanelOpen = ref(false);
+
+function handleDocumentHistory() {
+  if (!currentFilePath.value) {
+    void showDialogMessage('当前没有打开文档，无法查看历史版本。', {
+      title: '历史版本',
+      kind: 'info',
+    });
+    return;
+  }
+  isHistoryPanelOpen.value = true;
+}
+
 // ── 跳转到行（Ctrl/Cmd+G）─────────────────────────────────────
 // 三种模式共用一个输入框：编辑 / 阅读模式走 TipTap 的 gotoLine，
 // 源码模式走 textarea 的 gotoLine；行数与当前行按当前模式取。
@@ -758,6 +774,7 @@ const { executeCommand } = useCommandDispatcher({
   handleOpenFolder,
   handleSave: documentSession.saveCurrentDocument,
   handleSaveAs: documentSession.saveCurrentDocumentAs,
+  handleDocumentHistory,
   handleOpenNewWindow,
   exportHtml,
   exportPdf,
@@ -1086,6 +1103,12 @@ onUnmounted(() => {
     />
 
     <ShortcutsModal :visible="isShortcutsModalOpen" @close="isShortcutsModalOpen = false" />
+
+    <HistoryPanel
+      v-model:open="isHistoryPanelOpen"
+      :path="currentFilePath ?? null"
+      :reload-tab="documentSession.loadDocumentIntoTab"
+    />
 
     <AboutModal :visible="isAboutModalOpen" @close="isAboutModalOpen = false" />
 

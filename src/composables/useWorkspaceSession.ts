@@ -236,9 +236,21 @@ export function useWorkspaceSession(options: WorkspaceSessionOptions) {
       // 所有指向旧路径的标签一起改（重命名目录时，目录内标签也要跟着改）。
       // 折叠状态按路径存，路径变了要一并迁移，否则折叠记录成为孤儿。
       migrateEntryPaths(path, renamed.path);
+      await reportHistoryWarning(renamed.historyWarning);
     } catch (error) {
       await message(`重命名失败: ${String(error)}`, { title: '错误', kind: 'error' });
     }
+  }
+
+  /**
+   * 历史快照同步失败：文件操作已经成功，这里只做提示，绝不能把结果报成失败。
+   * 出现频率极低（磁盘只读、回收站不可用），用模态框提醒一次是值得的——
+   * 否则用户会以为历史版本还在，需要时才发现丢了。
+   */
+  async function reportHistoryWarning(warning?: string) {
+    if (!warning) return;
+    console.warn('[workspace] 历史版本同步失败:', warning);
+    await message(warning, { title: '历史版本', kind: 'warning' });
   }
 
   /**
@@ -321,6 +333,7 @@ export function useWorkspaceSession(options: WorkspaceSessionOptions) {
         // 引用重写属于移动的附加动作：失败不该把「移动成功」报成失败
         console.warn('[workspace] 重写相对引用失败:', error);
       }
+      await reportHistoryWarning(moved.historyWarning);
     } catch (error) {
       await message(`移动失败: ${String(error)}`, { title: '错误', kind: 'error' });
     }
@@ -328,8 +341,10 @@ export function useWorkspaceSession(options: WorkspaceSessionOptions) {
 
   async function deleteEntry(path: string) {
     try {
-      await trashWorkspaceEntry(path);
+      const result = await trashWorkspaceEntry(path);
       await refreshTree();
+      // 历史清理失败不影响删除结果，但要说清「历史没跟文档一起进回收站」
+      await reportHistoryWarning(result?.historyWarning);
       // 保留缓冲区，只打「文件已删除」标记：用户可能还想把内容另存到别处
       const hitIds = tabsStore.dropPath(path);
       if (hitIds.length > 0) {

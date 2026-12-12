@@ -90,7 +90,11 @@ describe('normalizeSettings', () => {
     expect(normalized.lineFocus).toBe(true);
     expect(normalized.autoPair).toBe(false);
     expect(normalized.typewriterScroll).toBe(false);
-    expect(normalized.configVersion).toBe(10);
+    // v11 新增的文档历史字段
+    expect(normalized.historyEnabled).toBe(true);
+    expect(normalized.historyMaxCount).toBe(30);
+    expect(normalized.historyMaxDays).toBe(7);
+    expect(normalized.configVersion).toBe(11);
   });
 
   it('preserves current-format stored themes and updates config version', () => {
@@ -113,7 +117,7 @@ describe('normalizeSettings', () => {
       id: 'custom-42',
       appearance: 'dark',
     });
-    expect(normalized.configVersion).toBe(10);
+    expect(normalized.configVersion).toBe(11);
   });
 
   it('把旧版聚焦模式的 Mod-Shift-f 让位给全文搜索', () => {
@@ -126,7 +130,7 @@ describe('normalizeSettings', () => {
 
     // 新版本里用户主动把聚焦模式设回该键：属于明确选择，不再被迁移覆盖
     const kept = normalizeSettings({
-      configVersion: 10,
+      configVersion: 11,
       customShortcuts: { 'view.focusMode': 'Mod-Shift-f' },
     });
     expect(kept.customShortcuts).toEqual({ 'view.focusMode': 'Mod-Shift-f' });

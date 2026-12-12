@@ -22,6 +22,8 @@ export interface CommandDispatcherOptions {
   handleOpenFolder: () => void | Promise<void>;
   handleSave: () => void | Promise<void> | Promise<boolean> | boolean;
   handleSaveAs: () => void | Promise<void> | Promise<boolean> | boolean;
+  /** 打开当前文档的历史版本面板。 */
+  handleDocumentHistory: () => void | Promise<void>;
   handleOpenNewWindow: (path?: string) => void | Promise<void>;
   exportHtml: () => void | Promise<void>;
   exportPdf: () => void | Promise<void>;
@@ -145,6 +147,9 @@ export function useCommandDispatcher(options: CommandDispatcherOptions) {
         return true;
       case 'file.saveAs':
         await options.handleSaveAs();
+        return true;
+      case 'file.documentHistory':
+        await options.handleDocumentHistory();
         return true;
       case 'file.newWindow':
         await options.handleOpenNewWindow();

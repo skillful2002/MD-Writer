@@ -1,6 +1,7 @@
 mod commands;
 mod error;
 mod events;
+mod fs_utils;
 mod menu;
 mod models;
 mod state;
@@ -342,6 +343,11 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             open_document,
             save_document,
+            list_document_history,
+            read_document_history,
+            restore_document_history,
+            delete_document_history,
+            clear_document_history,
             list_workspace_entries,
             create_workspace_entry,
             rename_workspace_entry,
