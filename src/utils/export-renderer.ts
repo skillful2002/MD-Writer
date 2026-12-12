@@ -5,6 +5,7 @@ export {
   renderExportDocument,
   renderMarkdownToExportHtml,
   renderMarkdownToWechatFragment,
+  renderDocx,
 } from './export';
 
 export type {
@@ -13,6 +14,8 @@ export type {
   ExportInline,
   ExportMark,
   ExportMetadata,
+  DocxImageData,
+  DocxRenderOptions,
   ExportRenderOptions,
   ExportRenderTarget,
   WechatRenderResult,

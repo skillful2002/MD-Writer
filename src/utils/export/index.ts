@@ -7,6 +7,8 @@ import { renderHtmlDocument } from './renderers/html';
 import { renderWechatFragment } from './renderers/wechat';
 
 export { buildExportTree } from './build-export-tree';
+export { renderDocx } from './docx';
+export type { DocxImageData, DocxRenderOptions } from './docx';
 export type * from './model';
 
 export function renderExportDocument(doc: PMNode): ExportDocument {
