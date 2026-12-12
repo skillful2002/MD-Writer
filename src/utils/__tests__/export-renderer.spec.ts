@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createMarkdownCompatSchema } from '../../components/Editor/tiptap/markdown/compat-schema';
+import { parseMarkdown } from '../../components/Editor/tiptap/markdown/parser';
 import {
   buildExportTree,
   renderEditorDocToHtmlDocument,
@@ -47,6 +48,39 @@ function createSemanticDoc() {
     ]),
   ]);
 }
+
+describe('TOC export', () => {
+  it('adds stable heading ids and renders a linked table of contents', async () => {
+    const schema = createMarkdownCompatSchema();
+    const doc = parseMarkdown(schema, '[TOC]\n\n# Hello World\n\n## Hello World\n');
+    const html = await renderEditorDocToHtmlDocument(doc, { themeId: 'blue' });
+
+    expect(html).toContain('id="hello-world"');
+    expect(html).toContain('id="hello-world-1"');
+    expect(html).toContain('href="#hello-world"');
+    expect(html).toContain('href="#hello-world-1"');
+    expect(html).toContain('class="ml-export-toc"');
+
+    const wechat = renderEditorDocToWechatFragment(doc, { themeId: 'blue' });
+    expect(wechat.html).toContain('目录');
+    expect(wechat.html).not.toContain('href="#hello-world"');
+  });
+
+  it('includes nested headings inside callouts and keeps html anchors in sync', async () => {
+    const schema = createMarkdownCompatSchema();
+    const doc = schema.nodes.doc.create(null, [
+      schema.nodes.tocBlock.create(),
+      schema.nodes.callout.create({ type: 'note', title: 'Note' }, [
+        schema.nodes.heading.create({ level: 2 }, [schema.text('Nested Heading')]),
+      ]),
+    ]);
+
+    const html = await renderEditorDocToHtmlDocument(doc);
+    expect(html).toContain('href="#nested-heading"');
+    expect(html).toContain('id="nested-heading"');
+    expect(html).toContain('Nested Heading');
+  });
+});
 
 describe('buildExportTree', () => {
   it('builds semantic headings and keeps stable mark order', () => {
@@ -205,5 +239,48 @@ describe('renderEditorDocToWechatFragment', () => {
 
     expect(result.html).toContain('href="#"');
     expect(result.html).not.toContain('href="javascript:alert(1)"');
+  });
+});
+
+describe('Emoji export', () => {
+  it('renders emoji glyphs in html / wechat / plain text while keeping shortcodes in the AST', async () => {
+    const schema = createMarkdownCompatSchema();
+    const doc = parseMarkdown(schema, 'Hi :smile: :rocket:\n');
+    const tree = buildExportTree(doc);
+
+    expect(tree.blocks[0]).toMatchObject({
+      kind: 'paragraph',
+      inlines: [
+        { kind: 'text', text: 'Hi ' },
+        { kind: 'emoji', shortcode: 'smile', glyph: '😄' },
+        { kind: 'text', text: ' ' },
+        { kind: 'emoji', shortcode: 'rocket', glyph: '🚀' },
+      ],
+    });
+
+    const html = await renderEditorDocToHtmlDocument(doc);
+    expect(html).toContain('class="ml-export-emoji" title=":smile:"');
+    expect(html).toContain('😄');
+    expect(html).toContain('🚀');
+
+    const wechat = renderEditorDocToWechatFragment(doc);
+    expect(wechat.html).toContain('Apple Color Emoji');
+    expect(wechat.html).toContain('😄');
+    expect(wechat.text).toContain('Hi 😄 🚀');
+  });
+});
+
+describe('HTML template export', () => {
+  it('renders custom template with theme variables and content', async () => {
+    const schema = createMarkdownCompatSchema();
+    const doc = parseMarkdown(schema, '# Custom\n\nBody.\n');
+    const html = await renderEditorDocToHtmlDocument(doc, {
+      themeId: 'blue',
+      template: '<html><head>{{themeVars}}</head><body data-title="{{title}}">{{content}}</body></html>',
+    });
+    expect(html).toContain('--md-accent:');
+    expect(html).toContain('data-title="MD Writer Export"');
+    expect(html).toContain('Custom');
+    expect(html).toContain('Body.');
   });
 });

@@ -31,6 +31,7 @@ export type ExportBlock =
   | ExportCallout
   | ExportFootnoteBlock
   | ExportAbbreviationBlock
+  | ExportTocBlock
   | ExportHorizontalRule;
 
 export interface ExportParagraph {
@@ -42,6 +43,19 @@ export interface ExportHeading {
   kind: 'heading';
   level: number;
   inlines: ExportInline[];
+  /** 稳定的锚点 id（同一文档内重复标题自动追加序号）。 */
+  id: string;
+}
+
+export interface ExportTocItem {
+  id: string;
+  level: number;
+  text: string;
+}
+
+export interface ExportTocBlock {
+  kind: 'tocBlock';
+  items: ExportTocItem[];
 }
 
 export interface ExportBlockquote {
@@ -121,7 +135,8 @@ export type ExportInline =
   | ExportImage
   | ExportMathInline
   | ExportWikilink
-  | ExportFootnoteRef;
+  | ExportFootnoteRef
+  | ExportEmoji;
 
 export interface ExportText {
   kind: 'text';
@@ -161,6 +176,13 @@ export interface ExportFootnoteRef {
   marks: ExportMark[];
 }
 
+export interface ExportEmoji {
+  kind: 'emoji';
+  shortcode: string;
+  glyph: string;
+  marks: ExportMark[];
+}
+
 export type ExportMark =
   | { kind: 'bold' }
   | { kind: 'italic' }
@@ -190,6 +212,8 @@ export interface ExportThemeTokens {
 export interface ExportRenderOptions {
   themeId?: string;
   fileName?: string | null;
+  /** 自定义 HTML 模板（完整文档），支持 {{title}} / {{content}} / {{themeVars}} / {{date}} */
+  template?: string | null;
 }
 
 export interface WechatRenderResult {

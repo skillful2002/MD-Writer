@@ -26,6 +26,22 @@ export async function renderHtmlDocument(
     )
     .join('\n');
   const body = await renderBlocks(document.blocks, 'html');
+  const themedBody = `<main class="ml-export-root">${body}</main>`;
+
+  if (options.template?.trim()) {
+    return applyTemplate(options.template, {
+      title: escapeHtml(title),
+      content: themedBody,
+      themeVars: buildThemeVariables(theme),
+      date: new Date().toLocaleDateString('zh-CN'),
+      metaTags,
+      defaultStyles: getHtmlDocumentStyles(
+        theme.accent, theme.accentStrong, theme.accentSoft, theme.text, theme.textMuted,
+        theme.border, theme.surface, theme.surfaceMuted, theme.codeBackground,
+        theme.codeForeground, theme.preBackground, theme.preForeground,
+      ),
+    });
+  }
 
   return [
     '<!doctype html>',
@@ -38,12 +54,42 @@ export async function renderHtmlDocument(
     `<style>${getHtmlDocumentStyles(theme.accent, theme.accentStrong, theme.accentSoft, theme.text, theme.textMuted, theme.border, theme.surface, theme.surfaceMuted, theme.codeBackground, theme.codeForeground, theme.preBackground, theme.preForeground)}</style>`,
     '</head>',
     '<body>',
-    `<main class="ml-export-root">${body}</main>`,
+    themedBody,
     '</body>',
     '</html>',
   ]
     .filter(Boolean)
     .join('\n');
+}
+
+/** 自定义模板占位符替换。未写占位符时给出友好提示，避免静默导出空文档。 */
+function applyTemplate(
+  template: string,
+  values: {
+    title: string;
+    content: string;
+    themeVars: string;
+    date: string;
+    metaTags: string;
+    defaultStyles: string;
+  },
+): string {
+  if (!template.includes('{{content}}')) {
+    return template.replace('</body>', `${values.content}</body>`);
+  }
+  return template
+    .replace(/\{\{title\}\}/g, values.title)
+    .replace(/\{\{content\}\}/g, values.content)
+    .replace(/\{\{themeVars\}\}/g, values.themeVars)
+    .replace(/\{\{date\}\}/g, values.date)
+    .replace(/\{\{metaTags\}\}/g, values.metaTags)
+    .replace(/\{\{defaultStyles\}\}/g, values.defaultStyles);
+}
+
+/** 主题变量以 CSS 自定义属性注入，模板里可直接使用 var(--md-accent) 等。 */
+function buildThemeVariables(theme: ReturnType<typeof getExportThemeTokens>): string {
+  const entries = Object.entries(theme) as [string, string][];
+  return `:root {\n${entries.map(([key, value]) => `  --md-${key.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}: ${value};`).join('\n')}\n}`;
 }
 
 export async function renderBlocks(
@@ -64,7 +110,7 @@ async function renderBlock(block: ExportBlock, target: 'html' | 'wechat'): Promi
     case 'paragraph':
       return `<p class="ml-export-paragraph">${renderInlines(block.inlines, target)}</p>`;
     case 'heading':
-      return `<h${block.level} class="ml-export-heading ml-export-heading-${block.level}">${renderInlines(block.inlines, target)}</h${block.level}>`;
+      return `<h${block.level} id="${escapeAttribute(block.id)}" class="ml-export-heading ml-export-heading-${block.level}">${renderInlines(block.inlines, target)}</h${block.level}>`;
     case 'blockquote':
       return `<blockquote class="ml-export-blockquote">${await renderBlocks(block.blocks, target)}</blockquote>`;
     case 'bulletList':
@@ -98,6 +144,15 @@ async function renderBlock(block: ExportBlock, target: 'html' | 'wechat'): Promi
     case 'abbreviationBlock': {
       const body = await renderBlocks(block.blocks, target);
       return `<div class="ml-export-abbreviation"><span class="ml-export-abbreviation-label">${escapeHtml(block.label)}:</span>${body}</div>`;
+    }
+    case 'tocBlock': {
+      const items = block.items
+        .map(
+          (item) =>
+            `<li class="ml-export-toc-item ml-export-toc-level-${item.level}"><a href="#${escapeAttribute(item.id)}">${escapeHtml(item.text)}</a></li>`,
+        )
+        .join('');
+      return `<nav class="ml-export-toc"><div class="ml-export-toc-title">目录</div><ol class="ml-export-toc-list">${items}</ol></nav>`;
     }
     case 'horizontalRule':
       return '<hr class="ml-export-hr" />';
@@ -197,6 +252,13 @@ function renderBlockSync(block: ExportBlock): string {
       return `<div class="ml-export-footnote"><span class="ml-export-footnote-label">[^${escapeHtml(block.label)}:]</span>${block.blocks.map(renderBlockSync).join('')}</div>`;
     case 'abbreviationBlock':
       return `<div class="ml-export-abbreviation"><span class="ml-export-abbreviation-label">${escapeHtml(block.label)}:</span>${block.blocks.map(renderBlockSync).join('')}</div>`;
+    case 'tocBlock':
+      return `<nav class="ml-export-toc"><div class="ml-export-toc-title">目录</div><ol>${block.items
+        .map(
+          (item) =>
+            `<li class="ml-export-toc-item"><a href="#${escapeAttribute(item.id)}">${escapeHtml(item.text)}</a></li>`,
+        )
+        .join('')}</ol></nav>`;
     case 'horizontalRule':
       return '<hr class="ml-export-hr" />';
   }
@@ -232,6 +294,9 @@ function renderInline(inline: ExportInline, target: 'html' | 'wechat'): string {
     }
     case 'footnoteRef':
       content = `<sup class="ml-export-footnote-ref">[${escapeHtml(inline.label)}]</sup>`;
+      return wrapMarks(content, inline.marks, renderMark);
+    case 'emoji':
+      content = `<span class="ml-export-emoji" title=":${escapeAttribute(inline.shortcode)}:">${escapeHtml(inline.glyph)}</span>`;
       return wrapMarks(content, inline.marks, renderMark);
   }
 }
@@ -521,6 +586,32 @@ function getHtmlDocumentStyles(
       margin-right: 0.5em;
       white-space: nowrap;
     }
+    .ml-export-toc {
+      margin: 1.6em 0;
+      padding: 1.1em 1.4em;
+      border-radius: 16px;
+      border: 1px solid ${border};
+      background: ${surfaceMuted};
+    }
+    .ml-export-toc-title {
+      color: ${accentStrong};
+      font-weight: 700;
+      font-size: 1.1em;
+      margin-bottom: 0.6em;
+    }
+    .ml-export-toc-list {
+      margin: 0;
+      padding-left: 1.4em;
+      line-height: 1.9;
+    }
+    .ml-export-toc-item a {
+      color: ${text};
+      text-decoration: none;
+    }
+    .ml-export-toc-item a:hover {
+      color: ${accentStrong};
+      text-decoration: underline;
+    }
     .ml-export-inline-math,
     .ml-export-math-block {
       overflow-x: auto;
@@ -568,6 +659,44 @@ function getHtmlDocumentStyles(
         margin: 12px auto;
         padding: 24px 18px;
         border-radius: 18px;
+      }
+    }
+    @page {
+      size: A4;
+      margin: 18mm 16mm;
+    }
+    @media print {
+      html, body {
+        background: #fff !important;
+      }
+      .ml-export-root {
+        width: 100%;
+        max-width: 100%;
+        margin: 0;
+        padding: 0;
+        border-radius: 0;
+        box-shadow: none;
+      }
+      .ml-export-heading {
+        break-after: avoid;
+        page-break-after: avoid;
+      }
+      .ml-export-code-block,
+      .ml-export-table-wrap,
+      .ml-export-callout,
+      .ml-export-math-block,
+      .ml-export-mermaid,
+      figure,
+      blockquote {
+        break-inside: avoid;
+        page-break-inside: avoid;
+      }
+      .ml-export-code-block {
+        white-space: pre-wrap;
+        overflow-wrap: break-word;
+      }
+      a {
+        text-decoration: none;
       }
     }
   `;

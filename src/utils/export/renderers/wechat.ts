@@ -74,6 +74,13 @@ function renderBlock(block: ExportBlock, theme: ReturnType<typeof getExportTheme
       return `<section style="margin:1.2em 0;padding:10px 12px;border-left:4px solid ${theme.accent};background:${theme.surfaceMuted};border-radius:8px;font-size:14px;"><span style="color:${theme.accentStrong};font-weight:700;margin-right:6px;">[^${escapeHtml(block.label)}:]</span>${block.blocks.map((child) => renderBlock(child, theme)).join('')}</section>`;
     case 'abbreviationBlock':
       return `<section style="margin:1.2em 0;padding:8px 12px;border-left:4px solid ${theme.accent};background:${theme.surfaceMuted};border-radius:8px;font-size:13px;"><span style="color:${theme.accentStrong};font-weight:700;margin-right:6px;">${escapeHtml(block.label)}:</span>${block.blocks.map((child) => renderBlock(child, theme)).join('')}</section>`;
+    case 'tocBlock':
+      return `<section style="margin:1.4em 0;padding:12px 16px;border-radius:10px;background:${theme.surfaceMuted};"><div style="color:${theme.accentStrong};font-weight:700;margin-bottom:6px;">目录</div>${block.items
+        .map(
+          (item) =>
+            `<p style="margin:0 0 4px;padding-left:${(item.level - 1) * 14}px;color:${theme.text};font-size:14px;line-height:1.7;">${escapeHtml(item.text)}</p>`,
+        )
+        .join('')}</section>`;
     case 'horizontalRule':
       return `<hr style="border:none;border-top:1px solid ${theme.border};margin:1.6em 0;" />`;
   }
@@ -137,6 +144,9 @@ function renderInline(
     }
     case 'footnoteRef':
       content = `<span style="color:${theme.accentStrong};font-size:12px;vertical-align:super;">[${escapeHtml(inline.label)}]</span>`;
+      return wrapMarks(content, inline.marks, (inner, mark) => renderMark(inner, mark, theme));
+    case 'emoji':
+      content = `<span style="font-family:'Apple Color Emoji','Segoe UI Emoji',sans-serif;">${escapeHtml(inline.glyph)}</span>`;
       return wrapMarks(content, inline.marks, (inner, mark) => renderMark(inner, mark, theme));
   }
 }

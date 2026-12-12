@@ -1,4 +1,6 @@
 import type { Mark, Node as PMNode } from '@tiptap/pm/model';
+import { uniqueHeadingId } from '../heading-id';
+import { emojiFor } from '../emoji-shortcodes';
 import type {
   ExportBlock,
   ExportCallout,
@@ -12,17 +14,75 @@ import type {
   ExportMetadata,
   ExportTableCell,
   ExportTableRow,
+  ExportTocItem,
 } from './model';
 
 export function buildExportTree(doc: PMNode): ExportDocument {
   const metadata = extractMetadata(doc);
-  const blocks = buildBlocks(doc);
+  const usedHeadingIds = new Set<string>();
+  const blocks = buildBlocks(doc, usedHeadingIds);
+  const tocItems = collectTocItems(blocks);
+  for (const block of blocks) {
+    if (block.kind === 'tocBlock') block.items = tocItems;
+  }
 
   return {
     kind: 'document',
     metadata,
     blocks,
   };
+}
+
+function collectTocItems(blocks: ExportBlock[]): ExportTocItem[] {
+  const items: ExportTocItem[] = [];
+
+  // 与编辑器里的目录保持一致：引用块 / callout / 脚注 / 列表项 / 表格单元格
+  // 内嵌的标题也要进目录，否则导出目录会漏项。
+  const visit = (list: ExportBlock[]) => {
+    for (const block of list) {
+      if (block.kind === 'heading') {
+        items.push({ id: block.id, level: block.level, text: inlinePlainText(block.inlines) });
+      }
+      if ('blocks' in block) visit(block.blocks);
+      if ('items' in block && block.kind !== 'tocBlock') {
+        for (const item of block.items) {
+          if ('blocks' in item) visit(item.blocks);
+        }
+      }
+      if (block.kind === 'table') {
+        for (const row of block.rows) {
+          for (const cell of row.cells) visit(cell.blocks);
+        }
+      }
+    }
+  };
+
+  visit(blocks);
+  return items;
+}
+
+function inlinePlainText(inlines: ExportInline[]): string {
+  return inlines
+    .map((inline) => {
+      switch (inline.kind) {
+        case 'text':
+          return inline.text;
+        case 'image':
+          return inline.alt;
+        case 'mathInline':
+          return inline.latex;
+        case 'wikilink':
+          return inline.alias || inline.target;
+        case 'footnoteRef':
+          return inline.label;
+        case 'emoji':
+          return inline.glyph;
+        case 'hardBreak':
+          return ' ';
+      }
+    })
+    .join('')
+    .trim();
 }
 
 function extractMetadata(doc: PMNode): ExportMetadata {
@@ -58,11 +118,11 @@ function findFrontmatterNode(doc: PMNode): PMNode | null {
   return frontmatterNode;
 }
 
-function buildBlocks(parent: PMNode): ExportBlock[] {
+function buildBlocks(parent: PMNode, usedHeadingIds: Set<string>): ExportBlock[] {
   const blocks: ExportBlock[] = [];
 
   parent.forEach((child) => {
-    const block = buildBlock(child);
+    const block = buildBlock(child, usedHeadingIds);
     if (block) {
       blocks.push(block);
     }
@@ -71,7 +131,7 @@ function buildBlocks(parent: PMNode): ExportBlock[] {
   return blocks;
 }
 
-function buildBlock(node: PMNode): ExportBlock | null {
+function buildBlock(node: PMNode, usedHeadingIds: Set<string>): ExportBlock | null {
   if (node.type.name === 'frontmatter') {
     return null;
   }
@@ -84,21 +144,22 @@ function buildBlock(node: PMNode): ExportBlock | null {
         kind: 'heading',
         level: typeof node.attrs.level === 'number' ? node.attrs.level : 1,
         inlines: buildInlineContent(node),
+        id: uniqueHeadingId(node.textContent || 'section', usedHeadingIds),
       };
     case 'blockquote':
-      return { kind: 'blockquote', blocks: buildBlocks(node) };
+      return { kind: 'blockquote', blocks: buildBlocks(node, usedHeadingIds) };
     case 'bulletList':
-      return buildList(node, 'bulletList');
+      return buildList(node, usedHeadingIds, 'bulletList');
     case 'orderedList':
       return {
         kind: 'orderedList',
         start: typeof node.attrs.start === 'number' ? node.attrs.start : 1,
-        items: buildListItems(node),
+        items: buildListItems(node, usedHeadingIds),
       };
     case 'taskList':
       return {
         kind: 'taskList',
-        items: buildListItems(node),
+        items: buildListItems(node, usedHeadingIds),
       };
     case 'codeBlock':
       return {
@@ -109,7 +170,7 @@ function buildBlock(node: PMNode): ExportBlock | null {
     case 'table':
       return {
         kind: 'table',
-        rows: buildTableRows(node),
+        rows: buildTableRows(node, usedHeadingIds),
       };
     case 'mathBlock':
       return { kind: 'mathBlock', latex: node.textContent };
@@ -120,20 +181,22 @@ function buildBlock(node: PMNode): ExportBlock | null {
         kind: 'callout',
         calloutType: typeof node.attrs.type === 'string' ? node.attrs.type : 'note',
         title: typeof node.attrs.title === 'string' ? node.attrs.title : '',
-        blocks: buildBlocks(node),
+        blocks: buildBlocks(node, usedHeadingIds),
       } satisfies ExportCallout;
     case 'footnoteBlock':
       return {
         kind: 'footnoteBlock',
         label: typeof node.attrs.label === 'string' ? node.attrs.label : '',
-        blocks: buildBlocks(node),
+        blocks: buildBlocks(node, usedHeadingIds),
       } satisfies ExportFootnoteBlock;
     case 'abbreviationBlock':
       return {
         kind: 'abbreviationBlock',
         label: typeof node.attrs.label === 'string' ? node.attrs.label : '',
-        blocks: buildBlocks(node),
+        blocks: buildBlocks(node, usedHeadingIds),
       } satisfies ExportAbbreviationBlock;
+    case 'tocBlock':
+      return { kind: 'tocBlock', items: [] };
     case 'horizontalRule':
       return { kind: 'horizontalRule' };
     default:
@@ -144,8 +207,8 @@ function buildBlock(node: PMNode): ExportBlock | null {
   }
 }
 
-function buildList(node: PMNode, fallbackKind: 'bulletList'): ExportBlock {
-  const items = buildListItems(node);
+function buildList(node: PMNode, usedHeadingIds: Set<string>, fallbackKind: 'bulletList'): ExportBlock {
+  const items = buildListItems(node, usedHeadingIds);
   const isTaskList = items.length > 0 && items.every((item) => typeof item.checked === 'boolean');
 
   if (isTaskList) {
@@ -161,7 +224,7 @@ function buildList(node: PMNode, fallbackKind: 'bulletList'): ExportBlock {
   };
 }
 
-function buildListItems(node: PMNode): ExportListItem[] {
+function buildListItems(node: PMNode, usedHeadingIds: Set<string>): ExportListItem[] {
   const items: ExportListItem[] = [];
 
   node.forEach((child) => {
@@ -172,14 +235,14 @@ function buildListItems(node: PMNode): ExportListItem[] {
     items.push({
       kind: 'listItem',
       checked: child.type.name === 'taskItem' ? Boolean(child.attrs.checked) : undefined,
-      blocks: buildBlocks(child),
+      blocks: buildBlocks(child, usedHeadingIds),
     });
   });
 
   return items;
 }
 
-function buildTableRows(node: PMNode): ExportTableRow[] {
+function buildTableRows(node: PMNode, usedHeadingIds: Set<string>): ExportTableRow[] {
   const rows: ExportTableRow[] = [];
 
   node.forEach((rowNode) => {
@@ -195,7 +258,7 @@ function buildTableRows(node: PMNode): ExportTableRow[] {
 
       cells.push({
         kind: cellNode.type.name,
-        blocks: buildBlocks(cellNode),
+        blocks: buildBlocks(cellNode, usedHeadingIds),
       });
     });
 
@@ -253,6 +316,16 @@ function buildInlineContent(parent: PMNode): ExportInline[] {
           marks: buildMarks(child.marks),
         });
         return;
+      case 'emoji': {
+        const shortcode = typeof child.attrs.shortcode === 'string' ? child.attrs.shortcode : '';
+        inlines.push({
+          kind: 'emoji',
+          shortcode,
+          glyph: emojiFor(shortcode) || `:${shortcode}:`,
+          marks: buildMarks(child.marks),
+        });
+        return;
+      }
       default:
         if (child.textContent) {
           inlines.push({

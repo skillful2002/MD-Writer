@@ -57,6 +57,8 @@ export function getInlineText(inlines: ExportInline[]): string {
           return inline.alias || inline.target;
         case 'footnoteRef':
           return `[${inline.label}]`;
+        case 'emoji':
+          return inline.glyph;
       }
     })
     .join('');
@@ -92,6 +94,8 @@ export function getBlockText(block: ExportBlock): string {
       return `[${block.label}]: ${block.blocks.map(getBlockText).join(' ')}`.trimEnd();
     case 'abbreviationBlock':
       return `*[${block.label}]: ${block.blocks.map(getBlockText).join(' ')}`.trimEnd();
+    case 'tocBlock':
+      return `目录\n${block.items.map((item) => `${'  '.repeat(Math.max(0, item.level - 1))}${item.text}`).join('\n')}`.trim();
     case 'horizontalRule':
       return '---';
   }
