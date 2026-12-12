@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import type { TabState } from '../../stores/tabs';
 
 const props = defineProps<{
@@ -10,6 +10,10 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'activate', id: string): void;
   (e: 'close', id: string): void;
+  (e: 'close-others', id: string): void;
+  (e: 'close-right', id: string): void;
+  (e: 'close-left', id: string): void;
+  (e: 'close-saved'): void;
   (e: 'move', from: number, to: number): void;
   (e: 'new'): void;
 }>();
@@ -79,6 +83,97 @@ watch(
   },
   { immediate: true },
 );
+
+// ── 右键菜单 ────────────────────────────────────────────────────
+// 菜单挂在 body 上（Teleport）：.tab-bar 是横向滚动容器，菜单放里面会被裁掉。
+const menu = ref<{ visible: boolean; x: number; y: number; tabId: string | null }>({
+  visible: false,
+  x: 0,
+  y: 0,
+  tabId: null,
+});
+const menuEl = ref<HTMLElement | null>(null);
+const menuPos = ref({ left: 0, top: 0 });
+
+/** 被右键的那个标签在数组里的下标，-1 表示菜单没打开。 */
+const menuIndex = computed(() => {
+  const id = menu.value.tabId;
+  return id ? props.tabs.findIndex((tab) => tab.id === id) : -1;
+});
+
+const canCloseOthers = computed(() => menuIndex.value >= 0 && props.tabs.length > 1);
+const canCloseRight = computed(
+  () => menuIndex.value >= 0 && menuIndex.value < props.tabs.length - 1,
+);
+const canCloseLeft = computed(() => menuIndex.value > 0);
+const canCloseSaved = computed(() => props.tabs.some((tab) => !tab.isDirty));
+
+/** 贴边时把菜单拉回视口内，避免右键窗口右下角的标签时菜单被裁掉。 */
+function fitMenu(x: number, y: number) {
+  const margin = 8;
+  const rect = menuEl.value?.getBoundingClientRect();
+  const width = rect?.width ?? 160;
+  const height = rect?.height ?? 190;
+  return {
+    left: Math.max(margin, Math.min(x, window.innerWidth - margin - width)),
+    top: Math.max(margin, Math.min(y, window.innerHeight - margin - height)),
+  };
+}
+
+function openMenu(event: MouseEvent, tab: TabState) {
+  // 阻止冒泡：document 上的「点别处关闭」监听会立刻把刚打开的菜单关掉
+  event.stopPropagation();
+  menu.value = { visible: true, x: event.clientX, y: event.clientY, tabId: tab.id };
+  menuPos.value = { left: event.clientX, top: event.clientY };
+  void nextTick(() => {
+    menuPos.value = fitMenu(menu.value.x, menu.value.y);
+  });
+}
+
+function closeMenu() {
+  menu.value.visible = false;
+}
+
+type MenuAction = 'close' | 'close-others' | 'close-right' | 'close-left' | 'close-saved';
+
+function runMenuAction(action: MenuAction) {
+  const id = menu.value.tabId;
+  // 先关菜单再执行：关闭流程会弹确认框，菜单留着会挡在上面
+  closeMenu();
+  if (action === 'close-saved') {
+    emit('close-saved');
+    return;
+  }
+  if (!id) return;
+  if (action === 'close') emit('close', id);
+  else if (action === 'close-others') emit('close-others', id);
+  else if (action === 'close-right') emit('close-right', id);
+  else emit('close-left', id);
+}
+
+function onMenuKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape' && menu.value.visible) {
+    closeMenu();
+  }
+}
+
+// 点击别处 / 失焦 / 缩放 / 滚动（含标签栏横向滚动）都关掉菜单，
+// 否则菜单会停在已经移位的位置上
+onMounted(() => {
+  document.addEventListener('click', closeMenu);
+  document.addEventListener('keydown', onMenuKeydown);
+  window.addEventListener('blur', closeMenu);
+  window.addEventListener('resize', closeMenu);
+  window.addEventListener('scroll', closeMenu, true);
+});
+
+onUnmounted(() => {
+  document.removeEventListener('click', closeMenu);
+  document.removeEventListener('keydown', onMenuKeydown);
+  window.removeEventListener('blur', closeMenu);
+  window.removeEventListener('resize', closeMenu);
+  window.removeEventListener('scroll', closeMenu, true);
+});
 </script>
 
 <template>
@@ -98,6 +193,7 @@ watch(
       draggable="true"
       @click="emit('activate', tab.id)"
       @mousedown.middle.prevent="emit('close', tab.id)"
+      @contextmenu.prevent="openMenu($event, tab)"
       @dragstart="onDragStart(index, $event)"
       @dragover="onDragOver(index, $event)"
       @drop="onDrop(index)"
@@ -125,6 +221,59 @@ watch(
       </svg>
     </button>
   </div>
+
+  <Teleport to="body">
+    <div
+      v-if="menu.visible"
+      ref="menuEl"
+      class="tab-menu"
+      role="menu"
+      :style="{ left: `${menuPos.left}px`, top: `${menuPos.top}px` }"
+      @click.stop
+      @contextmenu.prevent
+    >
+      <button type="button" class="tab-menu-item" role="menuitem" @click="runMenuAction('close')">
+        关闭
+      </button>
+      <button
+        type="button"
+        class="tab-menu-item"
+        role="menuitem"
+        :disabled="!canCloseOthers"
+        @click="runMenuAction('close-others')"
+      >
+        关闭其他
+      </button>
+      <button
+        type="button"
+        class="tab-menu-item"
+        role="menuitem"
+        :disabled="!canCloseRight"
+        @click="runMenuAction('close-right')"
+      >
+        关闭右侧
+      </button>
+      <button
+        type="button"
+        class="tab-menu-item"
+        role="menuitem"
+        :disabled="!canCloseLeft"
+        @click="runMenuAction('close-left')"
+      >
+        关闭左侧
+      </button>
+      <div class="tab-menu-separator"></div>
+      <button
+        type="button"
+        class="tab-menu-item"
+        role="menuitem"
+        :disabled="!canCloseSaved"
+        @click="runMenuAction('close-saved')"
+      >
+        关闭已保存
+      </button>
+    </div>
+  </Teleport>
 </template>
 
 <style scoped>
@@ -257,5 +406,49 @@ watch(
 .tab-new:hover {
   color: var(--text-color);
   background-color: color-mix(in srgb, var(--text-color) 10%, transparent);
+}
+
+/* 右键菜单：Teleport 到 body，不受标签栏横向滚动裁剪 */
+.tab-menu {
+  position: fixed;
+  z-index: 1000;
+  min-width: 148px;
+  padding: 4px 0;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background-color: var(--bg-color);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+  font-size: 13px;
+  color: var(--text-color);
+  user-select: none;
+}
+
+.tab-menu-item {
+  display: block;
+  width: 100%;
+  padding: 7px 14px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.1s ease;
+}
+
+.tab-menu-item:hover:not(:disabled) {
+  background-color: color-mix(in srgb, var(--primary-color) 16%, transparent);
+}
+
+.tab-menu-item:disabled {
+  color: var(--muted-color);
+  opacity: 0.5;
+  cursor: default;
+}
+
+.tab-menu-separator {
+  height: 1px;
+  margin: 4px 0;
+  background-color: var(--border-color);
 }
 </style>

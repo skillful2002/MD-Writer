@@ -7,6 +7,10 @@ import { createTab, type TabState } from '../../../stores/tabs';
 const handlers = {
   activate: vi.fn(),
   close: vi.fn(),
+  closeOthers: vi.fn(),
+  closeRight: vi.fn(),
+  closeLeft: vi.fn(),
+  closeSaved: vi.fn(),
   move: vi.fn(),
   newTab: vi.fn(),
 };
@@ -26,6 +30,10 @@ function mountTabBar(tabs: TabState[], activeId: string) {
         activeId: state.activeId,
         onActivate: handlers.activate,
         onClose: handlers.close,
+        onCloseOthers: handlers.closeOthers,
+        onCloseRight: handlers.closeRight,
+        onCloseLeft: handlers.closeLeft,
+        onCloseSaved: handlers.closeSaved,
         onMove: handlers.move,
         onNew: handlers.newTab,
       }),
@@ -179,5 +187,101 @@ describe('TabBar', () => {
     const [target] = scrollIntoView.mock.contexts;
     expect((target as HTMLElement).getAttribute('data-tab-id')).toBe('t2');
     expect(tabEl(el, 't2').classList.contains('is-active')).toBe(true);
+  });
+
+  // ── 右键菜单 ──────────────────────────────────────────────
+
+  /** 在标签上右键并等一帧渲染（菜单 Teleport 到 body，从 document 上取）。 */
+  async function openContextMenu(container: HTMLElement, id: string) {
+    tabEl(container, id).dispatchEvent(
+      new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 120, clientY: 60 }),
+    );
+    await nextTick();
+    return document.querySelector<HTMLElement>('.tab-menu');
+  }
+
+  function menuItems(): HTMLButtonElement[] {
+    return [...document.querySelectorAll<HTMLButtonElement>('.tab-menu .tab-menu-item')];
+  }
+
+  it('右键标签弹出五项菜单，左右关闭按位置禁用', async () => {
+    const { host: el } = mountTabBar(
+      [makeTab('t1', '/docs/a.md'), makeTab('t2', '/docs/b.md'), makeTab('t3', '/docs/c.md')],
+      't1',
+    );
+
+    expect(await openContextMenu(el, 't1')).not.toBeNull();
+    expect(menuItems().map((item) => item.textContent?.trim())).toEqual([
+      '关闭',
+      '关闭其他',
+      '关闭右侧',
+      '关闭左侧',
+      '关闭已保存',
+    ]);
+    // 第一个标签：右侧可以关，左侧没有东西可关
+    expect(menuItems()[2].disabled).toBe(false);
+    expect(menuItems()[3].disabled).toBe(true);
+
+    await openContextMenu(el, 't3');
+    // 最后一个标签：没有右侧
+    expect(menuItems()[2].disabled).toBe(true);
+    expect(menuItems()[3].disabled).toBe(false);
+  });
+
+  it('单标签时关闭其他与左右两侧都禁用，关闭已保存仍可用', async () => {
+    const { host: el } = mountTabBar([makeTab('t1', '/docs/a.md')], 't1');
+
+    await openContextMenu(el, 't1');
+
+    expect(menuItems()[1].disabled).toBe(true);
+    expect(menuItems()[2].disabled).toBe(true);
+    expect(menuItems()[3].disabled).toBe(true);
+    expect(menuItems()[4].disabled).toBe(false);
+  });
+
+  it('点击菜单项发出对应事件并收起菜单', async () => {
+    const { host: el } = mountTabBar(
+      [makeTab('t1', '/docs/a.md'), makeTab('t2', '/docs/b.md'), makeTab('t3', '/docs/c.md')],
+      't2',
+    );
+
+    await openContextMenu(el, 't2');
+    menuItems()[1].dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await nextTick();
+    expect(handlers.closeOthers).toHaveBeenCalledWith('t2');
+    expect(document.querySelector('.tab-menu')).toBeNull();
+
+    await openContextMenu(el, 't2');
+    menuItems()[2].dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await nextTick();
+    expect(handlers.closeRight).toHaveBeenCalledWith('t2');
+
+    await openContextMenu(el, 't2');
+    menuItems()[3].dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await nextTick();
+    expect(handlers.closeLeft).toHaveBeenCalledWith('t2');
+
+    await openContextMenu(el, 't2');
+    menuItems()[4].dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await nextTick();
+    expect(handlers.closeSaved).toHaveBeenCalledTimes(1);
+  });
+
+  it('全是脏标签时关闭已保存禁用，按 Esc 收起菜单', async () => {
+    const { host: el } = mountTabBar(
+      [
+        makeTab('t1', '/docs/a.md', { isDirty: true }),
+        makeTab('t2', '/docs/b.md', { isDirty: true }),
+      ],
+      't1',
+    );
+
+    await openContextMenu(el, 't1');
+    expect(menuItems()[4].disabled).toBe(true);
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    await nextTick();
+
+    expect(document.querySelector('.tab-menu')).toBeNull();
   });
 });

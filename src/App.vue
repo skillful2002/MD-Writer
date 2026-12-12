@@ -482,6 +482,24 @@ async function handleTabClose(id: string) {
   await documentSession.requestCloseTab(id);
 }
 
+// 右键菜单的批量关闭：脏标签逐个走与 ⌘W 相同的「保存 / 不保存 / 取消」确认，
+// 任一处取消即停止后续关闭
+async function handleTabCloseOthers(id: string) {
+  await documentSession.closeOtherTabs(id);
+}
+
+async function handleTabCloseRight(id: string) {
+  await documentSession.closeTabsToRight(id);
+}
+
+async function handleTabCloseLeft(id: string) {
+  await documentSession.closeTabsToLeft(id);
+}
+
+function handleTabCloseSaved() {
+  documentSession.closeSavedTabs();
+}
+
 function handleTabMove(from: number, to: number) {
   tabsStore.move(from, to);
 }
@@ -803,6 +821,10 @@ onUnmounted(() => {
           :active-id="activeTabId"
           @activate="handleTabActivate"
           @close="handleTabClose"
+          @close-others="handleTabCloseOthers"
+          @close-right="handleTabCloseRight"
+          @close-left="handleTabCloseLeft"
+          @close-saved="handleTabCloseSaved"
           @move="handleTabMove"
           @new="handleTabNew"
         />

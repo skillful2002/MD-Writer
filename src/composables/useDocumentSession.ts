@@ -480,25 +480,73 @@ export function useDocumentSession(options: DocumentSessionOptions = {}) {
     return true;
   }
 
-  /** 关闭全部标签（关闭文件夹语义）：任一标签用户取消则停止后续关闭。 */
-  async function closeAllTabs(): Promise<boolean> {
-    for (const tab of [...tabsStore.tabs]) {
-      if (!tabsStore.tabs.some((item) => item.id === tab.id)) continue;
+  /**
+   * 按给定顺序逐个关闭一组标签：脏标签走与 ⌘W 相同的确认流程，
+   * 任一标签用户取消（或保存失败）即停止后续关闭。
+   */
+  async function closeTabsSequentially(targets: TabState[]): Promise<boolean> {
+    for (const target of targets) {
+      // 前一轮关闭可能已把它带走（如另存为时同路径标签被合并），跳过不存在的
+      if (!tabsStore.tabs.some((item) => item.id === target.id)) continue;
       // 整批关闭是显式操作，用户再次发起就该重新询问，不受取消冷却影响
-      if (!(await requestCloseTab(tab.id, { ignoreCooldown: true }))) return false;
+      if (!(await requestCloseTab(target.id, { ignoreCooldown: true }))) return false;
     }
     return true;
   }
 
-  /** 关闭除指定标签外的所有标签：脏标签逐个确认，取消则停止后续关闭。 */
+  /** 关闭全部标签（关闭文件夹语义）：任一标签用户取消则停止后续关闭。 */
+  async function closeAllTabs(): Promise<boolean> {
+    return closeTabsSequentially([...tabsStore.tabs]);
+  }
+
+  /**
+   * 关闭除指定标签外的所有标签。
+   *
+   * 活动标签仍存活时不动焦点——右键菜单可以在非活动标签上触发，关掉周围的标签
+   * 不应该顺手把你正在看的那篇切走。只有当活动标签被一并关掉时，才把焦点交给
+   * 保留的那个（`removeTab` 只会选邻近标签，未必是它）。
+   */
   async function closeOtherTabs(keepId: string): Promise<boolean> {
-    for (const tab of [...tabsStore.tabs]) {
-      if (tab.id === keepId) continue;
-      if (!tabsStore.tabs.some((item) => item.id === tab.id)) continue;
-      if (!(await requestCloseTab(tab.id, { ignoreCooldown: true }))) return false;
+    const activeBefore = tabsStore.activeTabId;
+    const closed = await closeTabsSequentially(
+      tabsStore.tabs.filter((tab) => tab.id !== keepId),
+    );
+    if (closed && !tabsStore.tabs.some((tab) => tab.id === activeBefore)) {
+      tabsStore.activate(keepId);
     }
-    tabsStore.activate(keepId);
-    return true;
+    return closed;
+  }
+
+  /** 关闭指定标签右侧的全部标签（从最近的一个开始，确认顺序更符合直觉）。 */
+  async function closeTabsToRight(id: string): Promise<boolean> {
+    const index = tabsStore.tabs.findIndex((tab) => tab.id === id);
+    if (index < 0) return false;
+    return closeTabsSequentially(tabsStore.tabs.slice(index + 1));
+  }
+
+  /** 关闭指定标签左侧的全部标签（同样从最近的一个开始）。 */
+  async function closeTabsToLeft(id: string): Promise<boolean> {
+    const index = tabsStore.tabs.findIndex((tab) => tab.id === id);
+    if (index < 0) return false;
+    return closeTabsSequentially(tabsStore.tabs.slice(0, index).reverse());
+  }
+
+  /**
+   * 关闭所有「已保存」的标签：没有可丢弃的修改，不弹确认；脏标签原样保留。
+   *
+   * 先 flush 每个标签：刚打完字时内容还在 300ms 防抖窗口里，`isDirty` 仍是 false，
+   * 直接按当前状态筛会把这段输入当成「已保存」一并关掉。
+   */
+  function closeSavedTabs(): void {
+    const snapshot = [...tabsStore.tabs];
+    for (const tab of snapshot) {
+      options.flushTab?.(tab.id);
+    }
+    for (const tab of snapshot) {
+      const current = tabsStore.tabs.find((item) => item.id === tab.id);
+      if (!current || current.isDirty) continue;
+      tabsStore.removeTab(current.id);
+    }
   }
 
   function clearExternalWarning() {
@@ -640,6 +688,9 @@ export function useDocumentSession(options: DocumentSessionOptions = {}) {
     requestCloseTab,
     closeAllTabs,
     closeOtherTabs,
+    closeTabsToRight,
+    closeTabsToLeft,
+    closeSavedTabs,
     handleWorkspaceChange,
   };
 }

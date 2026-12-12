@@ -553,4 +553,90 @@ describe('useDocumentSession', () => {
     expect(tabs.activeTab.path).toBeNull();
     expect(tabs.activeTab.content).toBe('');
   });
+
+  async function openThreeTabs() {
+    openDocumentMock.mockImplementation(async (path: string) => ({
+      path,
+      content: 'x',
+      lastModifiedMs: 100,
+      encoding: 'utf-8',
+    }));
+
+    const session = await loadSession();
+    const tabs = await store();
+    await session.openDocumentWithPrompt('/tmp/a.md');
+    await session.openDocumentWithPrompt('/tmp/b.md');
+    await session.openDocumentWithPrompt('/tmp/c.md');
+    return { session, tabs };
+  }
+
+  it('closes only the tabs to the right of the given one', async () => {
+    const { session, tabs } = await openThreeTabs();
+    const middle = tabs.tabs.find((tab) => tab.path === '/tmp/b.md');
+
+    await expect(session.closeTabsToRight(middle!.id)).resolves.toBe(true);
+
+    expect(tabs.tabs.map((tab) => tab.path)).toEqual(['/tmp/a.md', '/tmp/b.md']);
+  });
+
+  it('closes only the tabs to the left of the given one', async () => {
+    const { session, tabs } = await openThreeTabs();
+    const last = tabs.tabs.find((tab) => tab.path === '/tmp/c.md');
+
+    await expect(session.closeTabsToLeft(last!.id)).resolves.toBe(true);
+
+    expect(tabs.tabs.map((tab) => tab.path)).toEqual(['/tmp/c.md']);
+  });
+
+  it('asks before closing a dirty tab on the right and stops on cancel', async () => {
+    const { session, tabs } = await openThreeTabs();
+    const first = tabs.tabs.find((tab) => tab.path === '/tmp/a.md');
+    const second = tabs.tabs.find((tab) => tab.path === '/tmp/b.md');
+
+    tabs.updateContent(second!.id, 'draft');
+    tabs.markUserEdit(second!.id);
+    messageMock.mockResolvedValue('取消');
+
+    await expect(session.closeTabsToRight(first!.id)).resolves.toBe(false);
+
+    expect(messageMock).toHaveBeenCalledTimes(1);
+    expect(tabs.tabs.map((tab) => tab.path)).toEqual(['/tmp/a.md', '/tmp/b.md', '/tmp/c.md']);
+  });
+
+  it('closes saved tabs and keeps dirty ones', async () => {
+    const { session, tabs } = await openThreeTabs();
+    const second = tabs.tabs.find((tab) => tab.path === '/tmp/b.md');
+    tabs.updateContent(second!.id, 'draft');
+    tabs.markUserEdit(second!.id);
+
+    session.closeSavedTabs();
+
+    expect(tabs.tabs.map((tab) => tab.path)).toEqual(['/tmp/b.md']);
+    // 已保存的标签不需要确认
+    expect(messageMock).not.toHaveBeenCalled();
+  });
+
+  it('keeps focus on the surviving active tab when closing others', async () => {
+    const { session, tabs } = await openThreeTabs();
+    const keep = tabs.tabs.find((tab) => tab.path === '/tmp/b.md');
+    tabs.activate(keep!.id);
+
+    await expect(session.closeOtherTabs(keep!.id)).resolves.toBe(true);
+
+    expect(tabs.tabs.map((tab) => tab.path)).toEqual(['/tmp/b.md']);
+    // 活动标签本身就是保留的那个，焦点不该被切走
+    expect(tabs.activeTabId).toBe(keep!.id);
+  });
+
+  it('moves focus to the kept tab when the active one is closed as "other"', async () => {
+    const { session, tabs } = await openThreeTabs();
+    const keep = tabs.tabs.find((tab) => tab.path === '/tmp/a.md');
+    const active = tabs.tabs.find((tab) => tab.path === '/tmp/c.md');
+    tabs.activate(active!.id);
+
+    await expect(session.closeOtherTabs(keep!.id)).resolves.toBe(true);
+
+    expect(tabs.tabs.map((tab) => tab.path)).toEqual(['/tmp/a.md']);
+    expect(tabs.activeTabId).toBe(keep!.id);
+  });
 });
