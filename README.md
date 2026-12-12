@@ -41,6 +41,7 @@
 - **WYSIWYG editing**: powered by TipTap / ProseMirror, with editable rendered blocks for code, tables, math, Mermaid diagrams, callouts, and more — no constant switching between source and preview.
 - **Local-first**: documents, images, and workspaces stay on your machine. Pasted or dropped images are saved into a `.images/` folder next to the document and referenced by relative path.
 - **Source / editor dual mode**: switching modes preserves the cursor line, and the editor shows source line numbers for precise verification.
+- **Tabs**: switch documents from the tab bar with drag-to-reorder, middle-click close, an unsaved marker, and Save All. Each tab keeps its own undo history, cursor, and scroll position, and reopened sessions are restored on restart (including unsaved content).
 - **Desktop-native experience**: multi-window editing, persisted window state, native menus, and system printing.
 - **Export**: WeChat-formatted and HTML export — the frontend renders export-ready content while the native layer handles printing and file writes.
 - **AI assistant (off by default)**: the bottom-right AI Dock supports streaming Markdown replies, stopping generation, follow-up questions, and iterative sessions. AI output is presented as a suggestion and is inserted into the document only after confirmation.

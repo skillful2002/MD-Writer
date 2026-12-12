@@ -177,8 +177,18 @@ MD Writer 是一款跨平台 Markdown 编辑器，目标是用桌面原生边界
 
 ### P7：文档组织（当前与 Typora 差距最大的一块）
 
-- [ ] 多标签页：`src/stores/file.ts` 由单文档模型改为 `tabs[] + activeTabId`，
-      标题栏下方新增标签栏，支持拖拽排序、中键关闭、未保存标记
+- [x] 多标签页（2026-12-12 完成）：`src/stores/tabs.ts` 落为唯一真相源
+      （`tabs[] + activeTabId`），`src/stores/file.ts` 降级为「活动标签投影层」，
+      保留 `currentFile` / `hasUserEdit` 等旧 API 不动。标签栏 `TabBar.vue` 支持拖拽排序、
+      中键关闭、未保存标记、`+` 新建与溢出横向滚动。编辑器改为**每个标签一个常驻实例**
+      （`v-for` 面板 + `visibility:hidden` + `inert`），切标签不销毁实例，撤销栈/光标/滚动
+      随标签保留（`display:none` 会让 ProseMirror 测量失效，故不用）。关闭标签、关闭其他、
+      全部保存走统一的三按钮确认；关闭文件夹 = 关闭全部标签；图片打开为独立图片标签。
+      窗口会话持久化到 `~/.md-writer/sessions/<window label>.json`（Rust `session.rs` 原子写，
+      读到损坏 JSON 按空会话启动），重启恢复标签顺序、活动项、光标与未保存内容。
+      命令与菜单新增 `file.closeTab`(⌘W) / `file.closeOtherTabs` / `file.saveAll`(⌘⌥S) /
+      `tab.next`(⌘⇧]) / `tab.previous`(⌘⇧[) 与 `tab.jump1..9`（默认无快捷键：
+      ⌘数字撞标题命令，⌥数字在 macOS 被 Option 改写成特殊字符）。
 - [ ] 跨文件全文搜索：Rust 新增 `workspace.search`，结果面板按文件分组、显示行号与上下文
 - [x] 标题折叠（2026-12-11 完成）：`extensions/heading-fold.ts` 在标题左侧 gutter
       渲染折叠按钮（默认「▾ H1」，折叠后「▸ H1」），点击折叠该标题「管辖区间」内的

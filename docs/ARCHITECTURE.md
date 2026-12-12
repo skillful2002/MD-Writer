@@ -95,6 +95,38 @@ Native Plugins / OS APIs
 
 `save_document` 在 Rust 内统一做冲突检测；冲突时返回结构化错误 `code = "document_conflict"`。
 
+### Tabs（多标签）
+
+- 真相源是 `src/stores/tabs.ts` 的 `tabs: TabState[]` + `activeTabId`；`src/stores/file.ts`
+  降级为「活动标签投影层」，保留 `currentFile` / `hasUserEdit` 等旧 API 供编辑器、AI、
+  导出等既有调用点继续使用，写操作全部落到活动标签
+- `TabState` 持有 `content` / `baseline` / `isDirty` / `hasUserEdit` / `cursor` / `scrollTop` /
+  `outline` / `wordCount` / `view`（源码模式、图片预览、搜索状态）/ `fileDeleted`
+- 脏判定固定为 `hasUserEdit && normalize(content) !== normalize(baseline)`：
+  编辑器挂载时会把序列化结果写回 `baseline`（消除 parser/serializer 归一化差异），
+  只看内容比较会让刚恢复的脏标签瞬间变干净
+- 每条路径只允许一个文档标签（`openOrActivate` 去重）；空白未命名标签会被打开的文件顶替
+- 上限 `MAX_OPEN_TABS = 30`，超出时提示先关标签，不做静默驱逐（驱逐会丢未保存内容）
+- 关闭协议（`useDocumentSession.requestCloseTab`）有两道防重：
+  1. **按标签的重入锁**：同一标签的并发关闭请求复用第一个确认流程，不重复弹框
+     （macOS 菜单 `⌘W` accelerator 与前端 keydown 可能同时到达）；
+  2. **取消冷却（1s，滑动）**：用户点「取消」后窗口内的重复请求直接按取消处理，
+     每次被忽略都把窗口往后推——按住 `⌘W` 或模态框关闭后系统投递积压按键时，
+     不会「关掉一个确认框又冒一个」。`closeAllTabs` / `closeOtherTabs` 显式遍历
+     传 `ignoreCooldown`，整批关闭不受冷却影响。
+  关闭标签后 `⌘W` 语义：仅当只剩一个空白未命名标签时命令返回 false，按键回退给
+  原生窗口关闭；用户取消或保存失败时返回 true 吃掉按键，否则会继续触发窗口关闭确认。
+
+### Session（窗口会话）
+
+- 命令：`read_session(label)` -> `payload`、`write_session(label, payload)`、`clear_session(label)`
+- 位置 `~/.md-writer/sessions/<label>.json`，`label` 来自窗口，非法字符替换为 `_`
+- Rust 侧用 `serde_json::Value` 承载 payload（加字段不必改 Rust），原子写 + 读到损坏 JSON
+  返回 `Null`（会话是尽力而为，坏文件不能阻塞启动）
+- 前端 `services/tauri/session.ts` 做防御式解析（`parseSession`），
+  `composables/useTabsSession.ts` 负责恢复与防抖写入（500ms + 15s 保底 + 关窗口前 flush）
+- 会话只存结构、未保存内容与光标/滚动，不存 asset URL 与撤销栈
+
 ### Workspace
 
 - `list_workspace_entries(rootPath)` -> `WorkspaceEntry[]`
@@ -207,6 +239,31 @@ Native Plugins / OS APIs
 - 每个窗口拥有自己的前端状态
 - 待处理的新窗口打开请求由 Rust 按窗口 label 存储并消费一次
 - 窗口状态持久化由 `plugin-window-state` 负责
+- 每个窗口的标签会话按 window label 独立落盘（`sessions/<label>.json`），互不覆盖
+
+### 标签切换与编辑器实例
+
+- **每个访问过的标签保留一个常驻 `MarkdownEditor` 实例**（`v-for` 面板 + `Map<tabId, 实例>`），
+  切标签只切可见性（`visibility: hidden` + `inert`），不销毁实例。这是「撤销栈跨标签保留」的
+  唯一可行方案：重挂载必然销毁 ProseMirror，undo 历史随之丢失
+- 不能用 `display: none` 隐藏：它会让 ProseMirror 的 `coordsAtPos` / `scrollHeight` 失效，
+  切回来滚动位置就丢了
+- 切换协议（`App.vue` 里对 `activeTabId` 的 watch）：切走前 `flushTab`（落防抖内容）并记
+  `scrollTop` → 标记已激活 → 投影字数/光标/大纲 → 首次挂载 `setCursorLine` + `setScrollTop`，
+  之后只 `focus()`
+- 编辑回写按 `tabId` 定位（`tabs.updateContent(tabId, …)`），迟到事件按标签丢弃
+- 图片打开是**独立图片标签**（`createImageTab`，同图去重），不再占用文档标签视图
+- 已知限制：源码模式 ↔ 富文本模式互切需要 `setContent` 灌回，那一步会产生新事务，
+  撤销不能跨过它（与多标签改造前持平）；同一视图模式内切换标签，撤销栈完整
+
+### 会话恢复
+
+1. `useTabsSession.restoreSession()` 在**窗口打开参数之前**执行：先恢复标签，
+   再把启动参数/拖入的文件叠加打开，顺序反过来会让会话覆盖新开文件
+2. 恢复期间禁止写盘（`enabled` 未置位），否则启动时的空白占位会把真实会话覆盖成空
+3. 有 `path` 且干净的标签从磁盘读内容；脏标签用会话里的内容快照（盘上是旧版本）
+4. 文件已丢失：保留标签、标 `fileDeleted`，启动结束后一次性汇总提示，不逐个弹框
+5. 恢复期间任何一步失败只跳过该标签，不阻塞启动
 
 ## 6. 权限模型
 
@@ -223,6 +280,7 @@ App.vue
   ├─ useDocumentSession()
   ├─ useWorkspaceSession()
   ├─ useAppWindowSession()
+  ├─ useTabsSession()
   ├─ useCommandDispatcher()
   ├─ useAppDomEvents()
   ├─ useImagePreview()
@@ -230,6 +288,10 @@ App.vue
 
 src/commands/
   └─ registry.ts   command ids, labels, default shortcuts, menu sections
+
+src/stores/
+  ├─ tabs.ts        multi-tab truth source (TabState / snapshot / restore)
+  └─ file.ts        active-tab projection (kept API for legacy call sites)
 
 src/services/tauri/
   ├─ client.ts      structured invoke + error mapping
@@ -246,9 +308,11 @@ src/services/tauri/
   ├─ opener.ts      plugin-opener access
   ├─ os.ts          plugin-os access
   ├─ window-state.ts
+  ├─ session.ts     window session commands (~/.md-writer/sessions/)
   └─ config.ts       app settings/history commands (~/.md-writer/)
 
 src/components/Editor/
+  ├─ TabBar.vue     tab bar (dirty dot / middle-click close / drag sort / overflow)
   ├─ MarkdownEditor.vue
   ├─ Sidebar.vue + focused sidebar panels/dialogs/menus
   ├─ CommandPalette.vue + focused list/input views
@@ -296,6 +360,7 @@ src-tauri/src/
     window.rs     window/native commands
     image.rs      remote image fetch
     config.rs     app settings/history (~/.md-writer/) + migration
+    session.rs    window sessions (~/.md-writer/sessions/)
     ai.rs         AI commands (chat stream/complete/tools/sessions/usage)
 ```
 
