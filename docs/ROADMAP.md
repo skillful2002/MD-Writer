@@ -1,6 +1,6 @@
 # MD Writer Roadmap
 
-更新时间：2026-12-12（对应版本 v2.2.0）
+更新时间：2026-12-12（对应版本 v2.3.0；多标签页、全文搜索、文件树拖动等已完成但尚未发布）
 
 ## 项目定位
 
@@ -82,8 +82,8 @@ MD Writer 是一款跨平台 Markdown 编辑器，目标是用桌面原生边界
 - [ ] 导出能力增强（Word / 模板化导出）→ 移入 P8
 - [x] 流程图或可视块级编辑 — Mermaid 已支持双击进入源码编辑（`mermaid-block.ts` textarea 编辑区）
   - [ ] 剩余：图形化拖拽式节点编辑（低优先级，投入产出比差）
-- [x] 更完整的工作区行为测试与 Rust 单元测试 — Rust 侧 93 个 `#[test]`（9 个模块），
-      前端 65 个 spec（761 个用例）
+- [x] 更完整的工作区行为测试与 Rust 单元测试 — Rust 侧 105 个 `#[test]`（10 个模块），
+      前端 81 个 spec（813 个用例）
   - [x] `workspace.rs` 端到端场景（2026-12-12 完成）：创建 → 列举 → 重命名 → 列举
       全生命周期链、创建 / 重命名撞名与非法名称错误路径、watch / unwatch 注册幂等、
       真实 notify watcher 事件聚合（macOS 符号链接路径已 canonicalize 统一口径）、
@@ -96,7 +96,7 @@ MD Writer 是一款跨平台 Markdown 编辑器，目标是用桌面原生边界
 排序原则：先修「成本极低但明显硌手」的缺口，再补「每天都要用一次」的结构性能力，
 最后才做内容形态与导出这类锦上添花项。
 
-### P6：编辑体验补齐（低成本、高确定）
+### P6：编辑体验补齐（低成本、高确定）✅ 全部完成
 
 - [x] 拼写检查真正接线（2026-12-09 完成，批次 0）
       `src/components/Editor/tiptap/editor-spellcheck.ts` 统一「设置 → `spellcheck` 属性」映射，
@@ -182,9 +182,9 @@ MD Writer 是一款跨平台 Markdown 编辑器，目标是用桌面原生边界
 - [ ] 测试：Rust 侧快照生成 / 内容去重 / 节流 / 保留清理（含只读磁盘旧内容的断言）；
       前端 `HistoryPanel` 渲染、另存为调用、空态
 
-### P7：文档组织（当前与 Typora 差距最大的一块）
+### P7：文档组织（当前与 Typora 差距最大的一块）✅ 基本完成（剩尾项）
 
-- [x] 多标签页（2026-12-12 完成）：`src/stores/tabs.ts` 落为唯一真相源
+- [x] 多标签页（2026-12-12 完成，代码完成、待手工验收）：`src/stores/tabs.ts` 落为唯一真相源
       （`tabs[] + activeTabId`），`src/stores/file.ts` 降级为「活动标签投影层」，
       保留 `currentFile` / `hasUserEdit` 等旧 API 不动。标签栏 `TabBar.vue` 支持拖拽排序、
       中键关闭、未保存标记、`+` 新建与溢出横向滚动。编辑器改为**每个标签一个常驻实例**
@@ -196,7 +196,13 @@ MD Writer 是一款跨平台 Markdown 编辑器，目标是用桌面原生边界
       命令与菜单新增 `file.closeTab`(⌘W) / `file.closeOtherTabs` / `file.saveAll`(⌘⌥S) /
       `tab.next`(⌘⇧]) / `tab.previous`(⌘⇧[) 与 `tab.jump1..9`（默认无快捷键：
       ⌘数字撞标题命令，⌥数字在 macOS 被 Option 改写成特殊字符）。
-- [ ] 跨文件全文搜索：Rust 新增 `workspace.search`，结果面板按文件分组、显示行号与上下文
+- [x] 跨文件全文搜索（2026-12-12 完成）：Rust 新增 `search_workspace` /
+      `cancel_search`（`commands/search.rs`，14 个测试，含 CJK 列号口径、GBK 编码文件可搜、
+      二进制 / 大文件跳过与结果上限）；前端服务层 + `stores/search.ts` 状态管理
+      （防抖 300ms、少于 2 字符不搜、扁平化命中与上下导航）；`WorkspaceSearchPanel.vue`
+      按文件分组、显示行列号、命中统计（文件数 / 命中数 / 耗时 / 上限提示），
+      侧栏入口接线，点击命中按行列定位并选中内容。
+      已知边界：命中上下文片段预览未做。
 - [x] 标题折叠（2026-12-11 完成）：`extensions/heading-fold.ts` 在标题左侧 gutter
       渲染折叠按钮（默认「▾ H1」，折叠后「▸ H1」），点击折叠该标题「管辖区间」内的
       全部块（到下一个同级或更高级标题为止），只保留标题。几何计算抽为 `fold-model.ts`
