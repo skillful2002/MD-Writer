@@ -37,6 +37,8 @@ import { useSettingsStore } from './stores/settings';
 import { useRecentFoldersStore } from './stores/recentFolders';
 import { useRecentFilesStore } from './stores/recentFiles';
 import { useFoldedHeadingsStore } from './stores/foldedHeadings';
+import { useSearchStore } from './stores/search';
+import type { SearchBufferOverride } from './services/tauri/search';
 import { findCommandByShortcut } from './utils/shortcuts';
 import { basename, dirname } from './utils/path';
 
@@ -57,6 +59,7 @@ const aiConfigStore = useAiConfigStore();
 const recentFoldersStore = useRecentFoldersStore();
 const recentFilesStore = useRecentFilesStore();
 const foldedHeadingsStore = useFoldedHeadingsStore();
+const searchStore = useSearchStore();
 const { settings, isLoaded } = storeToRefs(settingsStore);
 
 const activeTab = computed<TabState>(() => tabsStore.activeTab);
@@ -343,11 +346,134 @@ const {
   isCommandPaletteOpen,
   isShortcutsModalOpen,
   toggleSidebar,
+  setSidebarOpen,
   toggleOutline,
   openCommandPalette,
   openShortcutsModal,
   showImagePasteWarning,
 } = useAppUiState();
+
+// ── 跨文件全文搜索 ────────────────────────────────────────────
+// 面板住在侧栏里（文件树 / 搜索两个页签），App 负责触发搜索与结果跳转：
+// 只有这里能拿到 rootFolder、脏标签内容与编辑器实例，store 不该知道这些。
+const sidebarTab = ref<'files' | 'search'>('files');
+const sidebarRef = ref<InstanceType<typeof Sidebar> | null>(null);
+
+/** 收集所有脏标签的内容作为覆盖项：搜索读内存优先于磁盘，结果与编辑器一致。 */
+function collectSearchOverrides(): SearchBufferOverride[] {
+  const overrides: SearchBufferOverride[] = [];
+  for (const tab of tabsStore.tabs) {
+    if (!tab.path || !tab.isDirty) continue;
+    overrides.push({ path: tab.path, content: tab.content });
+  }
+  return overrides;
+}
+
+function scheduleWorkspaceSearch() {
+  // 富文本内容提交是 300ms 防抖，先 flush 再收集，否则搜到的是旧文本
+  flushTab(tabsStore.activeTabId);
+  searchStore.schedule(rootFolder.value, collectSearchOverrides());
+}
+
+async function submitWorkspaceSearch() {
+  flushTab(tabsStore.activeTabId);
+  await searchStore.executeNow(rootFolder.value, collectSearchOverrides());
+}
+
+/** 命令入口：保证侧栏可见、搜索页签激活、输入框聚焦。 */
+async function openWorkspaceSearch() {
+  // 搜索结果显示在侧栏，源码模式与聚焦模式下侧栏是隐藏的，先退出这两种状态
+  if (settingsStore.isFocusMode) settingsStore.toggleFocusMode();
+  if (isSourceMode.value) await onToggleSource();
+  setSidebarOpen(true);
+  sidebarTab.value = 'search';
+  await nextTick();
+  sidebarRef.value?.focusSearchInput();
+  if (rootFolder.value && searchStore.query.trim().length >= 2) {
+    scheduleWorkspaceSearch();
+  }
+}
+
+/** Esc / 关闭面板：退回文件页签，焦点自然回到编辑区。 */
+function closeWorkspaceSearch() {
+  sidebarTab.value = 'files';
+}
+
+/**
+ * 打开文件并定位到命中处。
+ * 已在标签栏里的文件直接激活；新文件走 openDocumentWithPrompt（复用空白标签、读盘）。
+ * 定位优先用已挂载的编辑器实例，实例尚未创建时退回 initialLine（首次挂载生效）。
+ */
+async function handleOpenSearchResult(selection: {
+  path: string;
+  line: number;
+  column: number;
+  matchLen: number;
+}) {
+  const existing = tabsStore.findTabByPath(selection.path);
+  if (existing) {
+    tabsStore.activate(existing.id);
+  } else {
+    const opened = await documentSession.openDocumentWithPrompt(selection.path, false);
+    if (!opened) return;
+  }
+
+  const tab = tabsStore.findTabByPath(selection.path);
+  if (!tab) return;
+
+  // 首帧完成懒挂载，第二帧让 v-if 的编辑器实例把 ref 注册进 Map
+  await nextTick();
+  await nextTick();
+
+  if (tab.view.viewMode !== 'editor') return;
+  if (tab.view.isSourceMode) {
+    sourceInstances.get(tab.id)?.gotoLine(selection.line, selection.column, selection.matchLen);
+    return;
+  }
+
+  const editor = editorInstances.get(tab.id);
+  if (editor) {
+    if (editor.gotoLineColumn) {
+      editor.gotoLineColumn(selection.line, selection.column, selection.matchLen);
+    } else {
+      editor.gotoLine?.(selection.line);
+    }
+  } else {
+    // 实例尚未创建：先记下行号，挂载时落到该行（列级精度留给实例就绪后的下一次点击）
+    tabsStore.setInitialLine(tab.id, selection.line);
+  }
+}
+
+// 查询词变化走防抖；选项变化立即重搜（用户是在表达明确意图）
+watch(
+  () => searchStore.query,
+  () => {
+    if (sidebarTab.value !== 'search') return;
+    scheduleWorkspaceSearch();
+  },
+);
+
+watch(
+  () => [searchStore.caseSensitive, searchStore.useRegex, searchStore.wholeWord] as const,
+  () => {
+    if (sidebarTab.value !== 'search') return;
+    void submitWorkspaceSearch();
+  },
+);
+
+// 根目录变化：旧结果全部失效，换目录后按同一关键词重搜
+watch(rootFolder, (value, previous) => {
+  if (!value) {
+    searchStore.reset();
+    return;
+  }
+  if (previous && previous !== value) {
+    searchStore.resetResults();
+    if (sidebarTab.value === 'search' && searchStore.query.trim().length >= 2) {
+      void submitWorkspaceSearch();
+    }
+  }
+});
 
 /** 源码模式是标签级状态：每个标签各记一份，切标签不会串。 */
 function toggleSourceMode() {
@@ -642,6 +768,7 @@ const { executeCommand } = useCommandDispatcher({
   openCommandPalette,
   openShortcuts: openShortcutsModal,
   openGotoLine,
+  openWorkspaceSearch,
   insertPlainText,
   toggleFocusMode: () => settingsStore.toggleFocusMode(),
   toggleOutline,
@@ -778,12 +905,18 @@ onUnmounted(() => {
         :style="{ width: sidebarWidth + 'px' }"
       >
         <Sidebar
+          ref="sidebarRef"
           :tree-nodes="treeNodes"
           :root-folder="rootFolder"
           :current-file-path="currentFilePath"
           :pending-rename-path="pendingRenamePath"
           :recent-folders="recentFoldersForSidebar"
           :recent-files="recentFilesForSidebar"
+          :active-tab="sidebarTab"
+          @update-active-tab="sidebarTab = $event"
+          @open-search-result="handleOpenSearchResult"
+          @search-submit="submitWorkspaceSearch"
+          @search-close="closeWorkspaceSearch"
           @open-folder="handleOpenFolder"
           @open-recent="openWorkspaceByPath"
           @open-file="(p) => handleOpenFile(p, false)"

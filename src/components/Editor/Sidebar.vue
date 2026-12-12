@@ -3,7 +3,27 @@
     class="sidebar-container h-full flex flex-col select-none border-r"
     style="background-color: var(--sidebar-bg); border-color: var(--border-color)"
   >
+    <div class="sidebar-tab-switch">
+      <button
+        type="button"
+        class="sidebar-tab"
+        :class="{ 'is-active': activeTab === 'files' }"
+        @click="emit('update-active-tab', 'files')"
+      >
+        文件
+      </button>
+      <button
+        type="button"
+        class="sidebar-tab"
+        :class="{ 'is-active': activeTab === 'search' }"
+        @click="emit('update-active-tab', 'search')"
+      >
+        搜索
+      </button>
+    </div>
+
     <SidebarFilesPanel
+      v-show="activeTab === 'files'"
       :root-folder="rootFolder"
       :root-folder-name="rootFolderName"
       :search-query="searchQuery"
@@ -20,6 +40,15 @@
       @context-menu="showContextMenu"
       @new-markdown="$emit('new-markdown')"
       @folder-menu="showFolderMenu"
+    />
+
+    <WorkspaceSearchPanel
+      v-show="activeTab === 'search'"
+      ref="searchPanelRef"
+      :root-folder="rootFolder"
+      @select="$emit('open-search-result', $event)"
+      @submit="$emit('search-submit')"
+      @close="$emit('search-close')"
     />
 
     <SidebarMenus
@@ -56,6 +85,7 @@ import { dirname } from '../../utils/path';
 import SidebarFileDialogs from './SidebarFileDialogs.vue';
 import SidebarFilesPanel from './SidebarFilesPanel.vue';
 import SidebarMenus from './SidebarMenus.vue';
+import WorkspaceSearchPanel from './WorkspaceSearchPanel.vue';
 
 const props = defineProps<{
   treeNodes: TreeNode[];
@@ -64,6 +94,8 @@ const props = defineProps<{
   pendingRenamePath?: string | null;
   recentFolders: RecentFolder[];
   recentFiles: RecentFile[];
+  /** 侧栏当前页签：文件树 / 全文搜索 */
+  activeTab: 'files' | 'search';
 }>();
 
 const emit = defineEmits<{
@@ -82,7 +114,25 @@ const emit = defineEmits<{
   (e: 'rename-completed'): void;
   (e: 'new-markdown'): void;
   (e: 'close-folder'): void;
+  (e: 'update-active-tab', tab: 'files' | 'search'): void;
+  (e: 'open-search-result', selection: {
+    path: string;
+    line: number;
+    column: number;
+    matchLen: number;
+  }): void;
+  (e: 'search-submit'): void;
+  (e: 'search-close'): void;
 }>();
+
+const searchPanelRef = ref<InstanceType<typeof WorkspaceSearchPanel> | null>(null);
+
+/** 供 App 在快捷键触发后把焦点打进搜索框。 */
+function focusSearchInput() {
+  searchPanelRef.value?.focusInput();
+}
+
+defineExpose({ focusSearchInput });
 
 const searchQuery = ref('');
 
@@ -306,3 +356,35 @@ function handleClickOutside() {
 onMounted(() => document.addEventListener('click', handleClickOutside));
 onUnmounted(() => document.removeEventListener('click', handleClickOutside));
 </script>
+
+<style scoped>
+.sidebar-tab-switch {
+  display: flex;
+  flex-shrink: 0;
+  gap: 2px;
+  padding: 6px 8px 0;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.sidebar-tab {
+  flex: 1;
+  padding: 5px 0 6px;
+  font-size: 12px;
+  line-height: 1.4;
+  background: transparent;
+  border: none;
+  border-bottom: 2px solid transparent;
+  color: var(--muted-color);
+  cursor: pointer;
+  transition: color 0.12s ease;
+}
+
+.sidebar-tab:hover {
+  color: var(--text-color);
+}
+
+.sidebar-tab.is-active {
+  color: var(--text-color);
+  border-bottom-color: var(--btn-primary-bg, #2563eb);
+}
+</style>

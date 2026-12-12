@@ -39,12 +39,15 @@ fn build_menu(
     let replace_accel = accelerator(shortcuts, "edit.replace", Some("CmdOrCtrl+H"));
     let paste_plain_accel = accelerator(shortcuts, "edit.pastePlainText", Some("CmdOrCtrl+Shift+V"));
     let goto_line_accel = accelerator(shortcuts, "edit.gotoLine", Some("CmdOrCtrl+G"));
+    let search_workspace_accel =
+        accelerator(shortcuts, "workspace.search", Some("CmdOrCtrl+Shift+F"));
     let palette_accel = accelerator(shortcuts, "edit.commandPalette", Some("CmdOrCtrl+K"));
 
     let toggle_sidebar_accel = accelerator(shortcuts, "view.toggleSidebar", Some("CmdOrCtrl+\\"));
     let show_outline_accel = accelerator(shortcuts, "view.showOutline", Some("CmdOrCtrl+Alt+1"));
     let toggle_source_accel = accelerator(shortcuts, "view.toggleSourceMode", Some("CmdOrCtrl+/"));
-    let focus_mode_accel = accelerator(shortcuts, "view.focusMode", Some("CmdOrCtrl+Shift+F"));
+    // 聚焦模式让出 ⌘⇧F 给跨文件搜索，改到 ⌘⇧D（distraction-free）。
+    let focus_mode_accel = accelerator(shortcuts, "view.focusMode", Some("CmdOrCtrl+Shift+D"));
     let fold_all_accel = accelerator(shortcuts, "editor.foldAll", Some("CmdOrCtrl+Alt+["));
     let unfold_all_accel = accelerator(shortcuts, "editor.unfoldAll", Some("CmdOrCtrl+Alt+]"));
     let fullscreen_accel = accelerator(shortcuts, "view.fullscreen", Some("CmdOrCtrl+Ctrl+F"));
@@ -187,6 +190,13 @@ fn build_menu(
             &PredefinedMenuItem::separator(app)?,
             &MenuItem::with_id(app, "edit.find", "查找", true, find_accel.as_deref())?,
             &MenuItem::with_id(app, "edit.replace", "替换", true, replace_accel.as_deref())?,
+            &MenuItem::with_id(
+                app,
+                "workspace.search",
+                "在文件中搜索",
+                true,
+                search_workspace_accel.as_deref(),
+            )?,
             &MenuItem::with_id(app, "edit.pastePlainText", "纯文本粘贴", true, paste_plain_accel.as_deref())?,
             &MenuItem::with_id(app, "edit.gotoLine", "跳转到行", true, goto_line_accel.as_deref())?,
             &PredefinedMenuItem::separator(app)?,

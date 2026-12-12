@@ -14,6 +14,11 @@ export function useAppUiState() {
     isSidebarOpen.value = !isSidebarOpen.value;
   }
 
+  /** 显式设置侧栏显隐：命令入口（如全文搜索）需要强制打开，而不是翻转。 */
+  function setSidebarOpen(open: boolean) {
+    isSidebarOpen.value = open;
+  }
+
   function toggleOutline() {
     isOutlineOpen.value = !isOutlineOpen.value;
   }
@@ -40,6 +45,7 @@ export function useAppUiState() {
     isCommandPaletteOpen,
     isShortcutsModalOpen,
     toggleSidebar,
+    setSidebarOpen,
     toggleOutline,
     openCommandPalette,
     openShortcutsModal,

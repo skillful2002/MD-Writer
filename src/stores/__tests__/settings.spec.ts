@@ -90,7 +90,7 @@ describe('normalizeSettings', () => {
     expect(normalized.lineFocus).toBe(true);
     expect(normalized.autoPair).toBe(false);
     expect(normalized.typewriterScroll).toBe(false);
-    expect(normalized.configVersion).toBe(9);
+    expect(normalized.configVersion).toBe(10);
   });
 
   it('preserves current-format stored themes and updates config version', () => {
@@ -113,6 +113,29 @@ describe('normalizeSettings', () => {
       id: 'custom-42',
       appearance: 'dark',
     });
-    expect(normalized.configVersion).toBe(9);
+    expect(normalized.configVersion).toBe(10);
+  });
+
+  it('把旧版聚焦模式的 Mod-Shift-f 让位给全文搜索', () => {
+    // v9 及更早：自定义项仍是旧默认键 → 迁移时删掉，回落到新默认 Mod-Shift-d
+    const migrated = normalizeSettings({
+      configVersion: 9,
+      customShortcuts: { 'view.focusMode': 'Mod-Shift-f', 'file.save': 'Mod-Shift-s' },
+    });
+    expect(migrated.customShortcuts).toEqual({ 'file.save': 'Mod-Shift-s' });
+
+    // 新版本里用户主动把聚焦模式设回该键：属于明确选择，不再被迁移覆盖
+    const kept = normalizeSettings({
+      configVersion: 10,
+      customShortcuts: { 'view.focusMode': 'Mod-Shift-f' },
+    });
+    expect(kept.customShortcuts).toEqual({ 'view.focusMode': 'Mod-Shift-f' });
+
+    // 用户此前已把聚焦模式改到别的键：保持不动
+    const custom = normalizeSettings({
+      configVersion: 9,
+      customShortcuts: { 'view.focusMode': 'Mod-Shift-l' },
+    });
+    expect(custom.customShortcuts).toEqual({ 'view.focusMode': 'Mod-Shift-l' });
   });
 });

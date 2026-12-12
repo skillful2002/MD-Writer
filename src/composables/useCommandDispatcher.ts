@@ -60,6 +60,8 @@ export interface CommandDispatcherOptions {
   /** AI 功能是否可用（总开关 + Provider/模型就绪）。返回 false 时 AI 命令不执行，
    *  与悬浮菜单的禁用判定保持一致，避免快捷键绕过禁用态。 */
   isAiAvailable?: () => boolean;
+  /** 打开跨文件全文搜索面板（侧栏搜索页签）。 */
+  openWorkspaceSearch: () => void;
 }
 
 export function useCommandDispatcher(options: CommandDispatcherOptions) {
@@ -170,6 +172,9 @@ export function useCommandDispatcher(options: CommandDispatcherOptions) {
         return false;
       case 'edit.gotoLine':
         options.openGotoLine();
+        return true;
+      case 'workspace.search':
+        options.openWorkspaceSearch();
         return true;
       case 'edit.pastePlainText': {
         const text = await readText();

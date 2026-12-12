@@ -87,15 +87,35 @@ const DEFAULT_SETTINGS: Settings = {
   configVersion: 6,
 };
 
-const CURRENT_CONFIG_VERSION = 9;
+const CURRENT_CONFIG_VERSION = 10;
 let saveTimeout: ReturnType<typeof setTimeout> | null = null;
 let stopSettingsWatcher: WatchStopHandle | null = null;
 let stopFocusModeWatcher: WatchStopHandle | null = null;
 
+/**
+ * 配置迁移（v10）：`Mod-Shift-f` 从「聚焦模式」让给「在文件中搜索」，
+ * 聚焦模式改用默认 `Mod-Shift-d`。
+ *
+ * 只在旧版本配置上执行一次：用户若在新版本里主动把聚焦模式设回
+ * `Mod-Shift-f`，那是他的明确选择，后续加载不再覆盖。
+ */
+function migrateSettings(stored: Partial<Settings>): Partial<Settings> {
+  const version = stored.configVersion ?? 0;
+  if (version >= CURRENT_CONFIG_VERSION) return stored;
+
+  const shortcuts = { ...(stored.customShortcuts ?? {}) };
+  if (shortcuts['view.focusMode'] === 'Mod-Shift-f') {
+    // 删除而非改写：让它回落到 registry 里的新默认值，避免留下与默认值重复的冗余项
+    delete shortcuts['view.focusMode'];
+  }
+  return { ...stored, customShortcuts: shortcuts };
+}
+
 export function normalizeSettings(storedSettings?: Partial<Settings> | null): Settings {
+  const merged = { ...DEFAULT_SETTINGS, ...migrateSettings(storedSettings ?? {}) };
   return {
-    ...DEFAULT_SETTINGS,
-    ...storedSettings,
+    ...merged,
+    customShortcuts: merged.customShortcuts ?? {},
     configVersion: CURRENT_CONFIG_VERSION,
   };
 }
