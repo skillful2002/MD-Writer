@@ -805,9 +805,10 @@ onUnmounted(() => {
             :inert="tab.id !== activeTabId || undefined"
             :aria-hidden="tab.id === activeTabId ? undefined : 'true'"
           >
-            <!-- 一个标签一个常驻实例：切标签只切可见性，撤销栈/滚动/选区都留在实例里 -->
+            <!-- 一个标签一个常驻实例：切标签只切可见性，撤销栈/滚动/选区都留在实例里。
+                 图片标签不需要编辑器，故仅 viewMode 为 editor 的标签才挂载。 -->
             <MarkdownEditor
-              v-if="tab.everActivated"
+              v-if="tab.everActivated && tab.view.viewMode === 'editor'"
               v-show="tab.view.viewMode === 'editor' && !tab.view.isSourceMode"
               :ref="editorRefFor(tab.id)"
               :tab-id="tab.id"

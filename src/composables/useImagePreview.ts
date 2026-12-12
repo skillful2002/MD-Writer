@@ -1,17 +1,17 @@
 import { computed, ref } from 'vue';
-import { useTabsStore } from '../stores/tabs';
+import { MAX_OPEN_TABS, useTabsStore } from '../stores/tabs';
 import { toAssetUrl } from '../services/tauri/asset';
 import { authorizeImageAsset } from '../services/tauri/document';
+import { message } from '../services/tauri/dialog';
 
 /**
- * 图片预览的视图状态（下沉到标签）。
+ * 图片预览（一张图一个独立标签）。
  *
- * 多标签改造后，「是否在看图」不再是全局状态：每个标签各自记录 viewMode 与
- * asset URL，切换标签时图表不会串。打开图片不再是「占用当前文档视图」，
- * 文档内容原样保留在同一个标签里，切回 editor 即可继续编辑。
+ * 侧栏点图片不再「占用当前文档视图」，而是新建一个图片标签：文档标签的内容、
+ * 撤销栈、滚动位置原样保留，切回即可继续编辑。同一张图重复打开时激活已有标签。
  *
- * 独立的图片标签（每次看图新建一个标签）属于后续阶段，见
- * docs/MULTI_TAB_DEV_PLAN.md 4.6。
+ * 图片标签的 `view.viewMode === 'image'` 在生命周期内不变，App 侧据此判定该标签
+ * 不需要挂载 MarkdownEditor 实例。
  */
 export function useImagePreview() {
   const tabsStore = useTabsStore();
@@ -25,14 +25,35 @@ export function useImagePreview() {
       isFullscreenPreview.value = false;
       return;
     }
-    // 先授权（Tauri asset 协议只放行授权过的路径），拿到规范路径再拼 URL
-    const authorized = await authorizeImageAsset(path);
-    const url = toAssetUrl(authorized.path);
-    tabsStore.setView(tabsStore.activeTabId, {
-      viewMode: 'image',
-      imagePath: path,
-      imagePreviewUrl: url,
-    });
+
+    // 同一张图已打开：激活而不是再开一个标签
+    const existing = tabsStore.tabs.find(
+      (tab) => tab.view.viewMode === 'image' && tab.view.imagePath === path,
+    );
+    if (existing) {
+      tabsStore.activate(existing.id);
+      isFullscreenPreview.value = false;
+      return;
+    }
+
+    let url: string;
+    try {
+      // 先授权（Tauri asset 协议只放行授权过的路径），拿到规范路径再拼 URL
+      const authorized = await authorizeImageAsset(path);
+      url = toAssetUrl(authorized.path);
+    } catch (error) {
+      await message(`无法打开图片: ${String(error)}`, { title: '错误', kind: 'error' });
+      return;
+    }
+
+    const id = tabsStore.createImageTab(path, url);
+    if (!id) {
+      await message(`最多同时打开 ${MAX_OPEN_TABS} 个标签，请先关闭一些标签。`, {
+        title: '标签数量已达上限',
+        kind: 'warning',
+      });
+      return;
+    }
     isFullscreenPreview.value = false;
   }
 
@@ -40,6 +61,7 @@ export function useImagePreview() {
     isFullscreenPreview.value = false;
   }
 
+  /** 把活动标签切回编辑器视图（关闭工作区等场景复用）。 */
   function resetToEditor() {
     tabsStore.setView(tabsStore.activeTabId, {
       viewMode: 'editor',
