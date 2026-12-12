@@ -22,6 +22,7 @@ const emit = defineEmits<{
   (e: 'open-recent-file', path: string): void;
   (e: 'select-node', node: TreeNode, event?: MouseEvent): void;
   (e: 'context-menu', event: MouseEvent, node: TreeNode): void;
+  (e: 'move-entry', sourcePath: string, targetDir: string): void;
   (e: 'new-markdown'): void;
   (e: 'folder-menu', event: MouseEvent): void;
 }>();
@@ -118,6 +119,7 @@ const emit = defineEmits<{
           :current-file-path="currentFilePath"
           @select="(node, event) => emit('select-node', node, event)"
           @context-menu="(event, node) => emit('context-menu', event, node)"
+          @move-entry="(source, target) => emit('move-entry', source, target)"
         />
       </div>
     </template>

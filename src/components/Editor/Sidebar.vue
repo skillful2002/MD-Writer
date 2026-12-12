@@ -38,6 +38,7 @@
       @open-recent-file="$emit('open-recent-file', $event)"
       @select-node="handleNodeClick"
       @context-menu="showContextMenu"
+      @move-entry="(source, target) => $emit('file-moved', source, target)"
       @new-markdown="$emit('new-markdown')"
       @folder-menu="showFolderMenu"
     />
@@ -108,6 +109,7 @@ const emit = defineEmits<{
   (e: 'toggle-dir', path: string): void;
   (e: 'refresh-files'): void;
   (e: 'file-renamed', oldPath: string, newName: string): void;
+  (e: 'file-moved', sourcePath: string, targetDir: string): void;
   (e: 'file-deleted', path: string): void;
   (e: 'file-created', name: string, isFolder: boolean, targetDir?: string | null): void;
   (e: 'reveal-in-finder', path: string): void;

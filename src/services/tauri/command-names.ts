@@ -34,6 +34,7 @@ export const TAURI_COMMANDS = {
   fetchRemoteImage: 'fetch_remote_image',
   importDocumentImage: 'import_document_image',
   listWorkspaceEntries: 'list_workspace_entries',
+  moveWorkspaceEntry: 'move_workspace_entry',
   notifyFrontendReady: 'notify_frontend_ready',
   openDocument: 'open_document',
   openEditorWindow: 'open_editor_window',

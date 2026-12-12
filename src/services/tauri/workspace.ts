@@ -35,11 +35,17 @@ export async function renameWorkspaceEntry(path: string, newName: string) {
   return invokeCommand<{ path: string }>(TAURI_COMMANDS.renameWorkspaceEntry, { path, newName });
 }
 
-export async function trashWorkspaceEntry(path: string) {
-  await invokeCommand<void>(TAURI_COMMANDS.trashWorkspaceEntry, { path });
+/** 把条目移动到另一个目录（文件树拖动）。目标目录等于源目录时后端原样返回源路径。 */
+export async function moveWorkspaceEntry(sourcePath: string, targetDir: string) {
+  return invokeCommand<{ path: string }>(TAURI_COMMANDS.moveWorkspaceEntry, {
+    sourcePath,
+    targetDir,
+  });
 }
 
-export async function watchWorkspace(rootPath: string) {
+export async function trashWorkspaceEntry(path: string) {
+  await invokeCommand<void>(TAURI_COMMANDS.trashWorkspaceEntry, { path });
+}export async function watchWorkspace(rootPath: string) {
   await invokeCommand<void>(TAURI_COMMANDS.watchWorkspace, { rootPath });
 }
 

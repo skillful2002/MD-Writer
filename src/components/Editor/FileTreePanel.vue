@@ -10,6 +10,7 @@ defineProps<{
 const emit = defineEmits<{
   (e: 'select', node: TreeNode, event: MouseEvent): void;
   (e: 'context-menu', event: MouseEvent, node: TreeNode): void;
+  (e: 'move-entry', sourcePath: string, targetDir: string): void;
 }>();
 
 function handleSelect(node: TreeNode, event: MouseEvent) {
@@ -18,6 +19,10 @@ function handleSelect(node: TreeNode, event: MouseEvent) {
 
 function handleContextMenu(event: MouseEvent, node: TreeNode) {
   emit('context-menu', event, node);
+}
+
+function handleMoveEntry(sourcePath: string, targetDir: string) {
+  emit('move-entry', sourcePath, targetDir);
 }
 </script>
 
@@ -33,5 +38,6 @@ function handleContextMenu(event: MouseEvent, node: TreeNode) {
     :current-file-path="currentFilePath"
     @select="handleSelect"
     @context-menu="handleContextMenu"
+    @move-entry="handleMoveEntry"
   />
 </template>

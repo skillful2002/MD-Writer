@@ -1,9 +1,14 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 import type { TreeNode } from '../../composables/useWorkspaceSession';
 import {
+  canMoveInto,
   clearTreeEntryDragData,
+  isTreeEntryDrag,
+  peekTreeEntry,
+  resolveDropTargetDir,
   setTreeEntryDragData,
+  takeTreeEntry,
   type TreeEntryKind,
 } from './tiptap/tree-entry-drag';
 import appIcon from '../../assets/app-icon.png';
@@ -24,6 +29,7 @@ const props = withDefaults(
 const emit = defineEmits<{
   (e: 'select', node: TreeNode, event: MouseEvent): void;
   (e: 'context-menu', event: MouseEvent, node: TreeNode): void;
+  (e: 'move-entry', sourcePath: string, targetDir: string): void;
 }>();
 
 const rowStyle = computed(() => {
@@ -61,19 +67,80 @@ function handleDragStart(event: DragEvent) {
 
 function handleDragEnd() {
   clearTreeEntryDragData();
+  dropActive.value = false;
+}
+
+/** 当前行是否是可接收拖放的落点（高亮 + 允许 drop 的唯一判据）。 */
+const dropActive = ref(false);
+
+/**
+ * 这一行代表的「目标目录」：目录行 → 它自己；文件行 → 它所在的文件夹
+ * （否则整个列表只有目录行能落，瞄准成本太高）。
+ */
+const dropTargetDir = computed(() =>
+  resolveDropTargetDir({ path: props.node.path, is_dir: props.node.is_dir }),
+);
+
+function isDropTarget(event: DragEvent): boolean {
+  if (!isTreeEntryDrag(event)) return false;
+  const entry = peekTreeEntry();
+  if (!entry) return false;
+  const targetDir = dropTargetDir.value;
+  if (!targetDir) return false;
+  return canMoveInto(entry, targetDir);
+}
+
+function handleDragOver(event: DragEvent) {
+  if (!isDropTarget(event)) {
+    dropActive.value = false;
+    return;
+  }
+  // 必须阻止默认行为，否则浏览器不认这里为合法落点，drop 永远不触发
+  event.preventDefault();
+  event.stopPropagation();
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+  dropActive.value = true;
+}
+
+function handleDragLeave(event: DragEvent) {
+  // 行内有子元素，指针在 span 之间移动也会触发 dragleave，需判断是否真的离开了整行
+  const next = event.relatedTarget as Node | null;
+  if (!next || !(event.currentTarget as HTMLElement | null)?.contains(next)) {
+    dropActive.value = false;
+  }
+}
+
+function handleDrop(event: DragEvent) {
+  if (!isDropTarget(event)) {
+    dropActive.value = false;
+    return;
+  }
+  const targetDir = dropTargetDir.value;
+  if (!targetDir) return;
+  event.preventDefault();
+  event.stopPropagation();
+  dropActive.value = false;
+
+  const entry = takeTreeEntry();
+  if (!entry) return;
+  emit('move-entry', entry.path, targetDir);
 }
 </script>
 
 <template>
   <div
     class="file-tree-node flex items-center py-1 pr-2 cursor-pointer transition-colors"
-    :class="rowClasses"
+    :class="[rowClasses, { 'is-drop-target': dropActive }]"
     :style="rowStyle"
     :draggable="!node.is_dir"
     @click="emit('select', node, $event)"
     @contextmenu.prevent="emit('context-menu', $event, node)"
     @dragstart="handleDragStart"
     @dragend="handleDragEnd"
+    @dragover="handleDragOver"
+    @dragenter="handleDragOver"
+    @dragleave="handleDragLeave"
+    @drop="handleDrop"
   >
     <span
       v-if="showToggle"
@@ -106,5 +173,12 @@ function handleDragEnd() {
     'PingFang SC', 'Microsoft YaHei', sans-serif;
   font-size: var(--mk-font-size, 14px);
   line-height: var(--mk-line-height, 1.5);
+}
+
+/* 拖动文件悬停在目录行上：整行描边高亮，提示「松手就放进这里」 */
+.file-tree-node.is-drop-target {
+  background: var(--active-bg, rgba(59, 130, 246, 0.12));
+  box-shadow: inset 0 0 0 1px var(--accent-color, #3b82f6);
+  border-radius: 4px;
 }
 </style>

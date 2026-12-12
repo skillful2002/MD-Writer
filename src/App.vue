@@ -295,6 +295,7 @@ const {
   toggleDir,
   refreshTree,
   renameEntry: handleFileRenamed,
+  moveEntry: handleFileMoved,
   deleteEntry: handleFileDeletedWrapper,
   handleRenameCompleted,
   revealInFinder: handleRevealInFinder,
@@ -926,6 +927,7 @@ onUnmounted(() => {
           @open-file-in-new-window="handleOpenNewWindow"
           @refresh-files="refreshTree"
           @file-renamed="handleFileRenamed"
+          @file-moved="handleFileMoved"
           @file-deleted="handleFileDeletedWrapper"
           @file-created="handleFileCreatedWrapper"
           @reveal-in-finder="handleRevealInFinder"

@@ -1,10 +1,11 @@
+import { dirname } from '../../../utils/path';
 import { clearTreeImageDragData, setTreeImageDragData } from './editor-image-tree-drop';
 
 /**
  * 文件树拖拽的统一契约。
  *
  * 一次拖动只写一种自定义 MIME，**语义由落点决定**：
- * 拖到编辑区 = 插入引用（见 editor-tree-entry-drop.ts），拖到目录节点 = 移动（后续实现）。
+ * 拖到编辑区 = 插入引用（见 editor-tree-entry-drop.ts），拖到目录节点 = 移动（见 canMoveInto）。
  * 这样用户不需要记修饰键，也不会出现「图片既能插图又能移动」的二义性。
  */
 export const TREE_ENTRY_MIME = 'application/x-markdowned-tree-entry';
@@ -63,3 +64,52 @@ export function isTreeEntryDrag(event: DragEvent): boolean {
   const types = event.dataTransfer?.types;
   return !!types && Array.from(types).includes(TREE_ENTRY_MIME);
 }
+
+/**
+ * 文件树某一行的「目标目录」。
+ *
+ * 目录行落点就是它自己；**文件行也算落点**，落到该文件所在的文件夹——
+ * 否则整个列表里只有目录行能接，拖动时的瞄准成本太高。
+ * 返回 null 表示这一行没有可用目标（路径取不到父目录）。
+ */
+export function resolveDropTargetDir(node: { path: string; is_dir: boolean }): string | null {
+  if (node.is_dir) return node.path || null;
+  return dirname(node.path) || null;
+}
+
+/** 去掉末尾分隔符，用于「已在目标目录里」的判断。 */
+function stripTrailingSeparator(path: string): string {
+  return path.length > 1 ? path.replace(/[\\/]+$/, '') : path;
+}
+
+/**
+ * 判断某个条目能否移动到目标目录（纯路径判断，不发 IPC）。
+ *
+ * 拦住三类无意义/危险落点：
+ *   1. 目标就是条目自己（目录拖到自己身上）；
+ *   2. 条目已经在目标目录里（移动是空操作，没必要触发一次磁盘写 + watcher 刷新）；
+ *   3. 目录拖进自己的子树（会把整棵子树套进自己里面）。
+ */
+export function canMoveInto(
+  entry: { path: string; kind: TreeEntryKind },
+  targetDir: string,
+): boolean {
+  if (!targetDir || !entry.path) return false;
+
+  const source = stripTrailingSeparator(entry.path);
+  const target = stripTrailingSeparator(targetDir);
+  if (source === target) return false;
+
+  const sourceDir = dirname(source);
+  if (sourceDir && stripTrailingSeparator(sourceDir) === target) return false;
+
+  if (entry.kind === 'directory') {
+    if (target === source) return false;
+    const prefix = `${source}/`;
+    const prefixAlt = `${source}\\`;
+    if (target.startsWith(prefix) || target.startsWith(prefixAlt)) return false;
+  }
+
+  return true;
+}
+

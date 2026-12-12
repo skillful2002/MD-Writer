@@ -5,6 +5,7 @@ import { listenWorkspaceChanged } from '../services/tauri/events';
 import {
   createWorkspaceEntry,
   listWorkspaceEntries,
+  moveWorkspaceEntry,
   renameWorkspaceEntry,
   revealWorkspaceEntry,
   trashWorkspaceEntry,
@@ -196,33 +197,72 @@ export function useWorkspaceSession(options: WorkspaceSessionOptions) {
     }
   }
 
+  /**
+   * 把标签路径与标题折叠记录从 oldPath 迁到 newPath。
+   * 重命名与移动共用：目录场景下 oldPath 是子树根，需要整棵子树一起改写。
+   */
+  function migrateEntryPaths(oldPath: string, newPath: string) {
+    const folderPrefix = oldPath.endsWith('/') || oldPath.endsWith('\\') ? oldPath : `${oldPath}/`;
+    const folderPrefixAlt = oldPath.endsWith('\\') ? `${oldPath}/` : `${oldPath}\\`;
+    for (const tab of [...tabsStore.tabs]) {
+      if (!tab.path) continue;
+      if (tab.path === oldPath) {
+        foldedHeadingsStore.migratePath(tab.path, newPath);
+        tabsStore.resolvePath(tab.id, newPath);
+        continue;
+      }
+      const prefix = tab.path.startsWith(folderPrefix)
+        ? folderPrefix
+        : tab.path.startsWith(folderPrefixAlt)
+          ? folderPrefixAlt
+          : null;
+      if (!prefix) continue;
+      const nextPath = `${newPath}/${tab.path.slice(prefix.length)}`;
+      foldedHeadingsStore.migratePath(tab.path, nextPath);
+      tabsStore.resolvePath(tab.id, nextPath);
+    }
+  }
+
   async function renameEntry(path: string, newName: string) {
     try {
       const renamed = await renameWorkspaceEntry(path, newName);
       await refreshTree();
       // 所有指向旧路径的标签一起改（重命名目录时，目录内标签也要跟着改）。
       // 折叠状态按路径存，路径变了要一并迁移，否则折叠记录成为孤儿。
-      const folderPrefix = path.endsWith('/') || path.endsWith('\\') ? path : `${path}/`;
-      const folderPrefixAlt = path.endsWith('\\') ? `${path}/` : `${path}\\`;
-      for (const tab of [...tabsStore.tabs]) {
-        if (!tab.path) continue;
-        if (tab.path === path) {
-          foldedHeadingsStore.migratePath(tab.path, renamed.path);
-          tabsStore.resolvePath(tab.id, renamed.path);
-          continue;
-        }
-        const prefix = tab.path.startsWith(folderPrefix)
-          ? folderPrefix
-          : tab.path.startsWith(folderPrefixAlt)
-            ? folderPrefixAlt
-            : null;
-        if (!prefix) continue;
-        const nextPath = `${renamed.path}/${tab.path.slice(prefix.length)}`;
-        foldedHeadingsStore.migratePath(tab.path, nextPath);
-        tabsStore.resolvePath(tab.id, nextPath);
-      }
+      migrateEntryPaths(path, renamed.path);
     } catch (error) {
       await message(`重命名失败: ${String(error)}`, { title: '错误', kind: 'error' });
+    }
+  }
+
+  /**
+   * 把文件/目录移动到另一个目录（文件树拖动）。
+   *
+   * 后端判定「目标就是原目录」时会原样返回源路径，此时不做任何刷新与迁移，
+   * 避免空移动触发一次 watcher 往返。移动后正文里的相对路径引用不会自动改写，
+   * 这是当前已知限制。
+   */
+  async function moveEntry(sourcePath: string, targetDir: string) {
+    try {
+      const moved = await moveWorkspaceEntry(sourcePath, targetDir);
+      if (moved.path === sourcePath) return;
+      await refreshTree();
+      migrateEntryPaths(sourcePath, moved.path);
+      // 目标目录若是折叠的，移动后文件会「凭空消失」——强制展开并重新列举一次，
+      // 保证用户能立刻看到搬过去的东西。
+      const targetNode = findNode(treeNodes.value, targetDir);
+      if (targetNode?.is_dir) {
+        try {
+          const children = await listWorkspaceEntries(targetNode.path);
+          targetNode.children = mergeChildren(children, targetNode.children ?? []);
+        } catch {
+          targetNode.children = targetNode.children ?? [];
+        }
+        targetNode.expanded = true;
+        rebuildWikilinkIndex(treeNodes.value);
+      }
+    } catch (error) {
+      await message(`移动失败: ${String(error)}`, { title: '错误', kind: 'error' });
     }
   }
 
@@ -354,6 +394,7 @@ export function useWorkspaceSession(options: WorkspaceSessionOptions) {
     toggleDir,
     refreshTree,
     renameEntry,
+    moveEntry,
     deleteEntry,
     createEntry,
     handleRenameCompleted,

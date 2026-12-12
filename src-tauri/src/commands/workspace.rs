@@ -131,6 +131,88 @@ pub fn rename_workspace_entry(path: String, new_name: String) -> Result<PathResu
     })
 }
 
+/// 把条目移动到另一个目录（文件树的「拖动到目录上」）。
+///
+/// 与 `rename_workspace_entry` 的唯一区别是父目录可变：移动 = 换父目录 + 保持文件名。
+/// 目标目录与源所在目录相同时直接返回原路径，不产生任何写操作（避免空移动触发 watcher）。
+/// 正文里的相对路径引用（`![](./x.png)`、相对 wikilink）不会随之重写，属已知限制。
+#[tauri::command]
+pub fn move_workspace_entry(source_path: String, target_dir: String) -> Result<PathResult, AppError> {
+    let source = Path::new(&source_path);
+    let target = Path::new(&target_dir);
+
+    if !source.exists() {
+        return Err(AppError::validation("要移动的文件不存在"));
+    }
+    if !target.is_dir() {
+        return Err(AppError::validation("目标位置不是文件夹"));
+    }
+    if source.parent() == Some(target) {
+        return Ok(PathResult { path: source_path });
+    }
+
+    // 目录不能被移动到自己或自己的子树里，否则整棵子树会从原位置消失
+    if source.is_dir() {
+        let canonical_source = fs::canonicalize(source)?;
+        let canonical_target = fs::canonicalize(target)?;
+        if canonical_target.starts_with(&canonical_source) {
+            return Err(AppError::validation("不能把文件夹移动到它自己或它的子文件夹里"));
+        }
+    }
+
+    let name = source
+        .file_name()
+        .ok_or_else(|| AppError::validation("无法获取文件名"))?;
+    let next_path = target.join(name);
+    if next_path.exists() {
+        return Err(AppError::validation("目标文件夹里已有同名文件或文件夹"));
+    }
+
+    relocate(source, &next_path)?;
+
+    Ok(PathResult {
+        path: next_path.to_string_lossy().to_string(),
+    })
+}
+
+/// 移动文件或目录：同卷走 `fs::rename`；跨卷（EXDEV）退化为「复制 + 删源」。
+fn relocate(source: &Path, target: &Path) -> Result<(), AppError> {
+    match fs::rename(source, target) {
+        Ok(()) => Ok(()),
+        Err(error) if is_cross_device(&error) => {
+            if source.is_dir() {
+                copy_dir_all(source, target)?;
+                fs::remove_dir_all(source)?;
+            } else {
+                fs::copy(source, target)?;
+                fs::remove_file(source)?;
+            }
+            Ok(())
+        }
+        Err(error) => Err(AppError::from(error)),
+    }
+}
+
+/// 跨卷移动时 rename 报 EXDEV，POSIX 与 Windows 的 std 都把它归到 errno 18。
+fn is_cross_device(error: &std::io::Error) -> bool {
+    error.raw_os_error() == Some(18)
+}
+
+fn copy_dir_all(source: &Path, target: &Path) -> Result<(), AppError> {
+    fs::create_dir_all(target)?;
+    for entry in fs::read_dir(source)? {
+        let entry = entry?;
+        let from = entry.path();
+        let to = target.join(entry.file_name());
+        if from.is_dir() {
+            copy_dir_all(&from, &to)?;
+        } else {
+            fs::copy(&from, &to)?;
+        }
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub fn trash_workspace_entry(path: String) -> Result<(), AppError> {
     trash::delete(path).map_err(|error| AppError::Io(error.to_string()))
@@ -219,8 +301,8 @@ fn validate_workspace_name(name: &str) -> Result<(), AppError> {
 #[cfg(test)]
 mod tests {
     use super::{
-        create_workspace_entry, is_code_extension, list_workspace_entries, read_text_file,
-        rename_workspace_entry, write_text_file,
+        create_workspace_entry, is_code_extension, list_workspace_entries, move_workspace_entry,
+        read_text_file, rename_workspace_entry, write_text_file,
     };
     use crate::models::{WorkspaceEntryCreateKind, WorkspaceEntryKind};
     use crate::state::WorkspaceWatcherState;
@@ -513,6 +595,89 @@ mod tests {
         write_text_file(path.to_string_lossy().to_string(), payload.to_string()).unwrap();
 
         assert_eq!(read_text_file(path.to_string_lossy().to_string()).unwrap(), payload);
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    /// 拖动移动的端到端：文件进入子目录 → 原位置消失、目标位置出现、内容不变；
+    /// 目录整体下移时子树一起搬走。
+    #[test]
+    fn move_workspace_entry_relocates_file_and_directory() {
+        let dir = test_dir();
+        let root = dir.to_string_lossy().to_string();
+
+        create_workspace_entry(root.clone(), WorkspaceEntryCreateKind::File, "notes.md".to_string())
+            .unwrap();
+        let target = create_workspace_entry(
+            root.clone(),
+            WorkspaceEntryCreateKind::Folder,
+            "test".to_string(),
+        )
+        .unwrap();
+        fs::write(dir.join("notes.md"), b"# hi").unwrap();
+
+        let moved = move_workspace_entry(
+            dir.join("notes.md").to_string_lossy().to_string(),
+            target.path.clone(),
+        )
+        .unwrap();
+
+        assert!(moved.path.ends_with("test/notes.md") || moved.path.ends_with("test\\notes.md"));
+        assert!(!dir.join("notes.md").exists());
+        assert_eq!(fs::read(dir.join("test").join("notes.md")).unwrap(), b"# hi");
+
+        // 目录整体移动：子目录里的文件跟着走
+        let nested = create_workspace_entry(
+            root.clone(),
+            WorkspaceEntryCreateKind::Folder,
+            "deep".to_string(),
+        )
+        .unwrap();
+        let moved_dir = move_workspace_entry(target.path.clone(), nested.path.clone()).unwrap();
+        assert!(moved_dir.path.ends_with("deep/test") || moved_dir.path.ends_with("deep\\test"));
+        assert!(dir.join("deep").join("test").join("notes.md").exists());
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    /// 非法落点：撞名、目标不是目录、目录移进自己的子树、目标就是原目录（幂等返回）。
+    #[test]
+    fn move_workspace_entry_rejects_invalid_targets() {
+        let dir = test_dir();
+        let root = dir.to_string_lossy().to_string();
+
+        let file = create_workspace_entry(
+            root.clone(),
+            WorkspaceEntryCreateKind::File,
+            "a.md".to_string(),
+        )
+        .unwrap();
+        let folder =
+            create_workspace_entry(root.clone(), WorkspaceEntryCreateKind::Folder, "box".to_string())
+                .unwrap();
+
+        // 目标目录里已有同名文件
+        fs::write(dir.join("box").join("a.md"), b"x").unwrap();
+        assert!(move_workspace_entry(file.path.clone(), folder.path.clone()).is_err());
+
+        // 目标不是目录
+        assert!(move_workspace_entry(file.path.clone(), file.path.clone()).is_err());
+
+        // 目标就是源所在目录：幂等返回原路径，不报错
+        let same_dir = move_workspace_entry(file.path.clone(), root.clone()).unwrap();
+        assert_eq!(same_dir.path, file.path);
+
+        // 目录移进自己的子目录
+        create_workspace_entry(
+            folder.path.clone(),
+            WorkspaceEntryCreateKind::Folder,
+            "inner".to_string(),
+        )
+        .unwrap();
+        assert!(move_workspace_entry(folder.path.clone(), dir.join("box").join("inner").to_string_lossy().to_string()).is_err());
+
+        // 目录移到自己身上
+        assert!(move_workspace_entry(folder.path.clone(), folder.path.clone()).is_err());
 
         let _ = fs::remove_dir_all(dir);
     }

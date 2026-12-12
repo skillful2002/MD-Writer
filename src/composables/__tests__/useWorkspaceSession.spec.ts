@@ -5,6 +5,7 @@ const messageMock = vi.fn();
 const openMock = vi.fn();
 const listMock = vi.fn();
 const renameMock = vi.fn();
+const moveMock = vi.fn();
 const trashMock = vi.fn();
 const createEntryMock = vi.fn();
 const revealMock = vi.fn();
@@ -25,6 +26,7 @@ vi.mock('../../services/tauri/events', () => ({
 vi.mock('../../services/tauri/workspace', () => ({
   createWorkspaceEntry: createEntryMock,
   listWorkspaceEntries: listMock,
+  moveWorkspaceEntry: moveMock,
   renameWorkspaceEntry: renameMock,
   revealWorkspaceEntry: revealMock,
   trashWorkspaceEntry: trashMock,
@@ -75,6 +77,7 @@ describe('useWorkspaceSession：重命名与删除命中多个标签', () => {
     openMock.mockReset();
     listMock.mockReset().mockResolvedValue([]);
     renameMock.mockReset();
+    moveMock.mockReset();
     trashMock.mockReset().mockResolvedValue(undefined);
     createEntryMock.mockReset();
     revealMock.mockReset();
@@ -183,6 +186,76 @@ describe('useWorkspaceSession：重命名与删除命中多个标签', () => {
     expect(tabs.tabs.find((item) => item.id === id)?.fileDeleted).toBe(false);
     expect(messageMock).toHaveBeenCalledWith(
       expect.stringContaining('删除失败'),
+      expect.objectContaining({ kind: 'error' }),
+    );
+  });
+});
+
+describe('useWorkspaceSession：拖动移动到目录', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    messageMock.mockReset().mockResolvedValue(undefined);
+    openMock.mockReset();
+    listMock.mockReset().mockResolvedValue([]);
+    renameMock.mockReset();
+    moveMock.mockReset();
+    trashMock.mockReset().mockResolvedValue(undefined);
+    createEntryMock.mockReset();
+    revealMock.mockReset();
+    watchMock.mockReset();
+    unwatchMock.mockReset();
+    listenMock.mockReset().mockResolvedValue(() => {});
+    buildFromTreeMock.mockReset();
+  });
+
+  it('移动单个文件：标签 path 改到新目录，内容与折叠状态一并迁移', async () => {
+    const { session, tabs, migrateSpy, openTab } = await setupWorkspace();
+    const id = openTab('/ws/a.md', '正文');
+    moveMock.mockResolvedValue({ path: '/ws/test/a.md' });
+
+    await session.moveEntry('/ws/a.md', '/ws/test');
+
+    const tab = tabs.tabs.find((item) => item.id === id);
+    expect(tab?.path).toBe('/ws/test/a.md');
+    expect(tab?.content).toBe('正文');
+    expect(migrateSpy).toHaveBeenCalledWith('/ws/a.md', '/ws/test/a.md');
+  });
+
+  it('移动目录：目录内标签一起改路径，目录外的不动', async () => {
+    const { session, tabs, openTab } = await setupWorkspace();
+    const inside = openTab('/ws/dir/a.md');
+    const outside = openTab('/ws/other.md');
+    moveMock.mockResolvedValue({ path: '/ws/test/dir' });
+
+    await session.moveEntry('/ws/dir', '/ws/test');
+
+    expect(tabs.tabs.find((item) => item.id === inside)?.path).toBe('/ws/test/dir/a.md');
+    expect(tabs.tabs.find((item) => item.id === outside)?.path).toBe('/ws/other.md');
+  });
+
+  it('目标就是原目录：后端原样返回，不迁移也不报错', async () => {
+    const { session, tabs, migrateSpy, openTab } = await setupWorkspace();
+    const id = openTab('/ws/a.md');
+    moveMock.mockResolvedValue({ path: '/ws/a.md' });
+
+    await session.moveEntry('/ws/a.md', '/ws');
+
+    expect(tabs.tabs.find((item) => item.id === id)?.path).toBe('/ws/a.md');
+    expect(migrateSpy).not.toHaveBeenCalled();
+    expect(messageMock).not.toHaveBeenCalled();
+  });
+
+  it('移动失败（撞名等）：提示错误，标签路径原样保留', async () => {
+    const { session, tabs, migrateSpy, openTab } = await setupWorkspace();
+    const id = openTab('/ws/a.md');
+    moveMock.mockRejectedValue(new Error('目标文件夹里已有同名文件或文件夹'));
+
+    await session.moveEntry('/ws/a.md', '/ws/test');
+
+    expect(tabs.tabs.find((item) => item.id === id)?.path).toBe('/ws/a.md');
+    expect(migrateSpy).not.toHaveBeenCalled();
+    expect(messageMock).toHaveBeenCalledWith(
+      expect.stringContaining('移动失败'),
       expect.objectContaining({ kind: 'error' }),
     );
   });

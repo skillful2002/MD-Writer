@@ -345,6 +345,7 @@ pub fn run() {
             list_workspace_entries,
             create_workspace_entry,
             rename_workspace_entry,
+            move_workspace_entry,
             trash_workspace_entry,
             watch_workspace,
             unwatch_workspace,
