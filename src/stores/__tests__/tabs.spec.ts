@@ -528,3 +528,67 @@ describe('tabs store：会话快照', () => {
     expect(parsed.findReusableBlankTab()).toBeNull();
   });
 });
+
+describe('tabs store：编辑器内容同步与脏标记', () => {
+  beforeEach(() => setActivePinia(createPinia()));
+
+  /** 模拟「退出时选了不保存 → 下次启动从会话快照恢复」的脏标签。 */
+  function restoreDirtyTab() {
+    const tabs = useTabsStore();
+    tabs.restore({
+      version: 1,
+      activeTabId: 't1',
+      truncated: false,
+      tabs: [
+        {
+          id: 't1',
+          path: '/docs/a.md',
+          cursor: { line: 1, col: 1 },
+          scrollTop: 0,
+          hasUserEdit: true,
+          view: { isSourceMode: false, viewMode: 'editor', imagePath: null },
+          search: { query: '', replace: '', useRegex: false, caseSensitive: false },
+          snapshot: {
+            content: '# 改过的内容',
+            baseline: '# 原文',
+            lastModifiedTime: null,
+            encoding: 'utf-8',
+            encodingResolved: true,
+            language: null,
+          },
+        },
+      ],
+    });
+    return tabs;
+  }
+
+  it('会话快照恢复出的未保存修改带脏标记', () => {
+    const tabs = restoreDirtyTab();
+    expect(tabs.tabs[0].hasUserEdit).toBe(true);
+    expect(tabs.tabs[0].isDirty).toBe(true);
+  });
+
+  it('脏标签挂载时同步编辑器序列化结果，仍保留脏标记与原基准', () => {
+    const tabs = restoreDirtyTab();
+    const baselineBefore = tabs.tabs[0].baseline;
+
+    // 编辑器挂载时把序列化结果写回（与快照内容通常只差尾部换行）
+    tabs.syncEditorContent('t1', '# 改过的内容\n');
+
+    expect(tabs.tabs[0].content).toBe('# 改过的内容\n');
+    expect(tabs.tabs[0].baseline).toBe(baselineBefore);
+    expect(tabs.tabs[0].isDirty).toBe(true);
+  });
+
+  it('干净标签同步内容时把基准一起对齐，不产生假脏', () => {
+    const tabs = useTabsStore();
+    const id = tabs.ensurePathTab('/docs/b.md').id;
+    tabs.replaceDocument(id, { content: '# 原文', path: '/docs/b.md' });
+
+    tabs.syncEditorContent(id, '# 原文\n');
+
+    const tab = tabs.tabs.find((item) => item.id === id);
+    expect(tab?.baseline).toBe('# 原文\n');
+    expect(tab?.isDirty).toBe(false);
+  });
+});

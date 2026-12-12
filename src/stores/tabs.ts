@@ -363,6 +363,24 @@ export const useTabsStore = defineStore('tabs', {
       recomputeDirty(tab);
     },
 
+    /**
+     * 编辑器把自己序列化出来的内容同步回标签（挂载时、外部内容灌入后）。
+     *
+     * 干净标签顺带把基准对齐到序列化结果，消除 parser / serializer 的归一化差异，
+     * 避免一打开就误判为脏；**脏标签必须保留原基准**——否则「退出时选了不保存、
+     * 下次启动从会话快照恢复出来的未保存修改」在编辑器一挂载就被判成已保存，
+     * 脏标记凭空消失，内容却仍是未落盘的那份。
+     */
+    syncEditorContent(id: string | undefined, content: string): void {
+      const tab = this.resolveTab(id);
+      tab.content = content;
+      tab.loading = false;
+      if (!tab.hasUserEdit) {
+        tab.baseline = content;
+      }
+      recomputeDirty(tab);
+    },
+
     /** 编辑器挂载/保存后同步内容基准（消除 parser 归一化差异带来的假脏）。 */
     setBaseline(id: string | undefined, content: string): void {
       const tab = this.resolveTab(id);

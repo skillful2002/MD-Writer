@@ -440,9 +440,9 @@ function createEditor(content: string) {
 
   // 把序列化结果写回标签：content 供视图展示，baseline 作为脏判定基准。
   // 磁盘原文可能因换行/列表标记等归一化差异与编辑器输出不同，只比 baseline
-  // 才不会一打开就误判为脏。
-  tabsStore.updateContent(props.tabId, baseline);
-  tabsStore.setBaseline(props.tabId, baseline);
+  // 才不会一打开就误判为脏。但脏标签（会话恢复出的未保存修改）不能动基准，
+  // 否则脏标记会在挂载瞬间消失。
+  tabsStore.syncEditorContent(props.tabId, baseline);
   lastSyncedContent = baseline;
 
   // 初始内容作为编辑器初始 doc 传入（而非建好后再 setContent），不会派发 onUpdate，
@@ -488,12 +488,9 @@ function applyExternalContent(content: string) {
 
   const baseline = serializedContent(ed, !!tab.language);
   lastSyncedContent = baseline;
-  tabsStore.updateContent(tab.id, baseline);
-  // 只有「非用户编辑」的内容替换（重新读盘、会话恢复）才把基准一起对齐；
-  // 源码模式改过内容（hasUserEdit=true）时必须保留原基准，否则脏状态被抹掉。
-  if (!tabsStore.resolveTab(tab.id).hasUserEdit) {
-    tabsStore.setBaseline(tab.id, baseline);
-  }
+  // 只有干净标签才把基准一起对齐（重新读盘、文件被外部修改）；源码模式或
+  // 会话恢复带来的未保存改动保留原基准，否则脏状态会被这次替换抹掉。
+  tabsStore.syncEditorContent(tab.id, baseline);
 
   emit('update', { wordCount: getEditorWordCount(ed), outline: extractEditorOutline(ed) });
   scheduleActiveOutlineUpdate();

@@ -513,16 +513,25 @@ const windowTitle = computed(() => {
 
 const windowSession = useAppWindowSession({
   openDocument: handleOpenFile,
-  getDirtyTabs: () =>
-    tabsStore.dirtyTabs.map((tab) => ({
+  getDirtyTabs: () => {
+    // 判脏之前先 flush：刚打完字时防抖还没回写，isDirty 仍是 false，
+    // 会漏掉「退出前确认未保存」这一步。
+    for (const tab of tabsStore.tabs) flushTab(tab.id);
+    return tabsStore.dirtyTabs.map((tab) => ({
       id: tab.id,
       name: tab.path ? basename(tab.path) || tab.path : '未命名',
-    })),
+    }));
+  },
   saveAllDocuments: documentSession.saveAllTabs,
   restoreSession: async () => {
     await tabsSession.restoreSession();
   },
-  flushSession: () => tabsSession.flushSession(),
+  flushSession: async () => {
+    // 先把各标签 300ms 防抖窗口里的输入写回 store，再落盘会话：
+    // 否则「刚打完字就退出（选不保存）」，会话快照里存的还是防抖之前的旧内容。
+    for (const tab of tabsStore.tabs) flushTab(tab.id);
+    await tabsSession.flushSession();
+  },
   windowTitle,
 });
 
