@@ -9,8 +9,8 @@
 | 阶段 | 状态 | 落地内容 |
 | --- | --- | --- |
 | P0 状态模型与投影层 | ✅ 2026-12-12 | 新增 `src/stores/tabs.ts`（TabState / actions / 不变量 / snapshot / restore）、`src/stores/__tests__/tabs.spec.ts`（38 例）；`src/stores/file.ts` 改为活动标签投影层；`MarkdownEditor` 挂载时把序列化结果同步为 `baseline`。全量 `test` 697 通过，`lint` / `build` 全绿 |
-| P1 标签栏 + keep-alive | 待实施 | — |
-| P2 文件生命周期 | 待实施 | — |
+| P1 标签栏 + keep-alive | 🟡 代码完成，待手工验收 | 新增 `TabBar.vue`（脏点 / 中键关 / 拖拽排序 / 溢出滚动 / `+` 新建）；`App.vue` 编辑器区改 `v-for` 标签面板 + `visibility/inert` 隐藏，实例存 `Map<tabId, AppEditorExpose>` 并派生 `activeEditorRef`；`MarkdownEditor` 加 `tabId` prop、读写 `tabs`、新增 `flushUpdate/getScrollTop/setScrollTop/setCursorLine`，卸载前 flush；`isSourceMode` 下沉到标签；`useImagePreview` 改标签级视图态；`useAppEditorState` 接受外部 editorRef；`useAppUiState` 移除 `isSourceMode` |
+| P2 文件生命周期 | 🟡 大部已随 P1 落地 | 已做：`openDocumentWithPrompt` 同路径去重 / 脏标签不刷新 / 空白标签顶替；`requestCloseTab`（脏标签三按钮确认）、`closeAllTabs`（关闭文件夹）、`saveAllTabs`、`saveTab`（按标签防重入）；自动保存扫全量脏标签；`handleWorkspaceChange` 多标签、删除保留缓冲区、外部修改只重载干净标签；窗口关闭按多脏标签确认（`getDirtyTabs` / `saveAllDocuments`）；启动与拖入多路径全开；`renameEntry` → `tabs.resolvePath`、`deleteEntry` → `tabs.dropPath`。待做：独立图片标签、foldedHeadings 在另存为后的键迁移 |
 | P3 会话持久化 | 待实施 | — |
 | P4 命令 / 菜单 / 文档 | 待实施 | — |
 
