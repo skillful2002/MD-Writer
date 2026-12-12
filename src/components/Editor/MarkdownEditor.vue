@@ -125,6 +125,8 @@ import {
   srcOffsetToPmPos,
 } from './tiptap/markdown/serializer';
 import { handleEditorImageDrop, isEditorImageDragOver } from './tiptap/editor-image-drop';
+import { resolveTreeEntryDropEffect } from './tiptap/editor-tree-entry-drop';
+import { dirname } from '../../utils/path';
 import { handleEditorImagePaste, isPastedImage } from './tiptap/editor-image-paste';
 import { useEditorAppearance } from './tiptap/useEditorAppearance';
 import { useEditorSearch } from './tiptap/useEditorSearch';
@@ -731,14 +733,24 @@ function handleContainerClick(event: MouseEvent) {
   }
 }
 
-// ── 图片拖拽上传 ──────────────────────────────────────────────
+// ── 拖放：图片上传 + 文件引用 ──────────────────────────────────
 // 拖放监听挂在编辑区整个包裹层（含内容下方空白）上，而不是 ProseMirror 的内容
-// DOM，这样无论是否先点过编辑器、拖到哪个位置都能接收图片：
+// DOM，这样无论是否先点过编辑器、拖到哪个位置都能接收：
 //   - 文件树图片拖入 —— 引用已有文件，写入相对路径，不复制到 .images/；
+//   - 文件树其它文件拖入 —— 插入指向该文件的相对路径 wikilink；
+//   - 文件树目录拖入 —— 不处理（dragover 直接给禁止光标）；
 //   - OS 文件拖入 —— 读取图片字节落盘到文档同级 .images/，插入相对路径。
-// 非图片拖拽（如编辑器内文本拖动）不拦截，交由 ProseMirror 默认逻辑处理。
+// 非上述拖拽（如编辑器内文本拖动）不拦截，交由 ProseMirror 默认逻辑处理。
 
 function onEditorDragOver(event: DragEvent) {
+  const docPath = findTab()?.path ?? null;
+  const treeEffect = resolveTreeEntryDropEffect(event, docPath);
+  if (treeEffect) {
+    // 即使是 'none' 也要 preventDefault，否则光标反馈会被宿主默认行为覆盖
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = treeEffect;
+    return;
+  }
   if (isEditorImageDragOver(event)) {
     event.preventDefault();
     if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
@@ -747,10 +759,12 @@ function onEditorDragOver(event: DragEvent) {
 
 function onEditorDrop(event: DragEvent) {
   const view = editor.value?.view;
-  if (!view || !isEditorImageDragOver(event)) return;
-  // 按鼠标放开位置插入，并阻止 ProseMirror 默认处理，避免重复插入
-  handleEditorImageDrop(view, event);
-  event.stopPropagation();
+  if (!view) return;
+  // 按鼠标放开位置插入，并阻止 ProseMirror 默认处理，避免重复插入。
+  // 未被接管（编辑器内文本拖动等）时不 stopPropagation，交回 ProseMirror。
+  if (handleEditorImageDrop(view, event, findTab()?.path ?? null)) {
+    event.stopPropagation();
+  }
 }
 
 // ── Wikilink 跳转（带 dirty 检查） ──────────────────────────────
@@ -761,7 +775,9 @@ function onWikilinkOpen(resolvedPath: string) {
 }
 
 function onEditorClick(event: MouseEvent) {
-  handleEditorLinkClick(event, onWikilinkOpen);
+  // 传入当前文档目录，让相对路径 wikilink（./notes/a.md）能解析成绝对路径
+  const docPath = findTab()?.path ?? null;
+  handleEditorLinkClick(event, onWikilinkOpen, docPath ? dirname(docPath) : undefined);
 }
 
 // ── 生命周期 ──────────────────────────────────────────────────

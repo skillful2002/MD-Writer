@@ -55,11 +55,13 @@ export function findWikilinkTarget(target: EventTarget | null): string | null {
  * 处理编辑器内的一次点击。
  *
  * @param onWikilinkOpen wikilink 解析成功后的回调（用于调用方做 dirty 检查、保存确认等）
+ * @param baseDir 当前文档所在目录，用于把相对路径 target 解析成绝对路径
  * @returns 是否已接管（true 表示不该再让 ProseMirror 处理该点击）
  */
 export function handleEditorLinkClick(
   event: MouseEvent,
   onWikilinkOpen?: (resolvedPath: string) => void | Promise<void>,
+  baseDir?: string,
 ): boolean {
   // 1. 标准链接：⌘/Ctrl+单击才打开
   const href = findLinkHref(event.target);
@@ -79,7 +81,7 @@ export function handleEditorLinkClick(
     // 有修饰键时交给 wikilink 插件的 handleClick 处理编辑
     if (event.metaKey || event.ctrlKey) return false;
 
-    const resolved = wikilinkResolver.resolve(target);
+    const resolved = wikilinkResolver.resolve(target, baseDir);
     if (resolved) {
       if (onWikilinkOpen) {
         void Promise.resolve(onWikilinkOpen(resolved));

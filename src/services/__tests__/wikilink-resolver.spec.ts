@@ -107,6 +107,25 @@ describe('WikilinkResolver', () => {
       expect(wikilinkResolver.resolve('my page')).toBeNull();
     });
 
+    it('resolves relative targets against baseDir when provided', () => {
+      expect(wikilinkResolver.resolve('./a.md', '/ws/blog')).toBe('/ws/blog/a.md');
+      expect(wikilinkResolver.resolve('./notes/a.md', '/ws/blog')).toBe('/ws/blog/notes/a.md');
+      expect(wikilinkResolver.resolve('../a.md', '/ws/blog')).toBe('/ws/a.md');
+      expect(wikilinkResolver.resolve('notes/a.md', '/ws/blog')).toBe('/ws/blog/notes/a.md');
+    });
+
+    it('keeps absolute targets untouched even with baseDir', () => {
+      expect(wikilinkResolver.resolve('/absolute/path.md', '/ws/blog')).toBe('/absolute/path.md');
+    });
+
+    it('still matches basenames when baseDir is provided', () => {
+      wikilinkResolver.buildFromTree([
+        { is_dir: false, is_md: true, path: '/root/My Page.md', children: null },
+      ]);
+
+      expect(wikilinkResolver.resolve('My Page', '/ws/blog')).toBe('/root/My Page.md');
+    });
+
     it('returns null when index is empty', () => {
       expect(wikilinkResolver.resolve('Any Page')).toBeNull();
     });

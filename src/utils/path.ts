@@ -13,3 +13,52 @@ export function basename(path: string): string {
   const idx = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
   return idx === -1 ? path : path.slice(idx + 1);
 }
+
+/** 是否为绝对路径：POSIX 根、Windows 盘符、UNC 共享路径。 */
+export function isAbsolutePath(path: string): boolean {
+  const trimmed = path.trim();
+  if (!trimmed) return false;
+  return (
+    trimmed.startsWith('/') ||
+    trimmed.startsWith('\\\\') ||
+    /^[A-Za-z]:[\\/]/.test(trimmed)
+  );
+}
+
+function splitSegments(value: string): string[] {
+  return value.replace(/\\/g, '/').split('/').filter(Boolean);
+}
+
+/**
+ * 把 target 解析为基于 baseDir 的绝对路径。
+ *
+ * 用于 wikilink 的路径型 target（`./notes/a.md` / `../x.md` / `sub/a.md`）：
+ * 编辑区里存的永远是相对文档目录的写法，点开时再拼成绝对路径。
+ *
+ * - 绝对路径（POSIX 根 / 盘符 / UNC）原样返回，不做任何改写；
+ * - 分隔符统一为正斜杠（Windows 的 std fs 同样接受）；
+ * - `..` 越过根时停在根，不产生负数层级。
+ */
+export function resolveFrom(baseDir: string, target: string): string {
+  const trimmed = target.trim();
+  if (!trimmed) return '';
+  if (isAbsolutePath(trimmed)) return trimmed;
+
+  const baseSegments = splitSegments(baseDir);
+  const driveMatch = baseSegments.length > 0 && /^[A-Za-z]:$/.test(baseSegments[0]);
+  const drive = driveMatch ? baseSegments[0] : null;
+  const parts = driveMatch ? baseSegments.slice(1) : baseSegments;
+
+  for (const segment of splitSegments(trimmed)) {
+    if (segment === '.') continue;
+    if (segment === '..') {
+      if (parts.length > 0) parts.pop();
+      continue;
+    }
+    parts.push(segment);
+  }
+
+  const joined = parts.join('/');
+  if (drive) return joined ? `${drive}/${joined}` : `${drive}/`;
+  return baseDir.trimStart().startsWith('/') ? `/${joined}` : joined;
+}

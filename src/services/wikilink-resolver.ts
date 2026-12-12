@@ -5,10 +5,13 @@
  * 索引从工作区文件树递归构建，当文件树变化时重建。
  *
  * 解析规则：
- * 1. target 以 ./ ../ / 开头或包含 / → 视为相对/绝对路径，直接返回
+ * 1. target 以 ./ ../ / 开头或包含 / → 视为相对/绝对路径；调用方传入 baseDir 时
+ *    拼成绝对路径（`./notes/a.md` → `<baseDir>/notes/a.md`），否则原样返回
  * 2. 否则按 basename 精确匹配（大小写敏感）查找索引
  * 3. 找不到 → 返回 null（未解析的 wikilink）
  */
+
+import { isAbsolutePath, resolveFrom } from '../utils/path';
 
 export interface WikilinkIndexEntry {
   /** basename（不含扩展名），如 "My Page" */
@@ -53,15 +56,17 @@ class WikilinkResolver {
    * 解析 wikilink target 为文件路径。
    *
    * @param target wikilink 文本，如 "My Page" 或 "./Other.md"
+   * @param baseDir 当前文档所在目录。传入时，路径型 target 会拼成绝对路径
+   *   （`./notes/a.md` → `<baseDir>/notes/a.md`）；不传则原样返回，保持旧行为。
    * @returns 解析到的文件路径；未解析返回 null
    */
-  resolve(target: string): string | null {
+  resolve(target: string, baseDir?: string): string | null {
     const trimmed = target.trim();
     if (!trimmed) return null;
 
-    // 相对/绝对路径：直接返回
-    if (trimmed.startsWith('./') || trimmed.startsWith('../') || trimmed.startsWith('/') || trimmed.includes('/')) {
-      return trimmed;
+    // 相对/绝对路径：有 baseDir 时拼成绝对路径，否则原样返回
+    if (isPathLike(trimmed)) {
+      return baseDir ? resolveFrom(baseDir, trimmed) : trimmed;
     }
 
     // basename 精确匹配（target 可能带 .md / .markdown 扩展名，也去掉）
@@ -73,6 +78,16 @@ class WikilinkResolver {
   get size(): number {
     return this.index.size;
   }
+}
+
+function isPathLike(target: string): boolean {
+  return (
+    isAbsolutePath(target) ||
+    target.startsWith('./') ||
+    target.startsWith('../') ||
+    target.includes('/') ||
+    target.includes('\\')
+  );
 }
 
 function basenameWithoutExtension(path: string): string {

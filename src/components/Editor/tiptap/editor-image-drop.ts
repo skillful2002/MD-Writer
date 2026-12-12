@@ -8,6 +8,7 @@ import {
   insertImageAtCoords,
   isTreeImageDrag,
 } from './editor-image-tree-drop';
+import { handleEditorTreeEntryDrop } from './editor-tree-entry-drop';
 
 const OS_IMAGE_EXTENSIONS = new Set([
   'png',
@@ -44,11 +45,20 @@ export function isEditorImageDragOver(event: DragEvent): boolean {
 
 /**
  * 统一处理编辑器内的拖放：
+ *   0. 文件树非图片节点拖入 —— 生成指向该文件的相对路径 wikilink；
  *   1. 文件树图片拖入 —— 引用已有文件，写入相对路径，不复制到 .images/；
  *   2. OS 文件拖入 —— 读取图片字节落盘到文档同级 .images/，插入相对路径。
  * 返回 true 表示已处理（阻止 ProseMirror 默认处理）。异步落盘在后台执行。
  */
-export function handleEditorImageDrop(view: EditorView, event: DragEvent): boolean {
+export function handleEditorImageDrop(
+  view: EditorView,
+  event: DragEvent,
+  documentPathOverride?: string | null,
+): boolean {
+  // 0. 文件树非图片节点（图片会返回 false，继续走下面的插图分支）
+  const documentPath = documentPathOverride ?? useFileStore().currentFile.path;
+  if (handleEditorTreeEntryDrop(view, event, documentPath)) return true;
+
   // 1. 文件树拖入（引用已有文件）
   if (handleEditorTreeImageDrop(view, event)) return true;
 
@@ -56,7 +66,6 @@ export function handleEditorImageDrop(view: EditorView, event: DragEvent): boole
   const files = event.dataTransfer?.files;
   if (!files || files.length === 0) return false;
 
-  const documentPath = useFileStore().currentFile.path;
   if (!documentPath) {
     event.preventDefault();
     emitImagePasteWarning('请先保存文档后再拖入图片，未保存的文档无法将图片保存到本地。');

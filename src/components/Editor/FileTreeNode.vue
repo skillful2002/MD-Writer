@@ -1,7 +1,11 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import type { TreeNode } from '../../composables/useWorkspaceSession';
-import { setTreeImageDragData, clearTreeImageDragData } from './tiptap/editor-image-tree-drop';
+import {
+  clearTreeEntryDragData,
+  setTreeEntryDragData,
+  type TreeEntryKind,
+} from './tiptap/tree-entry-drag';
 import appIcon from '../../assets/app-icon.png';
 
 const props = withDefaults(
@@ -42,14 +46,21 @@ const icon = computed(() => {
   return '📄';
 });
 
+/** 拖拽载荷里的条目类型，供落点决定「插图 / 插 wikilink / 移动」。 */
+function entryKind(node: TreeNode): TreeEntryKind {
+  if (node.is_dir) return 'directory';
+  if (node.is_image) return 'image';
+  if (node.is_md) return 'markdown';
+  if (node.is_txt) return 'text';
+  return 'code';
+}
+
 function handleDragStart(event: DragEvent) {
-  if (props.node.is_image) {
-    setTreeImageDragData(event, props.node.path);
-  }
+  setTreeEntryDragData(event, { path: props.node.path, kind: entryKind(props.node) });
 }
 
 function handleDragEnd() {
-  clearTreeImageDragData();
+  clearTreeEntryDragData();
 }
 </script>
 
@@ -58,7 +69,7 @@ function handleDragEnd() {
     class="file-tree-node flex items-center py-1 pr-2 cursor-pointer transition-colors"
     :class="rowClasses"
     :style="rowStyle"
-    :draggable="node.is_image"
+    :draggable="!node.is_dir"
     @click="emit('select', node, $event)"
     @contextmenu.prevent="emit('context-menu', $event, node)"
     @dragstart="handleDragStart"

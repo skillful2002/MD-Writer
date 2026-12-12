@@ -231,6 +231,11 @@ describe('Round-trip: parse → serialize', () => {
         .toBe(normalize('See [[Roadmap]] and [[Project Alpha|Alpha]].\n'));
     });
 
+    it('wikilink with a relative path target', () => {
+      expect(roundTrip('See [[./notes/a.md|a]] and [[../up.md]].\n'))
+        .toBe(normalize('See [[./notes/a.md|a]] and [[../up.md]].\n'));
+    });
+
     it('superscript', () => {
       expect(roundTrip('^sup^\n')).toBe(normalize('^sup^\n'));
     });

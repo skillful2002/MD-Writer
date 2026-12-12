@@ -78,6 +78,37 @@ describe('findLinkHref', () => {
   });
 });
 
+describe('handleEditorLinkClick · wikilink', () => {
+  function clickWikilink(target: string, baseDir?: string) {
+    const doc = document.implementation.createHTMLDocument('t');
+    const span = doc.createElement('span');
+    span.setAttribute('data-wikilink', target);
+    doc.body.appendChild(span);
+
+    const opened: string[] = [];
+    const handled = handleEditorLinkClick(
+      { target: span, metaKey: false, ctrlKey: false } as unknown as MouseEvent,
+      (path) => {
+        opened.push(path);
+      },
+      baseDir,
+    );
+    return { handled, opened };
+  }
+
+  it('resolves a relative target against the document directory', () => {
+    const { handled, opened } = clickWikilink('./notes/a.md', '/ws/blog');
+    expect(handled).toBe(true);
+    expect(opened).toEqual(['/ws/blog/notes/a.md']);
+  });
+
+  it('keeps the raw target when no baseDir is given', () => {
+    const { handled, opened } = clickWikilink('./notes/a.md');
+    expect(handled).toBe(true);
+    expect(opened).toEqual(['./notes/a.md']);
+  });
+});
+
 describe('handleEditorLinkClick', () => {
   afterEach(() => {
     vi.mocked(openUrl).mockClear();

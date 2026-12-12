@@ -88,20 +88,11 @@ export function relativePathFrom(baseDir: string, target: string): string {
 }
 
 /**
- * 在光标（或落点坐标）处插入一张图片节点。返回是否成功插入。
- * 优先使用鼠标放开时的坐标；坐标落在非文本块时退到该块内部位置；
+ * 计算拖放的插入位置：优先用鼠标放开时的坐标；坐标落在非文本块时退到该块内部位置；
  * 仍不可用时才回退到当前选区，确保总是尽量贴近用户松手的位置。
+ * 图片与 wikilink 共用（编辑器内的一切「按落点插入行内节点」都走这里）。
  */
-export function insertImageAtCoords(
-  view: EditorView,
-  event: DragEvent | null,
-  src: string,
-  alt: string,
-): boolean {
-  const imageType = view.state.schema.nodes.image;
-  if (!imageType) return false;
-  const node = imageType.create({ src, alt });
-
+export function resolveDropPosition(view: EditorView, event: DragEvent | null): number {
   const isUsableTextblock = (pos: number): boolean => {
     const $pos = view.state.doc.resolve(pos);
     return $pos.parent.isTextblock && !$pos.parent.type.spec.code;
@@ -118,6 +109,23 @@ export function insertImageAtCoords(
       }
     }
   }
+  return position;
+}
+
+/**
+ * 在光标（或落点坐标）处插入一张图片节点。返回是否成功插入。
+ */
+export function insertImageAtCoords(
+  view: EditorView,
+  event: DragEvent | null,
+  src: string,
+  alt: string,
+): boolean {
+  const imageType = view.state.schema.nodes.image;
+  if (!imageType) return false;
+  const node = imageType.create({ src, alt });
+
+  const position = resolveDropPosition(view, event);
 
   try {
     view.dispatch(view.state.tr.insert(position, node).scrollIntoView());
