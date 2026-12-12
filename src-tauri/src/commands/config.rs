@@ -67,21 +67,12 @@ pub fn serialize_settings_container(container: &AppSettingsContainer) -> Result<
         .map_err(|error| AppError::Native(format!("设置文件序列化失败: {error}")))
 }
 
-/// 确保目录存在。
-fn ensure_dir(path: &Path) -> Result<(), AppError> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    Ok(())
-}
-
 /// 原子写入（先写临时文件再改名），避免写一半损坏。
+///
+/// 实际实现已收敛到 `crate::fs_utils::atomic_write`（含 `sync_all` 与目录 fsync）；
+/// 这里保留文本包装是为了不打断 `session.rs` / `ai.rs` 里既有的调用点。
 pub fn atomic_write(path: &Path, content: &str) -> Result<(), AppError> {
-    ensure_dir(path)?;
-    let tmp = path.with_extension("tmp");
-    fs::write(&tmp, content)?;
-    fs::rename(&tmp, path)?;
-    Ok(())
+    crate::fs_utils::atomic_write_text(path, content)
 }
 
 /// 读取设置文件内容（若存在）。

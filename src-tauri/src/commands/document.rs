@@ -189,27 +189,7 @@ pub fn authorize_image_asset(
 }
 
 pub(crate) fn atomic_write(path: &Path, content: &[u8]) -> Result<(), AppError> {
-    let parent = path
-        .parent()
-        .ok_or_else(|| AppError::validation("无法获取父目录"))?;
-    if !parent.exists() {
-        fs::create_dir_all(parent)?;
-    }
-
-    let tmp_path = temp_path(path);
-    {
-        let mut file = fs::File::create(&tmp_path)?;
-        file.write_all(content)?;
-        file.sync_all()?;
-    }
-
-    #[cfg(target_os = "windows")]
-    if path.exists() {
-        fs::remove_file(path)?;
-    }
-
-    fs::rename(&tmp_path, path)?;
-    Ok(())
+    crate::fs_utils::atomic_write(path, content)
 }
 
 fn validate_image_asset_path(path: &Path) -> Result<PathBuf, AppError> {
@@ -238,18 +218,6 @@ fn read_modified_time_ms(path: &Path) -> Result<u64, AppError> {
         .duration_since(UNIX_EPOCH)
         .map_err(|error| AppError::Io(error.to_string()))?;
     Ok(duration.as_millis() as u64)
-}
-
-fn temp_path(path: &Path) -> PathBuf {
-    let millis = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_millis())
-        .unwrap_or(0);
-    let file_name = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("markdown-ed");
-    path.with_file_name(format!(".{}.{}.tmp", file_name, millis))
 }
 
 fn unique_image_target(images_dir: &Path, filename: &str) -> (PathBuf, String) {

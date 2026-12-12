@@ -237,12 +237,9 @@ pub fn unwatch_workspace(
 /// 写入任意文本文件（供前端导出配置类小文件使用，如快捷键配置导入 / 导出）。
 #[tauri::command]
 pub fn write_text_file(path: String, content: String) -> Result<(), AppError> {
-    let file = std::fs::File::create(&path)?;
-    let mut writer = std::io::BufWriter::new(file);
-    use std::io::Write;
-    writer.write_all(content.as_bytes())?;
-    writer.flush()?;
-    Ok(())
+    // 走统一原子写：过去这里是裸 `File::create` + `write_all`，
+    // 写入中途失败（磁盘满、进程被杀）会把目标文件截断成半截内容。
+    crate::fs_utils::atomic_write_text(Path::new(&path), &content)
 }
 
 /// 读取任意文本文件（供前端导入配置类小文件使用）。
