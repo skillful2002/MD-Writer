@@ -1,6 +1,6 @@
 # MD Writer Roadmap
 
-更新时间：2026-12-10（对应版本 v2.2.0）
+更新时间：2026-12-12（对应版本 v2.2.0）
 
 ## 项目定位
 
@@ -73,14 +73,21 @@ MD Writer 是一款跨平台 Markdown 编辑器，目标是用桌面原生边界
 原 P4 的五项在 v2.0 / v2.1 期间已被部分消化，逐项重估后不再是同一优先级：
 
 - [x] 快捷键自定义体验 — 已具备冲突检测（`useShortcutSettings.ts` `conflictWarning`）、
-      单项 / 全部重置、录制态高亮；`src/commands/registry.ts` 已注册 59 个命令
-  - [ ] 剩余：快捷键面板搜索过滤、分组折叠、配置导入 / 导出
+      单项 / 全部重置、录制态高亮；`src/commands/registry.ts` 已注册 66 个命令
+  - [x] 快捷键面板搜索过滤、分组折叠、配置导入 / 导出（2026-12-12 完成）
+      搜索命中描述 / 标题 / 命令 id，空分组整组隐藏，搜索期间强制展开；
+      分组头点击折叠（▸/▾ + 计数徽标）；导入走「解析校验 → 冲突检测 → 整体取消或合并」
+      （`utils/shortcut-io.ts` 纯逻辑 + 单测），导出为带版本号的 JSON 文件，
+      读写经 Rust 新增 `read_text_file` / `write_text_file` 命令
 - [ ] 导出能力增强（Word / 模板化导出）→ 移入 P8
 - [x] 流程图或可视块级编辑 — Mermaid 已支持双击进入源码编辑（`mermaid-block.ts` textarea 编辑区）
   - [ ] 剩余：图形化拖拽式节点编辑（低优先级，投入产出比差）
-- [x] 更完整的工作区行为测试与 Rust 单元测试 — Rust 侧已有 79 个 `#[test]`（8 个模块），
-      前端 65 个 spec（628 个用例）
-  - [ ] 剩余：`workspace.rs` / `document` 边界仍缺端到端场景
+- [x] 更完整的工作区行为测试与 Rust 单元测试 — Rust 侧 93 个 `#[test]`（9 个模块），
+      前端 65 个 spec（761 个用例）
+  - [x] `workspace.rs` 端到端场景（2026-12-12 完成）：创建 → 列举 → 重命名 → 列举
+      全生命周期链、创建 / 重命名撞名与非法名称错误路径、watch / unwatch 注册幂等、
+      真实 notify watcher 事件聚合（macOS 符号链接路径已 canonicalize 统一口径）、
+      `read_text_file` / `write_text_file` 往返；trash 依赖桌面环境标 `#[ignore]`
 - [x] 更细粒度的 capability 收敛与原生能力审计 — 已收敛为 `main-window` / `secondary-window`
       两份 capability，权限按需裁剪
 

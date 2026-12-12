@@ -47,6 +47,14 @@ export async function unwatchWorkspace(rootPath: string) {
   await invokeCommand<void>(TAURI_COMMANDS.unwatchWorkspace, { rootPath });
 }
 
+export async function writeTextFile(path: string, content: string) {
+  await invokeCommand<void>(TAURI_COMMANDS.writeTextFile, { path, content });
+}
+
+export async function readTextFile(path: string) {
+  return invokeCommand<string>(TAURI_COMMANDS.readTextFile, { path });
+}
+
 export async function revealWorkspaceEntry(path: string) {
   await invokeCommand<void>(TAURI_COMMANDS.revealInFinder, { path });
 }

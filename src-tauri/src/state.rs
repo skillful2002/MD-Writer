@@ -131,8 +131,8 @@ impl AiActiveRequests {
 }
 
 pub struct WorkspaceWatcherState {
-    watcher: Mutex<RecommendedWatcher>,
-    watched_roots: Arc<Mutex<HashSet<PathBuf>>>,
+    pub(crate) watcher: Mutex<RecommendedWatcher>,
+    pub(crate) watched_roots: Arc<Mutex<HashSet<PathBuf>>>,
 }
 
 impl WorkspaceWatcherState {
@@ -226,7 +226,7 @@ fn event_kind_to_workspace_kind(event_kind: &EventKind) -> WorkspaceChangeKind {
     }
 }
 
-fn aggregate_workspace_events(
+pub(crate) fn aggregate_workspace_events(
     watched_roots: &HashSet<PathBuf>,
     events: Vec<Result<Event, notify::Error>>,
 ) -> Vec<WorkspaceChangedPayload> {

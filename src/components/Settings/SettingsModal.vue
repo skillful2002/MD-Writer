@@ -26,16 +26,21 @@ const {
   conflictWarning,
   editingId,
   editingKey,
+  filterText,
+  filteredGroups,
   formatShortcutDisplay,
   isDefaultShortcut,
   isMac,
   resetAllShortcuts,
   resetShortcut,
-  shortcutGroups,
   startEdit,
   setCaptureInputRef,
   cancelEdit,
   captureKeydown,
+  exportShortcuts,
+  importShortcuts,
+  isGroupCollapsed,
+  toggleGroupCollapse,
 } = useShortcutSettings(settings.value);
 
 const tabMeta = {
@@ -168,11 +173,17 @@ function onKeyDown(e: KeyboardEvent) {
                   :conflict-warning="conflictWarning"
                   :editing-id="editingId"
                   :editing-key="editingKey"
+                  :filter-text="filterText"
                   :format-shortcut-display="formatShortcutDisplay"
                   :is-default-shortcut="isDefaultShortcut"
                   :is-mac="isMac"
                   :set-capture-input-ref="setCaptureInputRef"
-                  :shortcut-groups="shortcutGroups"
+                  :shortcut-groups="filteredGroups"
+                  :is-group-collapsed="isGroupCollapsed"
+                  @export="exportShortcuts"
+                  @import="importShortcuts"
+                  @filter="(value) => (filterText = value)"
+                  @toggle-group="toggleGroupCollapse"
                   @reset-all="resetAllShortcuts"
                   @reset-shortcut="resetShortcut"
                   @start-edit="startEdit"

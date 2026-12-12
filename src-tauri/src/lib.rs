@@ -344,6 +344,8 @@ pub fn run() {
             trash_workspace_entry,
             watch_workspace,
             unwatch_workspace,
+            read_text_file,
+            write_text_file,
             import_document_image,
             save_document_image,
             resolve_document_image_path,

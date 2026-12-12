@@ -152,6 +152,23 @@ pub fn unwatch_workspace(
     state.unwatch(root_path)
 }
 
+/// 写入任意文本文件（供前端导出配置类小文件使用，如快捷键配置导入 / 导出）。
+#[tauri::command]
+pub fn write_text_file(path: String, content: String) -> Result<(), AppError> {
+    let file = std::fs::File::create(&path)?;
+    let mut writer = std::io::BufWriter::new(file);
+    use std::io::Write;
+    writer.write_all(content.as_bytes())?;
+    writer.flush()?;
+    Ok(())
+}
+
+/// 读取任意文本文件（供前端导入配置类小文件使用）。
+#[tauri::command]
+pub fn read_text_file(path: String) -> Result<String, AppError> {
+    Ok(std::fs::read_to_string(&path)?)
+}
+
 fn file_kind_from_path(path: &Path) -> Option<WorkspaceEntryKind> {
     // 无扩展名的特殊文件名（Makefile / Dockerfile / CMakeLists.txt 等）
     let file_name = path
@@ -199,12 +216,19 @@ fn validate_workspace_name(name: &str) -> Result<(), AppError> {
 
 #[cfg(test)]
 mod tests {
-    use super::{create_workspace_entry, is_code_extension, list_workspace_entries, rename_workspace_entry};
+    use super::{
+        create_workspace_entry, is_code_extension, list_workspace_entries, read_text_file,
+        rename_workspace_entry, write_text_file,
+    };
     use crate::models::{WorkspaceEntryCreateKind, WorkspaceEntryKind};
+    use crate::state::WorkspaceWatcherState;
+    use notify::{Config, RecommendedWatcher, Watcher};
     use std::fs;
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicU64, Ordering};
-    use std::time::{SystemTime, UNIX_EPOCH};
+    use std::sync::mpsc;
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
     static TEST_COUNTER: AtomicU64 = AtomicU64::new(1);
 
@@ -281,6 +305,212 @@ mod tests {
             "../bad".to_string(),
         );
         assert!(invalid.is_err());
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    /// 端到端生命周期：创建 → 列举确认出现 → 重命名 → 列举确认旧名消失 →
+    /// 再次创建同目录另一文件 → 列举确认共存。全程只走命令层函数，模拟前端真实调用序列。
+    #[test]
+    fn workspace_entry_lifecycle_create_list_rename_list() {
+        let dir = test_dir();
+        let root = dir.to_string_lossy().to_string();
+
+        // 1. 创建两个条目（一个文件、一个文件夹）
+        let file = create_workspace_entry(root.clone(), WorkspaceEntryCreateKind::File, "notes.md".to_string())
+            .unwrap();
+        let folder = create_workspace_entry(root.clone(), WorkspaceEntryCreateKind::Folder, "assets".to_string())
+            .unwrap();
+        assert!(file.path.ends_with("notes.md"));
+        assert!(folder.path.ends_with("assets"));
+
+        // 2. 列举：两个新条目都出现，且目录排在文件之前
+        let entries = list_workspace_entries(root.clone()).unwrap();
+        let names: Vec<&str> = entries.iter().map(|entry| entry.name.as_str()).collect();
+        assert!(names.contains(&"assets"));
+        assert!(names.contains(&"notes.md"));
+        assert!(
+            names.iter().position(|name| *name == "assets")
+                < names.iter().position(|name| *name == "notes.md")
+        );
+
+        // 3. 重命名文件
+        let renamed = rename_workspace_entry(file.path.clone(), "journal.md".to_string()).unwrap();
+        assert!(renamed.path.ends_with("journal.md"));
+
+        // 4. 列举：旧名消失、新名出现
+        let entries = list_workspace_entries(root.clone()).unwrap();
+        let names: Vec<&str> = entries.iter().map(|entry| entry.name.as_str()).collect();
+        assert!(!names.contains(&"notes.md"));
+        assert!(names.contains(&"journal.md"));
+        assert!(names.contains(&"assets"));
+
+        // 5. 重命名文件夹同样生效
+        let renamed_folder = rename_workspace_entry(folder.path.clone(), "media".to_string()).unwrap();
+        assert!(renamed_folder.path.ends_with("media"));
+
+        let entries = list_workspace_entries(root.clone()).unwrap();
+        let names: Vec<&str> = entries.iter().map(|entry| entry.name.as_str()).collect();
+        assert!(names.contains(&"media"));
+        assert!(names.contains(&"journal.md"));
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    /// 错误路径端到端：创建撞名、重命名撞名、非法名称都返回 Err 而非静默成功。
+    #[test]
+    fn workspace_entry_error_paths_report_validation_failures() {
+        let dir = test_dir();
+        let root = dir.to_string_lossy().to_string();
+
+        create_workspace_entry(root.clone(), WorkspaceEntryCreateKind::File, "dup.md".to_string())
+            .unwrap();
+        // 预先占住另一个名字，制造「重命名撞名」场景
+        create_workspace_entry(root.clone(), WorkspaceEntryCreateKind::File, "taken.md".to_string())
+            .unwrap();
+
+        // 创建撞名
+        let duplicate = create_workspace_entry(root.clone(), WorkspaceEntryCreateKind::File, "dup.md".to_string());
+        assert!(duplicate.is_err());
+
+        // 重命名撞名（目标已存在）
+        let collision = rename_workspace_entry(
+            dir.join("dup.md").to_string_lossy().to_string(),
+            "taken.md".to_string(),
+        );
+        assert!(collision.is_err());
+
+        // 重命名为非法名称（含路径分隔符）
+        let invalid = rename_workspace_entry(
+            dir.join("dup.md").to_string_lossy().to_string(),
+            "../escape.md".to_string(),
+        );
+        assert!(invalid.is_err());
+
+        // 空名称
+        let empty = create_workspace_entry(root.clone(), WorkspaceEntryCreateKind::File, "  ".to_string());
+        assert!(empty.is_err());
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    /// trash 命令端到端：删除后条目从列举结果中消失。
+    /// 依赖桌面环境的 trash 后端（无头 CI 上不可用），本地手动运行：
+    /// `cargo test -- --ignored`。
+    #[test]
+    #[ignore = "requires a desktop environment for the trash backend"]
+    fn trash_workspace_entry_removes_from_listing() {
+        let dir = test_dir();
+        let root = dir.to_string_lossy().to_string();
+
+        let created = create_workspace_entry(root.clone(), WorkspaceEntryCreateKind::File, "doomed.md".to_string())
+            .unwrap();
+        assert!(list_workspace_entries(root.clone())
+            .unwrap()
+            .iter()
+            .any(|entry| entry.path == created.path));
+
+        super::trash_workspace_entry(created.path.clone()).unwrap();
+
+        assert!(!list_workspace_entries(root.clone())
+            .unwrap()
+            .iter()
+            .any(|entry| entry.path == created.path));
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    /// watch / unwatch 状态机：注册根目录幂等、注销后不再跟踪。
+    /// 直接构造 WorkspaceWatcherState（事件循环 emit 段由 state.rs 的聚合测试覆盖）。
+    #[test]
+    fn watch_state_registers_and_unregisters_roots() {
+        let dir = test_dir();
+        let root = dir.to_string_lossy().to_string();
+
+        let (tx, rx) = mpsc::channel();
+        let watcher = RecommendedWatcher::new(tx, Config::default()).unwrap();
+        let state = WorkspaceWatcherState {
+            watcher: Mutex::new(watcher),
+            watched_roots: Arc::new(Mutex::new(std::collections::HashSet::new())),
+        };
+
+        state.watch(root.clone()).unwrap();
+        // 重复注册同一根目录是幂等 no-op
+        state.watch(root.clone()).unwrap();
+
+        assert!(state
+            .watched_roots
+            .lock()
+            .unwrap()
+            .contains(&PathBuf::from(&root)));
+
+        // 注销后根目录从跟踪集合移除；注销未知根目录同样是 no-op
+        state.unwatch(root.clone()).unwrap();
+        assert!(!state
+            .watched_roots
+            .lock()
+            .unwrap()
+            .contains(&PathBuf::from(&root)));
+        state.unwatch(root.clone()).unwrap();
+
+        // 丢弃 watcher channel 的接收端，避免 notify 后台线程悬挂
+        drop(rx);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    /// 端到端事件链：真实 notify watcher 监听临时目录 → 外部写入文件 →
+    /// 事件到达 → 按根目录聚合为 WorkspaceChangedPayload（emit 段见 state.rs）。
+    /// 注意：macOS 上 FSEvents 回报的是 /private/var/... 规范路径，
+    /// 而 std::env::temp_dir() 返回 /var/...（符号链接），故先 canonicalize 统一口径。
+    #[test]
+    fn notify_event_aggregates_external_writes_under_watched_root() {
+        let dir = test_dir();
+        let dir = fs::canonicalize(&dir).unwrap();
+        let root = dir.to_string_lossy().to_string();
+
+        let (tx, rx) = mpsc::channel();
+        let mut watcher = RecommendedWatcher::new(tx, Config::default()).unwrap();
+        watcher
+            .watch(dir.as_path(), notify::RecursiveMode::Recursive)
+            .unwrap();
+
+        // 模拟外部进程写文件（与前端保存路径无关的纯磁盘写入）
+        fs::write(dir.join("incoming.md"), b"# hello").unwrap();
+
+        let event = rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("watcher should deliver an event within 5s")
+            .expect("watcher event should not error");
+        assert!(event
+            .paths
+            .iter()
+            .any(|path| path.ends_with("incoming.md")));
+
+        let roots = std::collections::HashSet::from([PathBuf::from(&root)]);
+        let payloads =
+            crate::state::aggregate_workspace_events(&roots, vec![Ok(event)]);
+        assert_eq!(payloads.len(), 1);
+        assert_eq!(payloads[0].root_path, root);
+        assert!(payloads[0]
+            .paths
+            .iter()
+            .any(|path| path.ends_with("incoming.md")));
+
+        drop(watcher);
+        drop(rx);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    /// write_text_file / read_text_file 往返：导出 → 导入链路的数据保真。
+    #[test]
+    fn text_file_roundtrip_preserves_content() {
+        let dir = test_dir();
+        let path = dir.join("shortcuts.json");
+
+        let payload = r#"{"version":1,"customShortcuts":{"file.save":"Mod-Shift-s"}}"#;
+        write_text_file(path.to_string_lossy().to_string(), payload.to_string()).unwrap();
+
+        assert_eq!(read_text_file(path.to_string_lossy().to_string()).unwrap(), payload);
 
         let _ = fs::remove_dir_all(dir);
     }

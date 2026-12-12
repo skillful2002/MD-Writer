@@ -27,8 +27,8 @@ pub use image::fetch_remote_image;
 pub use session::{clear_session, read_session, write_session};
 pub use updater::check_update;
 pub use workspace::{
-    create_workspace_entry, list_workspace_entries, rename_workspace_entry,
-    trash_workspace_entry, unwatch_workspace, watch_workspace,
+    create_workspace_entry, list_workspace_entries, read_text_file, rename_workspace_entry,
+    trash_workspace_entry, unwatch_workspace, watch_workspace, write_text_file,
 };
 pub use window::{
     apply_macos_window_background, attach_close_interceptor, consume_window_open_request,
