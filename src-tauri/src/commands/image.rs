@@ -1,5 +1,6 @@
 use crate::error::AppError;
 use base64::{engine::general_purpose, Engine as _};
+use std::path::Path;
 use std::sync::OnceLock;
 
 const MAX_REMOTE_IMAGE_BYTES: usize = 10 * 1024 * 1024;
@@ -82,4 +83,36 @@ pub async fn fetch_remote_image(url: String) -> Result<String, AppError> {
 
     println!("[fetch_image] Success! Size: {} bytes", bytes.len());
     Ok(data_url)
+}
+
+/// 读取本地图片为 base64 data URL（导出 Word / 长图时嵌入图片用）。
+#[tauri::command]
+pub fn read_local_image_data_url(path: String) -> Result<String, AppError> {
+    let path = Path::new(&path);
+    let extension = path
+        .extension()
+        .and_then(|value| value.to_str())
+        .map(|value| value.to_lowercase())
+        .ok_or_else(|| AppError::validation("无法识别图片类型"))?;
+    let mime = match extension.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "bmp" => "image/bmp",
+        "svg" => "image/svg+xml",
+        _ => return Err(AppError::validation("不支持的图片类型")),
+    };
+
+    let metadata = std::fs::metadata(path)?;
+    if !metadata.is_file() {
+        return Err(AppError::validation("只能读取图片文件"));
+    }
+    if metadata.len() > MAX_REMOTE_IMAGE_BYTES as u64 {
+        return Err(AppError::validation("图片过大，无法嵌入导出文件"));
+    }
+
+    let bytes = std::fs::read(path)?;
+    let encoded = general_purpose::STANDARD.encode(&bytes);
+    Ok(format!("data:{};base64,{}", mime, encoded))
 }

@@ -89,3 +89,7 @@ export async function authorizeImageAsset(path: string) {
 export async function fetchRemoteImageData(url: string) {
   return invokeCommand<string>(TAURI_COMMANDS.fetchRemoteImage, { url });
 }
+
+export async function readLocalImageDataUrl(path: string) {
+  return invokeCommand<string>(TAURI_COMMANDS.readLocalImageDataUrl, { path });
+}

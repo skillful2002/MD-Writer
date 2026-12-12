@@ -330,7 +330,7 @@ const {
 bindAiUsageRefresh();
 void refreshAiUsage();
 
-const { exportHtml, exportPdf, copyToWechat } = useExportActions({
+const { exportHtml, exportPdf, exportWord, exportLongImage, copyToWechat } = useExportActions({
   editorRef: activeEditorRef,
   activeViewMode,
   fileStore,
@@ -778,6 +778,8 @@ const { executeCommand } = useCommandDispatcher({
   handleOpenNewWindow,
   exportHtml,
   exportPdf,
+  exportWord,
+  exportLongImage,
   copyToWechat,
   toggleSidebar,
   // 统一走 onToggleSource：快捷键路径也要做 flush + 光标还原

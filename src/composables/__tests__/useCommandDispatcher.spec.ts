@@ -34,6 +34,8 @@ function createDispatcher() {
   const handleOpenNewWindow = vi.fn();
   const exportHtml = vi.fn();
   const exportPdf = vi.fn();
+  const exportWord = vi.fn();
+  const exportLongImage = vi.fn();
   const copyToWechat = vi.fn();
   const toggleSidebar = vi.fn(() => {
     isSidebarOpen.value = !isSidebarOpen.value;
@@ -76,6 +78,8 @@ function createDispatcher() {
     handleOpenNewWindow,
     exportHtml,
     exportPdf,
+    exportWord,
+    exportLongImage,
     copyToWechat,
     toggleSidebar,
     toggleOutline,
@@ -117,6 +121,8 @@ function createDispatcher() {
       handleOpenNewWindow,
       exportHtml,
       exportPdf,
+      exportWord,
+      exportLongImage,
       copyToWechat,
       toggleSidebar,
       toggleOutline,
@@ -229,6 +235,8 @@ describe('useCommandDispatcher', () => {
       handleOpenNewWindow: vi.fn(),
       exportHtml: vi.fn(),
       exportPdf: vi.fn(),
+      exportWord: vi.fn(),
+      exportLongImage: vi.fn(),
       copyToWechat: vi.fn(),
       toggleSidebar: vi.fn(),
       toggleOutline: vi.fn(),
@@ -277,6 +285,8 @@ describe('useCommandDispatcher', () => {
       handleOpenNewWindow: vi.fn(),
       exportHtml: vi.fn(),
       exportPdf: vi.fn(),
+      exportWord: vi.fn(),
+      exportLongImage: vi.fn(),
       copyToWechat: vi.fn(),
       toggleSidebar: vi.fn(),
       toggleOutline: vi.fn(),

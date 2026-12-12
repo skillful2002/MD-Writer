@@ -131,13 +131,6 @@ pub fn consume_window_open_request(
 }
 
 #[tauri::command]
-pub fn print_document(window: WebviewWindow) -> Result<(), AppError> {
-    window
-        .print()
-        .map_err(|error| AppError::Native(error.to_string()))
-}
-
-#[tauri::command]
 pub async fn reveal_in_finder(app: tauri::AppHandle, path: String) -> Result<(), AppError> {
     use tauri_plugin_opener::OpenerExt;
     #[cfg(target_os = "linux")]

@@ -94,7 +94,11 @@ describe('normalizeSettings', () => {
     expect(normalized.historyEnabled).toBe(true);
     expect(normalized.historyMaxCount).toBe(30);
     expect(normalized.historyMaxDays).toBe(7);
-    expect(normalized.configVersion).toBe(11);
+    // v12 新增的导出设置字段
+    expect(normalized.exportHtmlTemplate).toBe('');
+    expect(normalized.exportImageWidth).toBe(880);
+    expect(normalized.exportImageScale).toBe(2);
+    expect(normalized.configVersion).toBe(12);
   });
 
   it('preserves current-format stored themes and updates config version', () => {
@@ -117,7 +121,7 @@ describe('normalizeSettings', () => {
       id: 'custom-42',
       appearance: 'dark',
     });
-    expect(normalized.configVersion).toBe(11);
+    expect(normalized.configVersion).toBe(12);
   });
 
   it('把旧版聚焦模式的 Mod-Shift-f 让位给全文搜索', () => {

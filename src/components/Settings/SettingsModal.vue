@@ -208,6 +208,9 @@ function onKeyDown(e: KeyboardEvent) {
                 <ExportSettingsPanel
                   v-show="activeTab === 'export'"
                   v-model:wechat-theme="settings.wechatTheme"
+                  v-model:export-html-template="settings.exportHtmlTemplate"
+                  v-model:export-image-width="settings.exportImageWidth"
+                  v-model:export-image-scale="settings.exportImageScale"
                 />
               </div>
             </div>

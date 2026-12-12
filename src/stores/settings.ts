@@ -43,6 +43,12 @@ export interface Settings {
   readingWidth: 'narrow' | 'medium' | 'wide';
   /** Export theme */
   wechatTheme: string;
+  /** 自定义 HTML 导出模板（完整文档；空字符串表示内置模板） */
+  exportHtmlTemplate: string;
+  /** 长图导出宽度（CSS px） */
+  exportImageWidth: number;
+  /** 长图导出像素密度倍数 */
+  exportImageScale: number;
   /** Custom shortcuts */
   customShortcuts: Record<string, string>;
   /** Custom editor CSS */
@@ -83,6 +89,9 @@ const DEFAULT_SETTINGS: Settings = {
   lineHeight: 1.6,
   readingWidth: 'medium',
   wechatTheme: 'blue',
+  exportHtmlTemplate: '',
+  exportImageWidth: 880,
+  exportImageScale: 2,
   customShortcuts: {},
   customEditorCSS: '',
   recentFoldersInSidebar: 10,
@@ -96,7 +105,7 @@ const DEFAULT_SETTINGS: Settings = {
   configVersion: 6,
 };
 
-const CURRENT_CONFIG_VERSION = 11;
+const CURRENT_CONFIG_VERSION = 12;
 let saveTimeout: ReturnType<typeof setTimeout> | null = null;
 let stopSettingsWatcher: WatchStopHandle | null = null;
 let stopFocusModeWatcher: WatchStopHandle | null = null;
@@ -111,14 +120,17 @@ let stopFocusModeWatcher: WatchStopHandle | null = null;
  * 配置迁移（v11）：新增文档历史三项（开关 / 份数 / 天数）。归一化时
  * `DEFAULT_SETTINGS` 已经补齐缺失字段，这里只负责把「用户显式关掉自动保存」
  * 这类旧配置与新增默认值对齐，避免把历史版本功能意外带入老用户。
+ *
+ * 配置迁移（v12）：新增模板化导出与长图导出设置，均给默认值。
  */
 function migrateSettings(stored: Partial<Settings>): Partial<Settings> {
   const version = stored.configVersion ?? 0;
   if (version >= CURRENT_CONFIG_VERSION) return stored;
 
   const shortcuts = { ...(stored.customShortcuts ?? {}) };
-  if (shortcuts['view.focusMode'] === 'Mod-Shift-f') {
-    // 删除而非改写：让它回落到 registry 里的新默认值，避免留下与默认值重复的冗余项
+  if (version < 10 && shortcuts['view.focusMode'] === 'Mod-Shift-f') {
+    // 删除而非改写：让它回落到 registry 里的新默认值，避免留下与默认值重复的冗余项。
+    // 只在 v9 及更早迁移：v10 以后用户主动设回该键属于明确选择，不能被后续迁移再次覆盖。
     delete shortcuts['view.focusMode'];
   }
 
@@ -129,6 +141,11 @@ function migrateSettings(stored: Partial<Settings>): Partial<Settings> {
     next.historyEnabled = stored.historyEnabled ?? true;
     next.historyMaxCount = stored.historyMaxCount ?? 30;
     next.historyMaxDays = stored.historyMaxDays ?? 7;
+  }
+  if (version < 12) {
+    next.exportHtmlTemplate = stored.exportHtmlTemplate ?? '';
+    next.exportImageWidth = stored.exportImageWidth ?? 880;
+    next.exportImageScale = stored.exportImageScale ?? 2;
   }
   return next;
 }

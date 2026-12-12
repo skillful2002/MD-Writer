@@ -286,6 +286,16 @@ pub fn write_text_file(path: String, content: String) -> Result<(), AppError> {
     crate::fs_utils::atomic_write_text(Path::new(&path), &content)
 }
 
+/// 原子写二进制文件（docx / 长图 PNG 等导出）。前端传 base64，避免 IPC 二进制编码问题。
+#[tauri::command]
+pub fn write_binary_file(path: String, base64: String) -> Result<(), AppError> {
+    use base64::{engine::general_purpose, Engine as _};
+    let bytes = general_purpose::STANDARD
+        .decode(base64.as_bytes())
+        .map_err(|error| AppError::validation(format!("二进制数据无效: {}", error)))?;
+    crate::fs_utils::atomic_write(Path::new(&path), &bytes)
+}
+
 /// 读取任意文本文件（供前端导入配置类小文件使用）。
 #[tauri::command]
 pub fn read_text_file(path: String) -> Result<String, AppError> {

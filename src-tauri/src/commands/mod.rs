@@ -29,17 +29,17 @@ pub use history::{
     clear_document_history, delete_document_history, list_document_history,
     read_document_history, restore_document_history,
 };
-pub use image::fetch_remote_image;
+pub use image::{fetch_remote_image, read_local_image_data_url};
 pub use search::{cancel_search, search_workspace};
 pub use session::{clear_session, read_session, write_session};
 pub use updater::check_update;
 pub use workspace::{
     create_workspace_entry, list_workspace_entries, move_workspace_entry, read_text_file,
     rename_workspace_entry, trash_workspace_entry, unwatch_workspace, watch_workspace,
-    write_text_file,
+    write_binary_file, write_text_file,
 };
 pub use window::{
     apply_macos_window_background, attach_close_interceptor, consume_window_open_request,
-    open_editor_window, print_document, reveal_in_finder, set_window_background_color,
+    open_editor_window, reveal_in_finder, set_window_background_color,
 };
 pub use fonts::list_system_fonts;

@@ -27,6 +27,8 @@ export interface CommandDispatcherOptions {
   handleOpenNewWindow: (path?: string) => void | Promise<void>;
   exportHtml: () => void | Promise<void>;
   exportPdf: () => void | Promise<void>;
+  exportWord: () => void | Promise<void>;
+  exportLongImage: () => void | Promise<void>;
   copyToWechat: () => void | Promise<void>;
   toggleSidebar: () => void;
   toggleOutline: () => void;
@@ -159,6 +161,12 @@ export function useCommandDispatcher(options: CommandDispatcherOptions) {
         return true;
       case 'export.pdf':
         await options.exportPdf();
+        return true;
+      case 'export.word':
+        await options.exportWord();
+        return true;
+      case 'export.image':
+        await options.exportLongImage();
         return true;
       case 'export.wechat':
         await options.copyToWechat();

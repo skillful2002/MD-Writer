@@ -54,10 +54,6 @@ export async function openEditorWindow(path?: string) {
   await invokeCommand<void>(TAURI_COMMANDS.openEditorWindow, { path });
 }
 
-export async function printDocument() {
-  await invokeCommand<void>(TAURI_COMMANDS.printDocument);
-}
-
 export async function refreshNativeMenuShortcuts(shortcuts: Record<string, string>) {
   await invokeCommand<void>(TAURI_COMMANDS.refreshNativeMenuShortcuts, { shortcuts });
 }

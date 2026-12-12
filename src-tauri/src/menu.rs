@@ -154,6 +154,8 @@ fn build_menu(
     let file_close_other_tabs = MenuItem::with_id(app, "file.closeOtherTabs", "关闭其他标签", true, None::<&str>)?;
     let export_html = MenuItem::with_id(app, "export.html", "导出为 HTML", true, export_html_accel.as_deref())?;
     let export_pdf = MenuItem::with_id(app, "export.pdf", "导出为 PDF...", true, export_pdf_accel.as_deref())?;
+    let export_word = MenuItem::with_id(app, "export.word", "导出为 Word...", true, None::<&str>)?;
+    let export_image = MenuItem::with_id(app, "export.image", "导出为长图...", true, None::<&str>)?;
     let export_wechat = MenuItem::with_id(app, "export.wechat", "微信导出", true, export_wechat_accel.as_deref())?;
     let sep1 = PredefinedMenuItem::separator(app)?;
     let sep2 = PredefinedMenuItem::separator(app)?;
@@ -174,6 +176,8 @@ fn build_menu(
         &sep2,
         &export_html,
         &export_pdf,
+        &export_word,
+        &export_image,
         &export_wechat,
     ];
     let file_menu = Submenu::with_items(app, "文件", true, &file_items)?;

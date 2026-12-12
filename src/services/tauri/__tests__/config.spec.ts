@@ -126,7 +126,6 @@ describe('tauri window service', () => {
       consumeWindowOpenRequest,
       notifyFrontendReady,
       openEditorWindow,
-      printDocument,
       refreshNativeMenuShortcuts,
       revealStartupOpenLog,
       setCurrentWindowBackgroundColor,
@@ -134,7 +133,6 @@ describe('tauri window service', () => {
 
     await setCurrentWindowBackgroundColor('#ffffff');
     await openEditorWindow('/tmp/demo.md');
-    await printDocument();
     await refreshNativeMenuShortcuts({ 'file.save': 'CmdOrCtrl+S' });
     await revealStartupOpenLog();
     await consumeStartupOpenRequest();
@@ -149,20 +147,19 @@ describe('tauri window service', () => {
     expect(mocks.invokeCommand).toHaveBeenNthCalledWith(2, TAURI_COMMANDS.openEditorWindow, {
       path: '/tmp/demo.md',
     });
-    expect(mocks.invokeCommand).toHaveBeenNthCalledWith(3, TAURI_COMMANDS.printDocument);
     expect(mocks.invokeCommand).toHaveBeenNthCalledWith(
-      4,
+      3,
       TAURI_COMMANDS.refreshNativeMenuShortcuts,
       { shortcuts: { 'file.save': 'CmdOrCtrl+S' } },
     );
-    expect(mocks.invokeCommand).toHaveBeenNthCalledWith(5, TAURI_COMMANDS.revealStartupOpenLog);
+    expect(mocks.invokeCommand).toHaveBeenNthCalledWith(4, TAURI_COMMANDS.revealStartupOpenLog);
     expect(mocks.invokeCommand).toHaveBeenNthCalledWith(
-      6,
+      5,
       TAURI_COMMANDS.consumeStartupOpenRequest,
     );
-    expect(mocks.invokeCommand).toHaveBeenNthCalledWith(7, TAURI_COMMANDS.notifyFrontendReady);
+    expect(mocks.invokeCommand).toHaveBeenNthCalledWith(6, TAURI_COMMANDS.notifyFrontendReady);
     expect(mocks.invokeCommand).toHaveBeenNthCalledWith(
-      8,
+      7,
       TAURI_COMMANDS.consumeWindowOpenRequest,
     );
   });

@@ -73,6 +73,11 @@ export async function writeTextFile(path: string, content: string) {
   await invokeCommand<void>(TAURI_COMMANDS.writeTextFile, { path, content });
 }
 
+/** 原子写二进制文件（docx / PNG 等导出），前端传 base64。 */
+export async function writeBinaryFile(path: string, base64: string) {
+  await invokeCommand<void>(TAURI_COMMANDS.writeBinaryFile, { path, base64 });
+}
+
 export async function readTextFile(path: string) {
   return invokeCommand<string>(TAURI_COMMANDS.readTextFile, { path });
 }
