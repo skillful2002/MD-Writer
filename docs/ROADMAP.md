@@ -219,7 +219,19 @@ MD Writer 是一款跨平台 Markdown 编辑器，目标是用桌面原生边界
       另按「光标所在或之前最近的标题」上报，两条路径共用缓存、后发生者生效。
       经 `useAppEditorState` 上报；`SidebarOutlinePanel.vue` 加 active 高亮、自动展开激活项祖先
       并把它滚到面板可视区。判定与祖先展开抽为 `outline-active.ts` 纯函数并配 16 个单测
-- [ ] 文件树内拖动移动 / 重命名（目前只有图片能拖进编辑器）
+- [x] 文件树拖到编辑区插入引用（2026-12-12 完成）：拖拽源只写一种 MIME
+      （`application/x-markdowned-tree-entry`，载荷 `{path, kind}`），语义由**落点**决定；
+      非图片节点拖入生成 `[[<相对文档目录的路径>|<去扩展名文件名>]]`（同目录强制带 `./`，
+      否则会被 resolver 当 basename 查索引）；图片仍走原有相对路径插图；目录与「当前文档自己」
+      在 dragover 阶段给禁止光标、drop 只吃掉默认行为。配套：`resolveFrom()` 把相对 target
+      拼成绝对路径，`wikilinkResolver.resolve(target, baseDir)` 与点击链路同步传入文档目录。
+- [x] 文件树拖到目录节点移动（2026-12-12 完成）：`move_workspace_entry(source, target_dir)`
+      （同目录幂等返回、撞名报错、目录防拖进自身子树、跨卷 EXDEV 走 copy+remove）；
+      拖拽落点判定 `canMoveInto()` 在 dragover 阶段给合法/禁止光标与整行高亮，
+      **文件行也是落点（落到该文件所在文件夹）**，避免只能瞄准目录行；
+      标签路径与标题折叠记录按前缀整棵迁移。
+- [ ] 文件树内拖动移动（剩余部分）：拖到**空白根区域**移回根目录；移动后正文里的
+      相对路径引用（`![](./x.png)`、相对 wikilink）自动重写
 
 ### P8：内容形态与导出
 
