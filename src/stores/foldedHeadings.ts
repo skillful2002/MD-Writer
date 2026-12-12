@@ -43,6 +43,20 @@ export const useFoldedHeadingsStore = defineStore('foldedHeadings', {
       }
       schedulePersist(path, keys);
     },
+
+    /**
+     * 路径变更（另存为、重命名）时把折叠状态迁到新路径。
+     * 只改内存并排一次写盘：旧键删除、新键写入，避免留下孤儿记录。
+     */
+    migratePath(from: string | null, to: string | null) {
+      if (!from || !to || from === to) return;
+      const keys = this.map[from];
+      if (!keys) return;
+      delete this.map[from];
+      this.map[to] = [...keys];
+      schedulePersist(from, []);
+      schedulePersist(to, keys);
+    },
   },
 });
 

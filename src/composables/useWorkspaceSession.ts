@@ -13,6 +13,7 @@ import {
   type WorkspaceEntry,
 } from '../services/tauri/workspace';
 import { useTabsStore } from '../stores/tabs';
+import { useFoldedHeadingsStore } from '../stores/foldedHeadings';
 import { wikilinkResolver } from '../services/wikilink-resolver';
 
 export interface TreeNode {
@@ -101,6 +102,7 @@ async function refreshExpandedNodes(nodes: TreeNode[]) {
 
 export function useWorkspaceSession(options: WorkspaceSessionOptions) {
   const tabsStore = useTabsStore();
+  const foldedHeadingsStore = useFoldedHeadingsStore();
 
   const rootFolder = ref<string | null>(null);
   const treeNodes = ref<TreeNode[]>([]);
@@ -198,11 +200,26 @@ export function useWorkspaceSession(options: WorkspaceSessionOptions) {
     try {
       const renamed = await renameWorkspaceEntry(path, newName);
       await refreshTree();
-      // 所有指向旧路径的标签一起改（重命名目录时可能命中多个）
+      // 所有指向旧路径的标签一起改（重命名目录时，目录内标签也要跟着改）。
+      // 折叠状态按路径存，路径变了要一并迁移，否则折叠记录成为孤儿。
+      const folderPrefix = path.endsWith('/') || path.endsWith('\\') ? path : `${path}/`;
+      const folderPrefixAlt = path.endsWith('\\') ? `${path}/` : `${path}\\`;
       for (const tab of [...tabsStore.tabs]) {
+        if (!tab.path) continue;
         if (tab.path === path) {
+          foldedHeadingsStore.migratePath(tab.path, renamed.path);
           tabsStore.resolvePath(tab.id, renamed.path);
+          continue;
         }
+        const prefix = tab.path.startsWith(folderPrefix)
+          ? folderPrefix
+          : tab.path.startsWith(folderPrefixAlt)
+            ? folderPrefixAlt
+            : null;
+        if (!prefix) continue;
+        const nextPath = `${renamed.path}/${tab.path.slice(prefix.length)}`;
+        foldedHeadingsStore.migratePath(tab.path, nextPath);
+        tabsStore.resolvePath(tab.id, nextPath);
       }
     } catch (error) {
       await message(`重命名失败: ${String(error)}`, { title: '错误', kind: 'error' });

@@ -6,6 +6,7 @@ import type { WorkspaceChangedPayload } from '../services/tauri/events';
 import { MAX_OPEN_TABS, useTabsStore, type TabState } from '../stores/tabs';
 import { useSettingsStore } from '../stores/settings';
 import { useRecentFilesStore } from '../stores/recentFiles';
+import { useFoldedHeadingsStore } from '../stores/foldedHeadings';
 import { basename, dirname } from '../utils/path';
 import { CODE_FILE_EXTENSIONS, languageFromPath } from '../utils/code-language';
 import { confirmUnsavedChanges } from './unsavedChanges';
@@ -24,6 +25,7 @@ export function useDocumentSession(options: DocumentSessionOptions = {}) {
   const tabsStore = useTabsStore();
   const settingsStore = useSettingsStore();
   const recentFilesStore = useRecentFilesStore();
+  const foldedHeadingsStore = useFoldedHeadingsStore();
 
   const autoSaveStatus = ref<AutoSaveStatus | null>(null);
   const externalFileWarning = ref<string | null>(null);
@@ -314,16 +316,20 @@ export function useDocumentSession(options: DocumentSessionOptions = {}) {
     if (!current) return false;
 
     try {
+      const previousPath = current.path;
       const result = await persistTab(current, selected, true, null);
       const occupant = tabsStore.findTabByPath(result.path);
       if (occupant && occupant.id !== current.id) {
         // 另存到另一个已打开标签的路径：内容已落盘，关闭本标签并刷新对方，
         // 避免出现「两个标签同一路径」或对方显示旧内容
+        foldedHeadingsStore.migratePath(previousPath, result.path);
         tabsStore.removeTab(current.id);
         tabsStore.activate(occupant.id);
         await loadDocumentIntoTab(occupant.id, result.path);
       } else {
         // 标签 id 保持不变，只更新路径与基准（另存为不算一次「新文档」）
+        // 折叠状态按路径持久化，路径变了要跟着搬到新键下
+        foldedHeadingsStore.migratePath(previousPath, result.path);
         tabsStore.resolvePath(current.id, result.path);
         tabsStore.setBaseline(current.id, current.content);
         tabsStore.markSaved(current.id, result.lastModifiedMs);
