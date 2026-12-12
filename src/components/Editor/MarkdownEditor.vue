@@ -124,7 +124,7 @@ import { useEditorAppearance } from './tiptap/useEditorAppearance';
 import { useEditorSearch } from './tiptap/useEditorSearch';
 import { applySpellcheck, resolveSpellcheckAttribute } from './tiptap/editor-spellcheck';
 import { handleEditorLinkClick } from './tiptap/editor-link-click';
-import {
+import { handleHistoryShortcut, replaceDocumentWithoutHistory } from './tiptap/editor-document';import {
   collapseAllHeadings as collapseAllHeadingsTx,
   expandAllHeadings as expandAllHeadingsTx,
   expandHeadingForPos,
@@ -408,6 +408,10 @@ function createEditor(content: string) {
         void handleEditorImagePaste(view, event);
         return true;
       },
+      // 撤销/重做一律由 ProseMirror 处理并吃掉按键：否则没有可撤销步骤时
+      // WebKit 会接管原生 undo，把编辑区恢复到灌入文件内容之前（空白）。
+      handleKeyDown: (_view, event) =>
+        handleHistoryShortcut(editor.value, event),
     },
     onUpdate: ({ editor: ed }) => {
       debouncedUpdate(ed as unknown as TiptapEditor);
@@ -463,7 +467,10 @@ function applyExternalContent(content: string) {
   const tab = findTab();
   if (!ed || !tab) return;
 
-  // emitUpdate=false：这次替换不算用户编辑，不能进防抖回写与脏判定
+  // 打开文件时编辑器往往先以空白文档挂载（标签创建时 content 仍为空，读盘是异步的），
+  // 内容随后才灌进来。这次「整篇替换」若记进 undo 历史，用户按一次 Cmd/Ctrl+Z
+  // 就会把整篇内容清空成空白——必须让它不进历史（见 replaceDocumentWithoutHistory）。
+  // 同时这次替换不算用户编辑，不触发 onUpdate 与脏判定。
   const document = tab.language
     ? {
         type: 'doc',
@@ -477,7 +484,7 @@ function applyExternalContent(content: string) {
       }
     : parseMarkdown(ed.schema, content).toJSON();
 
-  ed.commands.setContent(document, { emitUpdate: false });
+  replaceDocumentWithoutHistory(ed, document);
 
   const baseline = serializedContent(ed, !!tab.language);
   lastSyncedContent = baseline;
