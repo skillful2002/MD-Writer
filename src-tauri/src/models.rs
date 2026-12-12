@@ -93,6 +93,98 @@ pub struct PathResult {
     pub path: String,
 }
 
+// ---------------------------------------------------------------------------
+// 跨文件全文搜索
+// ---------------------------------------------------------------------------
+
+/// 单个文件的未保存缓冲区覆盖项：命中时优先用该内容取代磁盘内容。
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchBufferOverride {
+    pub path: String,
+    pub content: String,
+}
+
+/// 一次搜索的入参。缺省值在 Rust 侧统一兜底，前端不必全传。
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchOptions {
+    /// 前端生成的请求 id：用于 `cancel_search` 精确取消，避免多窗口互相打断。
+    pub request_id: String,
+    pub root_path: String,
+    pub query: String,
+    #[serde(default)]
+    pub case_sensitive: bool,
+    #[serde(default)]
+    pub use_regex: bool,
+    #[serde(default)]
+    pub whole_word: bool,
+    /// 命中条数上限，默认 500。
+    #[serde(default)]
+    pub max_results: Option<u32>,
+    /// 扫描文件数上限，默认 20000。
+    #[serde(default)]
+    pub max_files: Option<u32>,
+    /// 单文件字节上限，默认 2 MiB。
+    #[serde(default)]
+    pub max_file_bytes: Option<u64>,
+    /// 有未保存改动的标签内容，按路径覆盖磁盘内容。
+    #[serde(default)]
+    pub buffer_overrides: Vec<SearchBufferOverride>,
+}
+
+/// 单条命中。
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchMatch {
+    /// 1-based 行号。
+    pub line: u32,
+    /// 1-based 字符列（不是字节列，中文按 1 个字符计），用于跳转定位。
+    pub column: u32,
+    /// `line_text` 内的 0-based 字符偏移，用于渲染高亮。
+    pub match_start: u32,
+    /// 命中字符数。
+    pub match_len: u32,
+    /// 命中所在行文本；超长行以命中为中心截断。
+    pub line_text: String,
+    /// 该行是否被截断（前后加省略号）。
+    pub truncated: bool,
+}
+
+/// 单个文件的命中集合。
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchFileResult {
+    pub path: String,
+    /// 相对根目录的路径，用于分组标题。
+    pub relative_path: String,
+    pub file_name: String,
+    /// 该文件命中总数（可能大于 `matches.len()`，因每条上限被截断）。
+    pub match_count: u32,
+    /// 结果是否来自未保存缓冲区。
+    pub from_buffer: bool,
+    pub matches: Vec<SearchMatch>,
+}
+
+/// 一次搜索的完整响应。
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchResponse {
+    pub files: Vec<SearchFileResult>,
+    pub total_matches: u32,
+    pub total_files: u32,
+    pub scanned_files: u32,
+    /// 是否触到命中/文件数上限而提前结束。
+    pub truncated: bool,
+    /// 是否被 `cancel_search` 中断。
+    pub cancelled: bool,
+    pub elapsed_ms: u64,
+    pub skipped_binary: u32,
+    pub skipped_large: u32,
+    /// 因体积超限被丢弃的未保存缓冲区数量。
+    pub overrides_dropped: u32,
+}
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 pub enum AppOpenSource {

@@ -169,7 +169,9 @@ pub fn read_text_file(path: String) -> Result<String, AppError> {
     Ok(std::fs::read_to_string(&path)?)
 }
 
-fn file_kind_from_path(path: &Path) -> Option<WorkspaceEntryKind> {
+/// 按扩展名（或特殊文件名）判定条目类型。
+/// `pub(crate)`：全文搜索复用它划定扫描范围，保证「可打开」与「可搜索」口径一致。
+pub(crate) fn file_kind_from_path(path: &Path) -> Option<WorkspaceEntryKind> {
     // 无扩展名的特殊文件名（Makefile / Dockerfile / CMakeLists.txt 等）
     let file_name = path
         .file_name()

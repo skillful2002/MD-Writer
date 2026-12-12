@@ -18,7 +18,10 @@ const IMAGE_EXTENSIONS: [&str; 6] = ["png", "jpg", "jpeg", "gif", "webp", "svg"]
 /// 默认按 UTF-8 解码; 若不是合法 UTF-8(常见于中文 Windows 下以 GBK/GB2312
 /// 保存的 Markdown/文本), 则回退到 GB18030(向下兼容 GBK、GB2312)解码,
 /// 保证文件能被正常打开而不丢失数据。返回 (内容, 实际编码名称)。
-fn decode_bytes(bytes: &[u8]) -> (String, String) {
+///
+/// `pub(crate)`：全文搜索（commands/search.rs）复用同一套解码口径，
+/// 否则 GBK 文档在搜索里会被当成非法 UTF-8 而搜不到。
+pub(crate) fn decode_bytes(bytes: &[u8]) -> (String, String) {
     // UTF_8.decode_without_bom_handling 对非法字节会返回替换字符而非报错,
     // 因此用它判断是否"疑似 UTF-8": 若解码后不含 U+FFFD 且能原样还原则视为 UTF-8。
     let (utf8_cow, had_errors) = UTF_8.decode_without_bom_handling(bytes);

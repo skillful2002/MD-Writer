@@ -5,6 +5,7 @@ use notify::{Config, Event, EventKind, RecommendedWatcher, RecursiveMode, Watche
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::AppHandle;
@@ -127,6 +128,45 @@ impl AiActiveRequests {
             .get(request_id)
             .map(|handle| handle.cancelled)
             .unwrap_or(false))
+    }
+}
+
+/// 全文搜索取消表：以 `requestId` 为键存取消位。
+///
+/// 每次 `search_workspace` 先 `register` 拿到句柄，扫描循环里周期性检查；
+/// `cancel_search` 置位后循环尽快退出并返回 `cancelled: true`。
+/// 用 requestId 而非单一全局标志，避免多窗口并发搜索互相打断。
+#[derive(Default)]
+pub struct SearchCancelState(pub Mutex<HashMap<String, Arc<AtomicBool>>>);
+
+impl SearchCancelState {
+    pub fn register(&self, request_id: &str) -> Result<Arc<AtomicBool>, AppError> {
+        let flag = Arc::new(AtomicBool::new(false));
+        self.0
+            .lock()
+            .map_err(|error| AppError::Native(error.to_string()))?
+            .insert(request_id.to_string(), flag.clone());
+        Ok(flag)
+    }
+
+    /// 删除取消位。幂等：未知 id 直接忽略。
+    pub fn unregister(&self, request_id: &str) {
+        if let Ok(mut map) = self.0.lock() {
+            map.remove(request_id);
+        }
+    }
+
+    /// 置取消位。返回该请求是否存在（不存在为幂等 no-op 并返回 false）。
+    pub fn cancel(&self, request_id: &str) -> Result<bool, AppError> {
+        let map = self
+            .0
+            .lock()
+            .map_err(|error| AppError::Native(error.to_string()))?;
+        if let Some(flag) = map.get(request_id) {
+            flag.store(true, std::sync::atomic::Ordering::Relaxed);
+            return Ok(true);
+        }
+        Ok(false)
     }
 }
 

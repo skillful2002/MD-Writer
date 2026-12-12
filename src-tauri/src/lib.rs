@@ -8,7 +8,10 @@ mod state;
 use commands::*;
 use events::emit_app_open_paths;
 use models::{AppOpenPathsPayload, AppOpenSource};
-use state::{LoadedWindows, StartupOpenRequests, WindowOpenRequests, WorkspaceWatcherState};
+use state::{
+    LoadedWindows, SearchCancelState, StartupOpenRequests, WindowOpenRequests,
+    WorkspaceWatcherState,
+};
 use std::collections::HashMap;
 use std::fs::OpenOptions;
 use std::io::Write;
@@ -248,6 +251,7 @@ pub fn run() {
             app.manage(LoadedWindows::default());
             app.manage(crate::state::AiActiveRequests::default());
             app.manage(WorkspaceWatcherState::new(&app.handle())?);
+            app.manage(SearchCancelState::default());
 
             {
                 if let Some(payload) = take_early_open_request() {
@@ -344,6 +348,8 @@ pub fn run() {
             trash_workspace_entry,
             watch_workspace,
             unwatch_workspace,
+            search_workspace,
+            cancel_search,
             read_text_file,
             write_text_file,
             import_document_image,
