@@ -321,6 +321,133 @@ describe('useDocumentSession', () => {
     expect(tabs.activeTab.content).toBe('draft');
   });
 
+  it('flushes pending edits before deciding whether the tab is dirty', async () => {
+    const { useDocumentSession } = await import('../useDocumentSession');
+    const tabs = await store();
+
+    const id = tabs.activeTabId;
+    let pending = '';
+    const flushTab = vi.fn((tabId: string) => {
+      if (!pending) return;
+      tabs.updateContent(tabId, pending);
+      tabs.markUserEdit(tabId);
+      pending = '';
+    });
+    const session = useDocumentSession({ flushTab });
+    messageMock.mockResolvedValue('不保存');
+
+    // 输入还在编辑器 300ms 防抖队列里，store 目前是干净的
+    pending = 'typed just now';
+    expect(tabs.activeTab.isDirty).toBe(false);
+
+    await expect(session.requestCloseTab(id)).resolves.toBe(true);
+
+    // 先 flush 再判脏：否则会静默丢弃最后一段输入
+    expect(flushTab).toHaveBeenCalledWith(id);
+    expect(messageMock).toHaveBeenCalledTimes(1);
+    expect(tabs.tabs).toHaveLength(1);
+    expect(tabs.activeTab.path).toBeNull();
+  });
+
+  it('deduplicates concurrent close requests for the same tab', async () => {
+    const session = await loadSession();
+    const tabs = await store();
+    tabs.updateContent(tabs.activeTabId, 'draft');
+    tabs.markUserEdit();
+
+    let releaseDialog: (value: string) => void = () => {};
+    messageMock.mockImplementation(
+      () =>
+        new Promise<string>((resolve) => {
+          releaseDialog = resolve;
+        }),
+    );
+
+    const first = session.requestCloseTab(tabs.activeTabId);
+    const second = session.requestCloseTab(tabs.activeTabId);
+
+    // ⌘W 被菜单 accelerator 与前端 keydown 双发时只弹一个确认框
+    expect(messageMock).toHaveBeenCalledTimes(1);
+
+    releaseDialog('取消');
+    await expect(first).resolves.toBe(false);
+    await expect(second).resolves.toBe(false);
+    expect(tabs.tabs).toHaveLength(1);
+  });
+
+  it('ignores close requests right after the user cancelled', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-12T10:00:00Z'));
+
+    const session = await loadSession();
+    const tabs = await store();
+    tabs.updateContent(tabs.activeTabId, 'draft');
+    tabs.markUserEdit();
+    messageMock.mockResolvedValue('取消');
+
+    await expect(session.requestCloseTab(tabs.activeTabId)).resolves.toBe(false);
+    expect(messageMock).toHaveBeenCalledTimes(1);
+
+    // 积压的重复按键在冷却窗口内不再弹框
+    await expect(session.requestCloseTab(tabs.activeTabId)).resolves.toBe(false);
+    expect(messageMock).toHaveBeenCalledTimes(1);
+
+    // 冷却结束后重新询问
+    vi.setSystemTime(new Date('2026-12-12T10:00:02Z'));
+    await expect(session.requestCloseTab(tabs.activeTabId)).resolves.toBe(false);
+    expect(messageMock).toHaveBeenCalledTimes(2);
+
+    vi.useRealTimers();
+  });
+
+  it('keeps sliding the cooldown while the key is held down', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-12T10:00:00Z'));
+
+    const session = await loadSession();
+    const tabs = await store();
+    tabs.updateContent(tabs.activeTabId, 'draft');
+    tabs.markUserEdit();
+    messageMock.mockResolvedValue('取消');
+
+    await session.requestCloseTab(tabs.activeTabId);
+    expect(messageMock).toHaveBeenCalledTimes(1);
+
+    // 按住 ⌘W 期间每 800ms 一个重复请求：连续被吞且刷新冷却
+    for (let i = 1; i <= 3; i += 1) {
+      vi.setSystemTime(new Date(Date.parse('2026-12-12T10:00:00Z') + i * 800));
+      await session.requestCloseTab(tabs.activeTabId);
+    }
+    expect(messageMock).toHaveBeenCalledTimes(1);
+
+    // 松开 1 秒内仍算按住（冷却被最后一次推后），再等够 1 秒才重新询问
+    vi.setSystemTime(new Date(Date.parse('2026-12-12T10:00:00Z') + 2400 + 1000));
+    await session.requestCloseTab(tabs.activeTabId);
+    expect(messageMock).toHaveBeenCalledTimes(2);
+
+    vi.useRealTimers();
+  });
+
+  it('bypasses the cancel cooldown when closing all tabs again', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-12T10:00:00Z'));
+
+    const session = await loadSession();
+    const tabs = await store();
+    tabs.updateContent(tabs.activeTabId, 'draft');
+    tabs.markUserEdit();
+    messageMock.mockResolvedValue('取消');
+
+    await expect(session.requestCloseTab(tabs.activeTabId)).resolves.toBe(false);
+    expect(messageMock).toHaveBeenCalledTimes(1);
+
+    // 显式「关闭文件夹 / 关闭全部标签」不受冷却影响
+    await expect(session.closeAllTabs()).resolves.toBe(false);
+    expect(messageMock).toHaveBeenCalledTimes(2);
+
+    vi.useRealTimers();
+  });
+
   it('closes all tabs and leaves a blank untitled tab', async () => {
     openDocumentMock.mockImplementation(async (path: string) => ({
       path,

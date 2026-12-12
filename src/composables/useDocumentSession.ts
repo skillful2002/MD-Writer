@@ -364,12 +364,68 @@ export function useDocumentSession(options: DocumentSessionOptions = {}) {
   }
 
   /**
-   * 关闭单个标签：脏标签先确认（保存 / 不保存 / 取消）。
+   * 关闭中的标签 → 进行中的关闭流程。
+   *
+   * 为什么需要：⌘W 会从两条路径同时到达 —— 原生菜单 accelerator（menu.rs 的
+   * `file.closeTab`）与前端 keydown（registry 的 `Mod-w`），开发模式下 App 热更新
+   * 还可能导致 keydown 监听器叠加。没有这个锁时，一次按键会在同一标签上并发进入
+   * 多次确认流程，弹出多个「保存 / 不保存 / 取消」对话框，用户关掉一个又冒一个。
+   * 同一标签的并发请求复用第一个流程的结果，不重复弹框。
+   */
+  const closingTabs = new Map<string, Promise<boolean>>();
+
+  /**
+   * 用户刚刚取消关闭的标签 → 最近一次被拒/被忽略的时刻（毫秒）。
+   *
+   * 重入锁只能合并「并发」请求；但 macOS 菜单的 ⌘W accelerator 支持按键重复，
+   * 用户按住 ⌘W 不放时（或模态对话框关闭后系统把积压按键一次性投递时），请求是
+   * 「串行」到达的：关掉一个确认框又立刻冒出下一个，看起来「弹窗一直不停」。
+   * 冷却窗口内对该标签的关闭请求直接按取消处理；且每次被忽略都往后推窗口，
+   * 于是「按住不放」期间不会隔一段时间再弹一次，松开约 1 秒后才恢复。
+   */
+  const closeCanceledAt = new Map<string, number>();
+  const CLOSE_CANCEL_COOLDOWN_MS = 1000;
+
+  /**
+   * 关闭单个标签：脏标签先确认（保存 / 不保存 / 取消），并发请求去重。
+   * @param ignoreCooldown 「关闭全部标签 / 关闭其他标签」的串行遍历用 true——
+   *   用户取消后再次发起整批关闭应当立即重新询问，而不是被冷却吞掉。
+   */
+  function requestCloseTab(
+    id: string,
+    options: { ignoreCooldown?: boolean } = {},
+  ): Promise<boolean> {
+    const inflight = closingTabs.get(id);
+    if (inflight) return inflight;
+
+    if (!options.ignoreCooldown) {
+      const canceledAt = closeCanceledAt.get(id);
+      if (canceledAt !== undefined && Date.now() - canceledAt < CLOSE_CANCEL_COOLDOWN_MS) {
+        // 滑动窗口：按住快捷键产生的重复请求持续把冷却往后推，
+        // 避免「按住 ⌘W → 每过一秒又弹一次」
+        closeCanceledAt.set(id, Date.now());
+        return Promise.resolve(false);
+      }
+    }
+
+    const task = runCloseTab(id).finally(() => {
+      closingTabs.delete(id);
+    });
+    closingTabs.set(id, task);
+    return task;
+  }
+
+  /**
+   * 真正执行关闭。
    * @returns false 表示用户取消或保存失败，标签保持打开。
    */
-  async function requestCloseTab(id: string): Promise<boolean> {
+  async function runCloseTab(id: string): Promise<boolean> {
     const tab = tabsStore.tabs.find((item) => item.id === id);
     if (!tab) return true;
+
+    // 先把 300ms 防抖窗口里的输入落进 store，再判断脏。
+    // 否则「刚打完字就按 ⌘W」会读到旧的 isDirty=false：既不弹确认框，又丢掉最后一段输入。
+    options.flushTab?.(id);
 
     if (tab.isDirty) {
       // 切到该标签再问，让用户在正确的上下文里判断要不要保存
@@ -377,15 +433,21 @@ export function useDocumentSession(options: DocumentSessionOptions = {}) {
         tabsStore.activate(id);
         await nextTick();
       }
-      options.flushTab?.(id);
       const decision = await confirmUnsavedChanges([tabLabel(tab)]);
-      if (decision === 'cancel') return false;
+      if (decision === 'cancel') {
+        closeCanceledAt.set(id, Date.now());
+        return false;
+      }
       if (decision === 'save') {
         const saved = await saveTab(id);
-        if (!saved) return false;
+        if (!saved) {
+          closeCanceledAt.set(id, Date.now());
+          return false;
+        }
       }
     }
 
+    closeCanceledAt.delete(id);
     tabsStore.removeTab(id);
     return true;
   }
@@ -394,8 +456,20 @@ export function useDocumentSession(options: DocumentSessionOptions = {}) {
   async function closeAllTabs(): Promise<boolean> {
     for (const tab of [...tabsStore.tabs]) {
       if (!tabsStore.tabs.some((item) => item.id === tab.id)) continue;
-      if (!(await requestCloseTab(tab.id))) return false;
+      // 整批关闭是显式操作，用户再次发起就该重新询问，不受取消冷却影响
+      if (!(await requestCloseTab(tab.id, { ignoreCooldown: true }))) return false;
     }
+    return true;
+  }
+
+  /** 关闭除指定标签外的所有标签：脏标签逐个确认，取消则停止后续关闭。 */
+  async function closeOtherTabs(keepId: string): Promise<boolean> {
+    for (const tab of [...tabsStore.tabs]) {
+      if (tab.id === keepId) continue;
+      if (!tabsStore.tabs.some((item) => item.id === tab.id)) continue;
+      if (!(await requestCloseTab(tab.id, { ignoreCooldown: true }))) return false;
+    }
+    tabsStore.activate(keepId);
     return true;
   }
 
@@ -537,6 +611,7 @@ export function useDocumentSession(options: DocumentSessionOptions = {}) {
     saveAllTabs,
     requestCloseTab,
     closeAllTabs,
+    closeOtherTabs,
     handleWorkspaceChange,
   };
 }
