@@ -30,7 +30,8 @@ fn build_menu(
     let save_all_accel = accelerator(shortcuts, "file.saveAll", Some("CmdOrCtrl+Alt+S"));
     let close_tab_accel = accelerator(shortcuts, "file.closeTab", Some("CmdOrCtrl+W"));
     let export_html_accel = accelerator(shortcuts, "export.html", None);
-    let export_pdf_accel = accelerator(shortcuts, "export.pdf", Some("CmdOrCtrl+Shift+P"));
+    // 导出 PDF 默认不绑快捷键（低频且耗时）；已有自定义配置时仍沿用 shortcuts 里的值。
+    let export_pdf_accel = accelerator(shortcuts, "export.pdf", None);
     let export_wechat_accel = accelerator(shortcuts, "export.wechat", Some("CmdOrCtrl+E"));
 
     let undo_accel = accelerator(shortcuts, "editor.undo", Some("CmdOrCtrl+Z"));

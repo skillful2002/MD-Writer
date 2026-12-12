@@ -36,6 +36,12 @@ describe('command registry', () => {
     expect(shortcuts['file.save']).toBe('CmdOrCtrl+S');
   });
 
+  it('keeps PDF export without a default shortcut but honors an imported custom binding', () => {
+    expect(getCommand('export.pdf')?.defaultShortcut).toBeUndefined();
+    expect(getMenuShortcuts()['export.pdf']).toBeUndefined();
+    expect(getMenuShortcuts({ 'export.pdf': 'Mod-Shift-p' })['export.pdf']).toBe('CmdOrCtrl+Shift+P');
+  });
+
   it('keeps command ids unique and lookupable', () => {
     const ids = COMMANDS.map((command) => command.id);
     expect(new Set(ids).size).toBe(ids.length);

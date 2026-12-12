@@ -187,11 +187,10 @@ export const COMMANDS: CommandDefinition[] = [
   {
     id: 'export.pdf',
     title: '导出为 PDF',
-    description: '通过系统打印导出 PDF',
+    description: '导出当前文档为 PDF 文件',
     icon: '📕',
     scope: 'app',
     group: 'export',
-    defaultShortcut: 'Mod-Shift-p',
     menuSection: 'file',
     palette: true,
   },
@@ -913,22 +912,31 @@ export function eventToKeyString(event: KeyboardEvent): string {
   return parts.join('-');
 }
 
-function formatKeyForDisplay(shortcut: string, platform: 'mac' | 'win'): string {
-  if (platform === 'mac') {
-    return shortcut
-      .replace(/Mod/g, '⌘')
-      .replace(/Shift/g, '⇧')
-      .replace(/Alt/g, '⌥')
-      .replace(/Ctrl/g, '⌃')
-      .replace(/-/g, '');
-  }
+const MAC_MODIFIER_SYMBOLS: Record<string, string> = {
+  Mod: '⌘',
+  Shift: '⇧',
+  Alt: '⌥',
+  Ctrl: '⌃',
+};
 
-  return shortcut
-    .replace(/Mod/g, 'Ctrl')
-    .replace(/Shift/g, 'Shift')
-    .replace(/Alt/g, 'Alt')
-    .replace(/Ctrl/g, 'Ctrl')
-    .replace(/-/g, '+');
+/**
+ * 按 token 拆解展示，避免整体 replace('-' → '') 把「主键本身是 -」
+ * 的快捷键（如 Mod-Shift-- 水平线）吞成只剩修饰键。
+ */
+function formatKeyForDisplay(shortcut: string, platform: 'mac' | 'win'): string {
+  const tokens = shortcut.split('-');
+  // 'Mod-Shift--' 拆成 ['Mod','Shift','','']：末尾两个空 token 表示主键是 '-'。
+  const minusKey =
+    tokens.length >= 2 &&
+    tokens[tokens.length - 1] === '' &&
+    tokens[tokens.length - 2] === '';
+  const modifierTokens = minusKey ? tokens.slice(0, -2) : tokens.slice(0, -1);
+  const key = minusKey ? '-' : (tokens[tokens.length - 1] ?? '');
+
+  if (platform === 'mac') {
+    return [...modifierTokens.map((token) => MAC_MODIFIER_SYMBOLS[token] ?? token), key].join('');
+  }
+  return [...modifierTokens.map((token) => (token === 'Mod' ? 'Ctrl' : token)), key].join('+');
 }
 
 export function formatShortcutDisplay(shortcut: string): string {

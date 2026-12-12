@@ -2,6 +2,7 @@
 import { computed } from 'vue';
 import { isMac } from '../../utils/platform';
 import { getShortcutGroups, formatShortcutDisplay } from '../../utils/shortcuts';
+import { getBuiltinShortcutGroups } from '../../utils/builtin-shortcuts';
 import { useSettingsStore } from '../../stores/settings';
 
 defineProps<{
@@ -14,10 +15,11 @@ const emit = defineEmits<{
 
 const settingsStore = useSettingsStore();
 
-// 获取快捷键列表并按分组
-const shortcutGroups = computed(() => {
-  return getShortcutGroups(settingsStore.settings.customShortcuts);
-});
+// 可自定义命令按分组展示，再补上 TipTap / 系统菜单 / 面板内实现的固定键位。
+const shortcutGroups = computed(() => [
+  ...getShortcutGroups(settingsStore.settings.customShortcuts),
+  ...getBuiltinShortcutGroups(),
+]);
 
 function close() {
   emit('close');
@@ -60,7 +62,8 @@ function onKeyDown(e: KeyboardEvent) {
           <!-- 主体 -->
           <div class="modal-body">
             <div class="modal-hint">
-              {{ isMac ? 'Mac 使用 ⌘ 键' : 'Windows/Linux 使用 Ctrl 键' }}
+              {{ isMac ? 'Mac 使用 ⌘ 键' : 'Windows/Linux 使用 Ctrl 键' }}；
+              「编辑器内置 / 系统菜单 / 面板通用按键」为固定键位，不可在设置中修改。
             </div>
 
             <div v-for="group in shortcutGroups" :key="group.name" class="shortcut-group">
@@ -111,8 +114,8 @@ function onKeyDown(e: KeyboardEvent) {
   border: 1px solid var(--modal-border);
   border-radius: var(--radius-xl);
   box-shadow: var(--modal-shadow);
-  width: 480px;
-  max-height: 70vh;
+  width: 560px;
+  max-height: 78vh;
   overflow: hidden;
   display: flex;
   flex-direction: column;
