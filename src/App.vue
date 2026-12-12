@@ -9,6 +9,7 @@ import { useAppUiState } from './composables/useAppUiState';
 import { useDocumentSession } from './composables/useDocumentSession';
 import { useExportActions } from './composables/useExportActions';
 import { useImagePreview } from './composables/useImagePreview';
+import { useTabsSession } from './composables/useTabsSession';
 import { useMenuEvents } from './composables/useMenuEvents';
 import { useMenuShortcutsSync } from './composables/useMenuShortcutsSync';
 import { usePanelResize, PANEL_WIDTH_LIMITS } from './composables/usePanelResize';
@@ -213,6 +214,11 @@ function flushTab(tabId: string) {
 
 const documentSession = useDocumentSession({
   flushTab,
+});
+
+/** 窗口会话：恢复上次标签、脏内容与光标；关闭窗口前落盘。 */
+const tabsSession = useTabsSession({
+  loadTab: (tabId, path) => documentSession.loadDocumentIntoTab(tabId, path, true),
 });
 
 /**
@@ -513,6 +519,10 @@ const windowSession = useAppWindowSession({
       name: tab.path ? basename(tab.path) || tab.path : '未命名',
     })),
   saveAllDocuments: documentSession.saveAllTabs,
+  restoreSession: async () => {
+    await tabsSession.restoreSession();
+  },
+  flushSession: () => tabsSession.flushSession(),
   windowTitle,
 });
 

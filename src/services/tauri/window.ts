@@ -9,6 +9,15 @@ function currentWindow() {
   return getCurrentWindow();
 }
 
+/** 当前窗口 label（会话按窗口独立存储：`main` / `main-1` …）。 */
+export function currentWindowLabel(): string {
+  try {
+    return currentWindow().label || 'main';
+  } catch {
+    return 'main';
+  }
+}
+
 export async function setCurrentWindowTitle(title: string) {
   await currentWindow().setTitle(title);
 }

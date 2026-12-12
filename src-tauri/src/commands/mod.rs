@@ -3,6 +3,7 @@ pub mod config;
 pub mod document;
 pub mod fonts;
 pub mod image;
+pub mod session;
 pub mod updater;
 pub mod workspace;
 pub mod window;
@@ -23,6 +24,7 @@ pub use document::{
     save_document, save_document_image,
 };
 pub use image::fetch_remote_image;
+pub use session::{clear_session, read_session, write_session};
 pub use updater::check_update;
 pub use workspace::{
     create_workspace_entry, list_workspace_entries, rename_workspace_entry,

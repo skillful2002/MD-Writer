@@ -25,6 +25,12 @@ interface AppWindowSessionOptions {
   getDirtyTabs: () => { id: string; name: string }[];
   /** 保存全部脏标签，任一失败即中止关闭窗口。 */
   saveAllDocuments: () => Promise<boolean>;
+  /**
+   * 恢复上次会话。**必须早于启动打开参数**：否则先开的文件会被恢复的会话覆盖。
+   */
+  restoreSession?: () => Promise<void>;
+  /** 关闭窗口前把会话落盘（含未保存内容与光标位置）。 */
+  flushSession?: () => Promise<void>;
   windowTitle: Ref<string>;
 }
 
@@ -70,6 +76,7 @@ export function useAppWindowSession(options: AppWindowSessionOptions) {
         }
       }
 
+      await options.flushSession?.();
       await saveAllWindowState().catch(() => undefined);
       await destroyCurrentWindow();
     } finally {
@@ -126,6 +133,8 @@ export function useAppWindowSession(options: AppWindowSessionOptions) {
       await handleCloseRequest();
     });
 
+    // 顺序关键：先恢复上次会话，再叠加启动参数 / 第二个窗口带来的文件
+    await options.restoreSession?.();
     await handleOpenPayload(await consumeStartupOpenRequest());
     await handleOpenPayload(await consumeWindowOpenRequest());
     await setupDragDrop();

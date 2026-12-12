@@ -83,10 +83,15 @@ export function useDocumentSession(options: DocumentSessionOptions = {}) {
    * 把磁盘文件读进指定标签。
    * 读盘期间标签可能已被关闭（用户手快点了关闭），返回 false 且不改动任何状态。
    */
+  /**
+   * 读盘载入到指定标签。
+   * @param silent 失败时不弹错误框（会话恢复时会一次性汇总提示，避免启动时弹 N 个框）
+   */
   async function loadDocumentIntoTab(
     tabId: string,
     path: string,
     resetEncodingState = true,
+    silent = false,
   ): Promise<boolean> {
     if (!tabsStore.tabs.some((tab) => tab.id === tabId)) {
       return false;
@@ -102,7 +107,9 @@ export function useDocumentSession(options: DocumentSessionOptions = {}) {
     } catch (error) {
       const { message: errorMessage } = normalizeTauriError(error);
       console.error('Failed to open document:', errorMessage);
-      await message(`打开文件失败: ${errorMessage}`, { title: '错误', kind: 'error' });
+      if (!silent) {
+        await message(`打开文件失败: ${errorMessage}`, { title: '错误', kind: 'error' });
+      }
       return false;
     } finally {
       if (tabsStore.tabs.some((tab) => tab.id === tabId)) {
@@ -517,6 +524,9 @@ export function useDocumentSession(options: DocumentSessionOptions = {}) {
     autoSaveStatus,
     externalFileWarning,
     loadDocumentFromPath,
+    /** 供会话恢复使用：把指定文件读进指定标签，失败不弹框（silent=true）。 */
+    loadDocumentIntoTab: (tabId: string, path: string, silent = false) =>
+      loadDocumentIntoTab(tabId, path, true, silent),
     openDocumentWithPrompt,
     handleNewDocument,
     createNewMarkdown,
