@@ -42,6 +42,17 @@ export interface CommandDispatcherOptions {
   toggleFullscreen: () => void | Promise<void>;
   handleQuit: () => void | Promise<void>;
   handleCloseFolder: () => void | Promise<void>;
+  /** 关闭当前标签；返回 false 表示用户取消。 */
+  handleCloseTab: () => boolean | Promise<boolean>;
+  /** 关闭其他标签。 */
+  handleCloseOtherTabs: () => void | Promise<void>;
+  /** 保存全部脏标签。 */
+  handleSaveAll: () => void | Promise<void>;
+  /** 切换到下一个 / 上一个标签（循环）。 */
+  activateNextTab: () => void;
+  activatePreviousTab: () => void;
+  /** 按 1-based 序号激活标签；序号越界时忽略。 */
+  activateTabByIndex: (index: number) => void;
   openRecentByIndex: (index: number) => void | Promise<void>;
   openRecentFileByIndex: (index: number) => void | Promise<void>;
   clearRecentFolders: () => void | Promise<void>;
@@ -85,6 +96,16 @@ export function useCommandDispatcher(options: CommandDispatcherOptions) {
 
     const command = getCommand(commandId);
     if (!command) {
+      return false;
+    }
+
+    // tab.jump1..9：命令 id 带序号，统一在这里解析（默认无快捷键，只走菜单/面板）
+    if (commandId.startsWith('tab.jump')) {
+      const index = Number.parseInt(commandId.slice('tab.jump'.length), 10);
+      if (Number.isInteger(index) && index >= 1 && index <= 9) {
+        options.activateTabByIndex(index);
+        return true;
+      }
       return false;
     }
 
@@ -198,6 +219,23 @@ export function useCommandDispatcher(options: CommandDispatcherOptions) {
         return true;
       case 'file.closeFolder':
         await options.handleCloseFolder();
+        return true;
+      case 'file.closeTab':
+        // 仅「没有可关的标签」（只剩一个空白未命名标签）时返回 false，让 ⌘W 回退为
+        // 关闭窗口（由原生 CloseRequested 拦截）；用户取消关闭标签时返回 true，
+        // 否则 ⌘W 会继续落到窗口关闭、又弹一次未保存确认框。
+        return await options.handleCloseTab();
+      case 'file.closeOtherTabs':
+        await options.handleCloseOtherTabs();
+        return true;
+      case 'file.saveAll':
+        await options.handleSaveAll();
+        return true;
+      case 'tab.next':
+        options.activateNextTab();
+        return true;
+      case 'tab.previous':
+        options.activatePreviousTab();
         return true;
       case 'file.clearRecent':
         await options.clearRecentFolders();

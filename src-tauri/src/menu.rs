@@ -27,6 +27,8 @@ fn build_menu(
     let open_accel = accelerator(shortcuts, "file.open", Some("CmdOrCtrl+O"));
     let save_accel = accelerator(shortcuts, "file.save", Some("CmdOrCtrl+S"));
     let save_as_accel = accelerator(shortcuts, "file.saveAs", Some("CmdOrCtrl+Shift+S"));
+    let save_all_accel = accelerator(shortcuts, "file.saveAll", Some("CmdOrCtrl+Alt+S"));
+    let close_tab_accel = accelerator(shortcuts, "file.closeTab", Some("CmdOrCtrl+W"));
     let export_html_accel = accelerator(shortcuts, "export.html", None);
     let export_pdf_accel = accelerator(shortcuts, "export.pdf", Some("CmdOrCtrl+Shift+P"));
     let export_wechat_accel = accelerator(shortcuts, "export.wechat", Some("CmdOrCtrl+E"));
@@ -46,6 +48,9 @@ fn build_menu(
     let fold_all_accel = accelerator(shortcuts, "editor.foldAll", Some("CmdOrCtrl+Alt+["));
     let unfold_all_accel = accelerator(shortcuts, "editor.unfoldAll", Some("CmdOrCtrl+Alt+]"));
     let fullscreen_accel = accelerator(shortcuts, "view.fullscreen", Some("CmdOrCtrl+Ctrl+F"));
+    // 标签切换用浏览器惯例 ⌘⇧[ / ⌘⇧]；不使用 ⌘Tab（系统切应用）与 ⌘数字（撞标题命令）
+    let tab_next_accel = accelerator(shortcuts, "tab.next", Some("CmdOrCtrl+Shift+]"));
+    let tab_previous_accel = accelerator(shortcuts, "tab.previous", Some("CmdOrCtrl+Shift+["));
 
     let shortcuts_accel = accelerator(shortcuts, "help.shortcuts", Some("CmdOrCtrl+Shift+K"));
 
@@ -139,6 +144,9 @@ fn build_menu(
     let file_close_folder = MenuItem::with_id(app, "file.closeFolder", "关闭文件夹", true, None::<&str>)?;
     let file_save = MenuItem::with_id(app, "file.save", "保存", true, save_accel.as_deref())?;
     let file_save_as = MenuItem::with_id(app, "file.saveAs", "另存为...", true, save_as_accel.as_deref())?;
+    let file_save_all = MenuItem::with_id(app, "file.saveAll", "全部保存", true, save_all_accel.as_deref())?;
+    let file_close_tab = MenuItem::with_id(app, "file.closeTab", "关闭标签", true, close_tab_accel.as_deref())?;
+    let file_close_other_tabs = MenuItem::with_id(app, "file.closeOtherTabs", "关闭其他标签", true, None::<&str>)?;
     let export_html = MenuItem::with_id(app, "export.html", "导出为 HTML", true, export_html_accel.as_deref())?;
     let export_pdf = MenuItem::with_id(app, "export.pdf", "导出为 PDF...", true, export_pdf_accel.as_deref())?;
     let export_wechat = MenuItem::with_id(app, "export.wechat", "微信导出", true, export_wechat_accel.as_deref())?;
@@ -151,9 +159,12 @@ fn build_menu(
         &file_open_folder,
         &history_submenu,
         &file_close_folder,
+        &file_close_tab,
+        &file_close_other_tabs,
         &sep1,
         &file_save,
         &file_save_as,
+        &file_save_all,
         &sep2,
         &export_html,
         &export_pdf,
@@ -224,6 +235,25 @@ fn build_menu(
                 true,
                 focus_mode_accel.as_deref(),
             )?,
+            &PredefinedMenuItem::separator(app)?,
+            &MenuItem::with_id(
+                app,
+                "tab.previous",
+                "上一个标签",
+                true,
+                tab_previous_accel.as_deref(),
+            )?,
+            &MenuItem::with_id(app, "tab.next", "下一个标签", true, tab_next_accel.as_deref())?,
+            &PredefinedMenuItem::separator(app)?,
+            &MenuItem::with_id(app, "tab.jump1", "切换到第 1 个标签", true, None::<&str>)?,
+            &MenuItem::with_id(app, "tab.jump2", "切换到第 2 个标签", true, None::<&str>)?,
+            &MenuItem::with_id(app, "tab.jump3", "切换到第 3 个标签", true, None::<&str>)?,
+            &MenuItem::with_id(app, "tab.jump4", "切换到第 4 个标签", true, None::<&str>)?,
+            &MenuItem::with_id(app, "tab.jump5", "切换到第 5 个标签", true, None::<&str>)?,
+            &MenuItem::with_id(app, "tab.jump6", "切换到第 6 个标签", true, None::<&str>)?,
+            &MenuItem::with_id(app, "tab.jump7", "切换到第 7 个标签", true, None::<&str>)?,
+            &MenuItem::with_id(app, "tab.jump8", "切换到第 8 个标签", true, None::<&str>)?,
+            &MenuItem::with_id(app, "tab.jump9", "切换到第 9 个标签", true, None::<&str>)?,
             &PredefinedMenuItem::separator(app)?,
             &MenuItem::with_id(
                 app,

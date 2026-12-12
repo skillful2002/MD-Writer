@@ -51,6 +51,12 @@ function createDispatcher() {
   const showAbout = vi.fn();
   const toggleFullscreen = vi.fn();
   const handleQuit = vi.fn();
+  const handleCloseTab = vi.fn(async () => true);
+  const handleCloseOtherTabs = vi.fn();
+  const handleSaveAll = vi.fn();
+  const activateNextTab = vi.fn();
+  const activatePreviousTab = vi.fn();
+  const activateTabByIndex = vi.fn();
 
   const dispatcher = useCommandDispatcher({
     editorRef: ref({
@@ -82,6 +88,12 @@ function createDispatcher() {
     toggleFullscreen,
     handleQuit,
     handleCloseFolder: vi.fn(),
+    handleCloseTab,
+    handleCloseOtherTabs,
+    handleSaveAll,
+    activateNextTab,
+    activatePreviousTab,
+    activateTabByIndex,
     openRecentByIndex: vi.fn(),
     openRecentFileByIndex: vi.fn(),
     clearRecentFolders: vi.fn(),
@@ -115,6 +127,12 @@ function createDispatcher() {
       showAbout,
       toggleFullscreen,
       handleQuit,
+      handleCloseTab,
+      handleCloseOtherTabs,
+      handleSaveAll,
+      activateNextTab,
+      activatePreviousTab,
+      activateTabByIndex,
     },
     state: {
       activeViewMode,
@@ -220,6 +238,12 @@ describe('useCommandDispatcher', () => {
       toggleFullscreen: vi.fn(),
       handleQuit: vi.fn(),
       handleCloseFolder: vi.fn(),
+      handleCloseTab: vi.fn(async () => true),
+      handleCloseOtherTabs: vi.fn(),
+      handleSaveAll: vi.fn(),
+      activateNextTab: vi.fn(),
+      activatePreviousTab: vi.fn(),
+      activateTabByIndex: vi.fn(),
       openRecentByIndex: vi.fn(),
       openRecentFileByIndex: vi.fn(),
       clearRecentFolders: vi.fn(),
@@ -260,6 +284,12 @@ describe('useCommandDispatcher', () => {
       toggleFullscreen: vi.fn(),
       handleQuit: vi.fn(),
       handleCloseFolder: vi.fn(),
+      handleCloseTab: vi.fn(async () => true),
+      handleCloseOtherTabs: vi.fn(),
+      handleSaveAll: vi.fn(),
+      activateNextTab: vi.fn(),
+      activatePreviousTab: vi.fn(),
+      activateTabByIndex: vi.fn(),
       openRecentByIndex: vi.fn(),
       openRecentFileByIndex: vi.fn(),
       clearRecentFolders: vi.fn(),

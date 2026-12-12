@@ -72,6 +72,58 @@ describe('command registry', () => {
   });
 });
 
+describe('tab commands', () => {
+  it('registers the tab command group with menu entries', () => {
+    const ids = [
+      'file.saveAll',
+      'file.closeTab',
+      'file.closeOtherTabs',
+      'tab.next',
+      'tab.previous',
+      ...Array.from({ length: 9 }, (_, index) => `tab.jump${index + 1}`),
+    ];
+
+    for (const id of ids) {
+      const command = getCommand(id);
+      expect(command, `${id} should be registered`).toBeDefined();
+      expect(command?.palette).toBe(true);
+      expect(command?.menuSection).toBeTruthy();
+    }
+
+    const viewItems = WINDOW_TITLEBAR_MENUS.find((menu) => menu.id === 'view')?.items ?? [];
+    expect(viewItems).toContain('tab.next');
+    expect(viewItems).toContain('tab.jump9');
+    const fileItems = WINDOW_TITLEBAR_MENUS.find((menu) => menu.id === 'file')?.items ?? [];
+    expect(fileItems).toContain('file.closeTab');
+    expect(fileItems).toContain('file.saveAll');
+  });
+
+  it('never binds tab commands to Mod-<digit> (heading shortcuts own those keys)', () => {
+    for (let index = 1; index <= 9; index += 1) {
+      const command = getCommand(`tab.jump${index}`);
+      expect(command?.defaultShortcut).toBeUndefined();
+    }
+
+    // 标签命令不能占用 Mod-数字：那些键已被 editor.headingN 占住，
+    // findCommandByShortcut 只返回首个命中项，jump 永远触发不到。
+    for (const command of COMMANDS.filter((item) => item.id.startsWith('tab.'))) {
+      expect(command.defaultShortcut ?? '').not.toMatch(/^Mod-\d$/);
+    }
+  });
+
+  it('binds tab switching to bracket shortcuts instead of Mod-Tab', () => {
+    expect(getCommand('tab.next')?.defaultShortcut).toBe('Mod-Shift-]');
+    expect(getCommand('tab.previous')?.defaultShortcut).toBe('Mod-Shift-[');
+    // ⌘W 用于关标签（自建菜单没有 close_window，不会与系统项抢）
+    expect(getCommand('file.closeTab')?.defaultShortcut).toBe('Mod-w');
+    expect(getCommand('file.saveAll')?.defaultShortcut).toBe('Mod-Alt-s');
+  });
+
+  it('introduces no new shortcut conflicts', () => {
+    expect(checkKeyConflicts()).toEqual([]);
+  });
+});
+
 describe('ai command registry', () => {
   const AI_COMMAND_IDS = ['ai.summarize', 'ai.translate', 'ai.outline', 'ai.rewrite', 'ai.understand', 'ai.dock', 'ai.audit'];
 

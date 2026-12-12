@@ -620,6 +620,33 @@ const { executeCommand } = useCommandDispatcher({
   toggleFullscreen: windowSession.toggleFullscreen,
   handleQuit: windowSession.handleQuit,
   handleCloseFolder,
+  handleCloseTab: async () => {
+    const tab = tabsStore.activeTab;
+    // 只剩一个空白未命名标签时拒绝关闭：让 ⌘W 回退为关窗口，避免「按了没反应」
+    if (tabsStore.tabs.length === 1 && !tab.path && !tab.hasUserEdit && !tab.content.trim()) {
+      return false;
+    }
+    await documentSession.requestCloseTab(tab.id);
+    // 无论用户取消还是保存失败都吃掉这次按键：放行的话 ⌘W 会继续落到窗口关闭，
+    // 紧接着弹出「窗口有未保存更改」确认框，表现为「关掉一个框又冒一个框」。
+    return true;
+  },
+  handleCloseOtherTabs: async () => {
+    await documentSession.closeOtherTabs(tabsStore.activeTabId);
+  },
+  handleSaveAll: async () => {
+    await documentSession.saveAllTabs();
+  },
+  activateNextTab: () => {
+    tabsStore.activateNext();
+  },
+  activatePreviousTab: () => {
+    tabsStore.activatePrevious();
+  },
+  // activateByIndex 是 1 基，与 tab.jump1..9 的序号对齐
+  activateTabByIndex: (index: number) => {
+    tabsStore.activateByIndex(index);
+  },
   openRecentByIndex,
   openRecentFileByIndex,
   clearRecentFolders,
