@@ -51,6 +51,8 @@ export const TAURI_COMMANDS = {
   watchWorkspace: 'watch_workspace',
   readTextFile: 'read_text_file',
   writeTextFile: 'write_text_file',
+  searchWorkspace: 'search_workspace',
+  cancelSearch: 'cancel_search',
   listSystemFonts: 'list_system_fonts',
   checkUpdate: 'check_update',
 } as const;
