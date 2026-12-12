@@ -125,7 +125,9 @@ import {
   srcOffsetToPmPos,
 } from './tiptap/markdown/serializer';
 import { handleEditorImageDrop, isEditorImageDragOver } from './tiptap/editor-image-drop';
+import { insertImageAtCoords } from './tiptap/editor-image-tree-drop';
 import { resolveTreeEntryDropEffect } from './tiptap/editor-tree-entry-drop';
+import { claimDrop } from '../../utils/drop-paths';
 import { dirname } from '../../utils/path';
 import { handleEditorImagePaste, isPastedImage } from './tiptap/editor-image-paste';
 import { useEditorAppearance } from './tiptap/useEditorAppearance';
@@ -785,6 +787,15 @@ function onEditorDragOver(event: DragEvent) {
 function onEditorDrop(event: DragEvent) {
   const view = editor.value?.view;
   if (!view) return;
+  // OS 文件拖入时，窗口级原生拖放事件也带着同一批路径。两个通道认领一次拖拽：
+  // 已被原生通道处理过就只吃掉事件（防止 webview 导航/ProseMirror 默认处理），
+  // 不再重复插图或开标签。文件树内部拖拽没有 files，不参与认领。
+  const osFileNames = Array.from(event.dataTransfer?.files ?? []).map((file) => file.name);
+  if (osFileNames.length > 0 && claimDrop(osFileNames, 'dom')) {
+    event.preventDefault();
+    event.stopPropagation();
+    return;
+  }
   // 按鼠标放开位置插入，并阻止 ProseMirror 默认处理，避免重复插入。
   // 未被接管（编辑器内文本拖动等）时不 stopPropagation，交回 ProseMirror。
   if (handleEditorImageDrop(view, event, findTab()?.path ?? null)) {
@@ -1141,6 +1152,11 @@ defineExpose({
     return serializeSelection(editor.value.state.doc, range.from, range.to);
   },
   getEditorView: () => editor.value?.view ?? null,
+  /** 窗口级拖入图片：在当前光标处插入图片节点（脏状态由 onUpdate 链路处理）。 */
+  insertImage: (src: string, alt: string): boolean => {
+    const view = editor.value?.view;
+    return view ? insertImageAtCoords(view, null, src, alt) : false;
+  },
   /** 把一段 Markdown 文本插入编辑器：
    *  - 有选区（含失焦后记忆的选区）→ 替换该选区；
    *  - 无选区 → 在光标处插入。

@@ -2,6 +2,8 @@ mod commands;
 mod error;
 mod events;
 mod fs_utils;
+#[cfg(target_os = "macos")]
+mod macos_drag_drop;
 mod menu;
 mod models;
 mod state;
@@ -247,6 +249,8 @@ pub fn run() {
                 .build(),
         )
         .setup(|app| {
+            #[cfg(target_os = "macos")]
+            macos_drag_drop::set_app_handle(&app.handle());
             app.manage(StartupOpenRequests::default());
             app.manage(WindowOpenRequests::default());
             app.manage(LoadedWindows::default());
@@ -328,7 +332,15 @@ pub fn run() {
                     .map_err(error::AppError::from)?;
 
                 #[cfg(target_os = "macos")]
-                apply_macos_window_background(&main_window, "#ffffff")?;
+                {
+                    apply_macos_window_background(&main_window, "#ffffff")?;
+                    // 分流 WKWebView 的拖放：文件拖入发事件，应用内 HTML5 拖放仍走原生实现。
+                    if let Err(error) =
+                        main_window.with_webview(|webview| macos_drag_drop::install(&webview, "main"))
+                    {
+                        eprintln!("[drag-drop] failed to install macOS drag-drop split: {error}");
+                    }
+                }
 
                 #[cfg(debug_assertions)]
                 if std::env::var_os("MARKDOWN_ED_OPEN_DEVTOOLS").is_some() {

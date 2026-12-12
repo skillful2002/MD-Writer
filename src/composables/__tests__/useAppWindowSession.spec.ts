@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ref } from 'vue';
 import { APP_EVENT_NAMES } from '../../services/tauri/event-names';
+import { resetDropClaims } from '../../utils/drop-paths';
 
 const messageMock = vi.fn();
 const consumeStartupOpenRequestMock = vi.fn();
@@ -12,7 +13,6 @@ const openEditorWindowMock = vi.fn();
 const setCurrentWindowFullscreenMock = vi.fn();
 const setCurrentWindowTitleMock = vi.fn();
 const saveAllWindowStateMock = vi.fn();
-const onDragDropEventMock = vi.fn();
 const listeners = new Map<string, (payload: unknown) => void | Promise<void>>();
 
 function createListenerMock(eventName: string) {
@@ -28,12 +28,9 @@ vi.mock('../../services/tauri/dialog', () => ({
   message: messageMock,
 }));
 
-vi.mock('../../services/tauri/webview', () => ({
-  listenCurrentWebviewDragDrop: onDragDropEventMock,
-}));
-
 vi.mock('../../services/tauri/events', () => ({
   listenAppOpenPaths: createListenerMock(APP_EVENT_NAMES.appOpenPaths),
+  listenAppDropPaths: createListenerMock(APP_EVENT_NAMES.appDropPaths),
   listenWindowCloseRequested: createListenerMock(APP_EVENT_NAMES.windowCloseRequested),
 }));
 
@@ -76,8 +73,7 @@ describe('useAppWindowSession', () => {
     setCurrentWindowTitleMock.mockResolvedValue(undefined);
     saveAllWindowStateMock.mockReset();
     saveAllWindowStateMock.mockResolvedValue(undefined);
-    onDragDropEventMock.mockReset();
-    onDragDropEventMock.mockResolvedValue(() => {});
+    resetDropClaims();
   });
 
   it('consumes startup and new-window open requests on setup', async () => {
@@ -105,7 +101,7 @@ describe('useAppWindowSession', () => {
     expect(openDocument).toHaveBeenCalledWith('/tmp/startup.md');
     expect(openDocument).toHaveBeenCalledWith('/tmp/window.md');
     expect(notifyFrontendReadyMock).toHaveBeenCalled();
-    expect(onDragDropEventMock).toHaveBeenCalled();
+    expect(listeners.has(APP_EVENT_NAMES.appDropPaths)).toBe(true);
   });
 
   it('opens a request that arrives before the frontend ready handshake', async () => {
@@ -128,6 +124,57 @@ describe('useAppWindowSession', () => {
     await session.setup();
 
     expect(openDocument).toHaveBeenCalledWith('/tmp/os-open.md');
+  });
+
+  it('routes dropped paths to open document, insert image and open folder', async () => {
+    const openDocument = vi.fn();
+    const insertImage = vi.fn();
+    const openFolder = vi.fn();
+    consumeStartupOpenRequestMock.mockResolvedValue(null);
+    consumeWindowOpenRequestMock.mockResolvedValue(null);
+
+    const { useAppWindowSession } = await import('../useAppWindowSession');
+    const session = useAppWindowSession({
+      openDocument,
+      insertImage,
+      openFolder,
+      getDirtyTabs: () => [],
+      saveAllDocuments: vi.fn(),
+      windowTitle: ref('Demo'),
+    });
+    await session.setup();
+
+    await listeners.get(APP_EVENT_NAMES.appDropPaths)?.([
+      '/notes/a.md',
+      '/notes/main.rs',
+      '/pics/photo.png',
+      '/projects/demo',
+      '/notes/archive.xyz',
+    ]);
+
+    expect(openDocument).toHaveBeenCalledWith('/notes/a.md');
+    expect(openDocument).toHaveBeenCalledWith('/notes/main.rs');
+    expect(insertImage).toHaveBeenCalledWith('/pics/photo.png');
+    expect(openFolder).toHaveBeenCalledWith('/projects/demo');
+    expect(openDocument).not.toHaveBeenCalledWith('/notes/archive.xyz');
+  });
+
+  it('ignores an empty drop payload', async () => {
+    const openDocument = vi.fn();
+    consumeStartupOpenRequestMock.mockResolvedValue(null);
+    consumeWindowOpenRequestMock.mockResolvedValue(null);
+
+    const { useAppWindowSession } = await import('../useAppWindowSession');
+    const session = useAppWindowSession({
+      openDocument,
+      getDirtyTabs: () => [],
+      saveAllDocuments: vi.fn(),
+      windowTitle: ref('Demo'),
+    });
+    await session.setup();
+
+    await listeners.get(APP_EVENT_NAMES.appDropPaths)?.([]);
+    expect(openDocument).not.toHaveBeenCalled();
   });
 
   it('saves and closes after a close request confirms save', async () => {

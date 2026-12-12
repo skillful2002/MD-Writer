@@ -1,9 +1,17 @@
 import type { Ref } from 'vue';
 import { onUnmounted, watch } from 'vue';
 import type { AppOpenPathsPayload } from '../services/tauri/events';
-import { listenAppOpenPaths, listenWindowCloseRequested } from '../services/tauri/events';
-import { listenCurrentWebviewDragDrop } from '../services/tauri/webview';
-import { CODE_FILE_DROP_PATTERN, isCodeFilePath } from '../utils/code-language';
+import {
+  listenAppDropPaths,
+  listenAppOpenPaths,
+  listenWindowCloseRequested,
+} from '../services/tauri/events';
+import {
+  claimDrop,
+  classifyDroppedPaths,
+  extractDropPaths,
+  type DropChannel,
+} from '../utils/drop-paths';
 import {
   consumeStartupOpenRequest,
   consumeWindowOpenRequest,
@@ -21,6 +29,10 @@ export { confirmUnsavedChanges };
 
 interface AppWindowSessionOptions {
   openDocument: (path: string) => void | Promise<void>;
+  /** 拖入图片：导入到当前文档的 .images/ 并插入引用。 */
+  insertImage?: (path: string) => void | Promise<void>;
+  /** 拖入文件夹：作为工作区根目录打开。 */
+  openFolder?: (path: string) => void | Promise<void>;
   /** 未保存的标签（文件名用于确认框）。 */
   getDirtyTabs: () => { id: string; name: string }[];
   /** 保存全部脏标签，任一失败即中止关闭窗口。 */
@@ -38,7 +50,7 @@ interface AppWindowSessionOptions {
 export function useAppWindowSession(options: AppWindowSessionOptions) {
   let unlistenAppOpenPaths: (() => void) | null = null;
   let unlistenCloseRequest: (() => void) | null = null;
-  let unlistenDragDrop: (() => void) | null = null;
+  let unlistenDropPaths: (() => void) | null = null;
   let removeDragOverListener: (() => void) | null = null;
   let removeDropListener: (() => void) | null = null;
   let stopTitleWatcher: (() => void) | null = null;
@@ -84,34 +96,47 @@ export function useAppWindowSession(options: AppWindowSessionOptions) {
     }
   }
 
+  /** 按拖入路径类型分派，入口包括原生拖放事件与 HTML5 drop 兜底。 */
+  async function handleDropPaths(paths: string[], channel: DropChannel) {
+    // 同一次拖拽若已被另一个通道处理（编辑器拖入插图等），这里不再重复处理。
+    if (paths.length === 0 || claimDrop(paths, channel)) return;
+    const { documents, images, folders } = classifyDroppedPaths(paths);
+    for (const path of documents) {
+      await options.openDocument(path);
+    }
+    for (const path of images) {
+      await options.insertImage?.(path);
+    }
+    for (const path of folders) {
+      await options.openFolder?.(path);
+    }
+  }
+
   async function setupDragDrop() {
     const preventNavigation = (event: DragEvent) => {
       event.preventDefault();
     };
+    // 原生拖放事件未送达时（如 Windows 为保留 HTML5 拖放而关闭了原生 handler），
+    // 从 DataTransfer 的 file:// URL 兜底取路径；取不到则保持原有行为不变。
+    const onDocumentDrop = (event: DragEvent) => {
+      const paths = extractDropPaths(event.dataTransfer);
+      if (paths.length > 0) void handleDropPaths(paths, 'dom-fallback');
+    };
     if (typeof document !== 'undefined') {
       document.addEventListener('dragover', preventNavigation);
       document.addEventListener('drop', preventNavigation);
+      document.addEventListener('drop', onDocumentDrop, true);
       removeDragOverListener = () => {
         document.removeEventListener('dragover', preventNavigation);
       };
       removeDropListener = () => {
         document.removeEventListener('drop', preventNavigation);
+        document.removeEventListener('drop', onDocumentDrop, true);
       };
     }
 
-    unlistenDragDrop = await listenCurrentWebviewDragDrop(async (event) => {
-      if (event.payload.type !== 'drop') {
-        return;
-      }
-      const documentPaths = event.payload.paths.filter(
-        (path) =>
-          /\.(md|markdown|txt)$/i.test(path) ||
-          CODE_FILE_DROP_PATTERN.test(path) ||
-          isCodeFilePath(path),
-      );
-      for (const path of documentPaths) {
-        await options.openDocument(path);
-      }
+    unlistenDropPaths = await listenAppDropPaths(async (paths) => {
+      await handleDropPaths(paths ?? [], 'native');
     });
   }
 
@@ -146,8 +171,8 @@ export function useAppWindowSession(options: AppWindowSessionOptions) {
     unlistenAppOpenPaths = null;
     unlistenCloseRequest?.();
     unlistenCloseRequest = null;
-    unlistenDragDrop?.();
-    unlistenDragDrop = null;
+    unlistenDropPaths?.();
+    unlistenDropPaths = null;
     removeDragOverListener?.();
     removeDragOverListener = null;
     removeDropListener?.();

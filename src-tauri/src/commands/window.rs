@@ -106,7 +106,16 @@ pub async fn open_editor_window(
         .map_err(|error| AppError::Native(error.to_string()))?;
 
     #[cfg(target_os = "macos")]
-    apply_macos_window_background(&window, "#ffffff")?;
+    {
+        apply_macos_window_background(&window, "#ffffff")?;
+        // 原生拖放分流按 NSWindow → label 定向事件，新窗口也要登记。
+        let label = window.label().to_string();
+        if let Err(error) =
+            window.with_webview(move |webview| crate::macos_drag_drop::register_window(&webview, &label))
+        {
+            eprintln!("[drag-drop] failed to register window: {error}");
+        }
+    }
 
     attach_close_interceptor(&window);
 

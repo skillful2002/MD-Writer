@@ -32,6 +32,11 @@ export async function listenAppOpenPaths(handler: AppEventHandler<AppOpenPathsPa
   return listenAppEvent(APP_EVENT_NAMES.appOpenPaths, handler);
 }
 
+/** macOS：拖入窗口的文件路径由 Rust 侧 NSDraggingDestination 分流后发出。 */
+export async function listenAppDropPaths(handler: AppEventHandler<string[]>) {
+  return listenAppEvent(APP_EVENT_NAMES.appDropPaths, handler);
+}
+
 export async function listenWorkspaceChanged(handler: AppEventHandler<WorkspaceChangedPayload>) {
   return listenAppEvent(APP_EVENT_NAMES.workspaceChanged, handler);
 }

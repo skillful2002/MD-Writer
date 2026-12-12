@@ -21,6 +21,7 @@ import ShortcutsModal from './components/Editor/ShortcutsModal.vue';
 import AboutModal from './components/AboutModal.vue';
 import HistoryPanel from './components/History/HistoryPanel.vue';
 import { message as showDialogMessage } from './services/tauri/dialog';
+import { importDocumentImage } from './services/tauri/document';
 import Sidebar from './components/Editor/Sidebar.vue';
 import SourceEditorView from './components/Editor/SourceEditorView.vue';
 import TabBar from './components/Editor/TabBar.vue';
@@ -660,8 +661,40 @@ const windowTitle = computed(() => {
   return activeTab.value.isDirty ? `${fileName} ●` : fileName;
 });
 
+/**
+ * 拖入图片文件到窗口任意位置：把图片导入当前文档同级的 .images/，
+ * 再把相对路径引用插入光标处。编辑视图插图节点，源码视图插 Markdown 文本。
+ */
+async function handleInsertDroppedImage(path: string) {
+  const docPath = activeTab.value.path;
+  if (!docPath) {
+    showImagePasteWarning('请先保存文档后再拖入图片，未保存的文档无法将图片保存到本地。');
+    return;
+  }
+  if (activeViewMode.value !== 'editor') {
+    showImagePasteWarning('请先切换到文档编辑视图，再拖入图片。');
+    return;
+  }
+  try {
+    const saved = await importDocumentImage(path, docPath);
+    const alt = basename(path).replace(/\.[^.]+$/, '') || 'image';
+    if (isSourceMode.value) {
+      activeSourceEditorRef.value?.insertPlainText(`![](${saved.relativePath})`);
+    } else if (!activeEditorRef.value?.insertImage?.(saved.relativePath, alt)) {
+      showImagePasteWarning('当前视图无法插入图片，请切换到编辑视图后重试。');
+    }
+  } catch (error) {
+    console.error('Failed to import dropped image:', error);
+    showImagePasteWarning('图片拖入失败，请重试。');
+  }
+}
+
 const windowSession = useAppWindowSession({
   openDocument: handleOpenFile,
+  insertImage: handleInsertDroppedImage,
+  openFolder: async (path: string) => {
+    await workspaceSession.loadWorkspace(path);
+  },
   getDirtyTabs: () => {
     // 判脏之前先 flush：刚打完字时防抖还没回写，isDirty 仍是 false，
     // 会漏掉「退出前确认未保存」这一步。
