@@ -40,6 +40,7 @@
 
 - **WYSIWYG editing**: powered by TipTap / ProseMirror, with editable rendered blocks for code, tables, math, Mermaid diagrams, callouts, and more — no constant switching between source and preview.
 - **Local-first**: documents, images, and workspaces stay on your machine. Pasted or dropped images are saved into a `.images/` folder next to the document and referenced by relative path.
+- **Pre-save snapshots (document history)**: every save first copies the previous on-disk content into a hidden `.md-writer-history/` folder next to the document, so a bad edit can be rolled back. "File → Version History…" lists snapshots newest-first with preview, save-as-copy, and overwrite-current-document restore; retention is configurable by count (default 30) and days (default 7). Snapshots keep raw bytes, so GB18030 or BOM-encoded files restore with their original encoding.
 - **Source / editor dual mode**: switching modes preserves the cursor line, and the editor shows source line numbers for precise verification.
 - **Tabs**: switch documents from the tab bar with drag-to-reorder, middle-click close, an unsaved marker, and Save All. Each tab keeps its own undo history, cursor, and scroll position, and reopened sessions are restored on restart (including unsaved content).
 - **Desktop-native experience**: multi-window editing, persisted window state, native menus, and system printing.

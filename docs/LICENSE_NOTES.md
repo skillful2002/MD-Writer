@@ -36,6 +36,18 @@ See [LICENSE](../LICENSE) for the full Apache 2.0 license text.
 
 ---
 
+## 🧩 第三方依赖 / Third-party Notices
+
+打包分发时随产物包含下列组件，其许可证要求保留原始版权声明与免责声明：
+
+| 组件 | 版本 | 许可证 | 用途 |
+| --- | --- | --- | --- |
+| [`diff`](https://github.com/kpdecker/jsdiff) | 9.x | BSD-3-Clause | 历史版本并排对比（`src/utils/text-diff.ts`） |
+
+完整声明见 `node_modules/diff/LICENSE`。
+
+---
+
 ## 📧 联系 / Contact
 
 **Email**: [sgbcj@qq.com](mailto:sgbcj@qq.com)

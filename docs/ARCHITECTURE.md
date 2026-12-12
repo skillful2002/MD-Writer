@@ -210,10 +210,85 @@ Native Plugins / OS APIs
 
 ### 保存文件
 
-1. 前端将当前内容和 `expectedLastModifiedMs` 提交给 `save_document`
+1. 前端将当前内容和 `expectedLastModifiedMs` 提交给 `save_document`，并带 `reason`
+   （`auto` / `manual`）与历史保留策略 `history`（`enabled` / `maxCount` / `maxDays`）
 2. Rust 比较磁盘最新时间和期望值
 3. 如果冲突，返回 `document_conflict`
 4. 前端提示用户，必要时带 `force: true` 重试
+5. 校验通过后，`history::maybe_snapshot` 在写盘**之前**快照磁盘旧内容（见下节）
+6. `fs_utils::atomic_write` 落盘：临时文件 + `sync_all` + `rename`
+7. 返回 `snapshotWarning`（非空时前端提示“已保存，但…”，保存本身仍算成功）
+
+### 保存前快照与历史恢复
+
+**存储布局**：历史与文档同目录，`.` 开头的隐藏目录 `HISTORY_DIR_NAME = ".md-writer-history"`。
+每份快照是 `<stem>.<YYYYMMDD-HHmmss>[-N].<ext>`，同秒写入自动加 `-1` / `-2` 序号；旁边一个同名
+`.sha256` 文件只存摘要，不含内容。快照直接复制磁盘旧文件的**原始字节**，不经过 `String`，
+所以 GB18030 / 带 BOM 的文件恢复后编码与字节完全一致。
+
+**分区作用域**：一个目录只有一个历史目录，但里面可能混着多份文档的快照。`list` / `clear` /
+`cleanup` / `relocate` 全部按 `stem.ext` 前缀筛选，禁止整目录操作——否则清 A 的历史会连带删掉 B 的。
+
+**触发与节流**（`commands/history.rs`）：
+
+1. `save_document` 读到旧内容后算摘要，与磁盘旧文件摘要相同则跳过（重复保存不产生快照）
+2. `reason = "auto"` 时，距**最新一份快照**不足 `AUTO_THROTTLE_SECS`（300 秒）则跳过；
+   `manual` 不节流，每次保存都留一份
+3. 写入走 `SNAPSHOT_LOCK`（全局互斥），避免并发保存产生同名文件
+4. 写完按 `maxCount` / `maxDays` 清理，只清当前文档前缀；删单份优先回收站，
+   回收站不可用时退化为直接删除（历史是派生数据，不因回收站失败而报错）
+5. 任何一步失败只返回 `snapshotWarning`，**绝不阻断保存**
+
+**惰性校验**：`list_document_history` 只 stat 文件并读 `.sha256` 文件内容，不打开正文、不重算摘要，
+返回 `id` / `created_at_ms` / `size` / `sha256` / `digest_missing`。前端据此显示三态
+（未校验 / 已校验 / 校验失败）。真正比对摘要发生在 `read_document_history` 与
+`restore_document_history`，不一致直接拒绝。摘要只用于发现意外损坏与截断，不承诺防篡改。
+
+**恢复的两种落点**：
+
+- 另存为（默认）：写到 `<名>.restored-<时间戳>.<ext>`，重名自动加序号，不碰当前文档
+- 覆盖当前文档：要求显式 `confirm_overwrite`，且覆盖**前再快照一次**当前磁盘内容——
+  恢复动作本身不能变成新的数据丢失窗口
+- 目标路径必须落在文档所在目录内：`canonicalize` 父目录后按路径组件比较，
+  不用字符串 `starts_with`（否则 `/a/doc-secret` 会被 `/a/doc` 前缀误放行）
+
+**覆盖恢复后的前端契约**（三步，缺一不可）：
+
+1. 调 `restoreDocumentHistory(id, path, 'overwrite', target, true)`
+2. 用返回的 `path` / `lastModifiedMs` 重载标签内容（`reloadDocumentIntoTab`），清 dirty
+3. `tabsStore.requestHistoryReset(tabId)` 自增 `historyResetToken`，`MarkdownEditor` 侦听后走
+   `replaceDocumentAndResetHistory`：`EditorState.create({ schema, doc, plugins })` 重建状态，
+   使 prosemirror-history 归零。少了这步，一次 `undo` 就能把刚恢复的内容撤回成覆盖前的样子。
+   注意 `@tiptap/vue-3` 的 `Editor.state` 是防抖 `reactiveState`，重建后必须手动同步
+   `reactiveState.value`，否则 `editor.state` 仍指向旧状态
+
+**随文件生命周期同步**（`commands/workspace.rs` 调用 `history::`）：
+- 改名 / 移动文件：`relocate_document_history(old, new)` 搬迁该文档的历史目录，失败回 `historyWarning`
+- 删除文件：`trash_document_history(doc)` 一并清掉历史，失败同样只回 `historyWarning`
+- 移动 / 删除目录：不动目录内部各文档的历史（随目录一起搬走，路径自然对齐）
+
+**隐藏目录的三处隔离**（缺一处就会漏进用户视野）：
+
+- `list_workspace_entries` 跳过 `.` 开头目录（顺带隐藏 `.images`）
+- watcher 聚合事件时按路径分段判定 `is_history_path` 后丢弃，避免快照写入触发文件树抖动
+- 全文搜索 `WalkBuilder` 显式 `.hidden(true)`，历史目录不进搜索结果
+
+**历史版本 Diff**（`src/utils/text-diff.ts` / `src/components/History/HistoryDiffView.vue`）：
+
+- 对比范围固定为「历史版本 ↔ 当前编辑内容」，不做两个历史版本互比，也不比磁盘当前文件。
+  选中历史版本后默认进入对比；右栏取 `tabsStore` 的内存内容（含未保存修改），
+  那一刻拍成字符串快照，对比期间继续编辑不会跳动。左栏走 `read_document_history`，
+  摘要校验失败或活动标签不是该文档时禁用对比入口；Diff 本身不触发保存。
+- 算法用 `diffArrays` 比较两侧的行数组：先统一 CRLF / LF，末尾单个换行不算新行；
+  连续 `removed` 块后紧跟连续 `added` 块时按顺序配成 `changed` 行，多余的一侧留成
+  `removed` / `added`。插入一行不会让后续所有行被误标成差异。
+- 渲染用 CSS Grid 把左右单元格放进同一行，长行折行仍自动等高，因此只需一个滚动容器，
+  不做 JS `scrollTop` 同步（原设计是双栏独立滚动 + 同步，实装为避免折行偏差改为单容器）。
+- 工具栏提供「仅差异 / 全部内容」档位：初始按体积决定（超过 5000 行或 1 MB 字符默认仅差异），
+  用户可随时切换。仅差异只保留差异行及前后 3 行上下文，并提示隐藏行数；统计始终按完整文档计算。
+  窄屏（< 720px）退化为上下堆叠，相同行只渲染一份，纯增 / 纯删行的空侧直接隐藏。
+- Diff 严格只读，没有「接受更改 / 一键恢复」；恢复仍走历史面板原有的「另存为恢复」与
+  「覆盖当前文档」。全部计算都在前端完成，不新增 Rust 命令。
 
 ### 打开文件夹与目录监听
 
@@ -354,6 +429,7 @@ src-tauri/src/
   state.rs        runtime state + watcher runtime + AI request registry
   events.rs       event names + emit helpers
   menu.rs         native menu definition
+  fs_utils.rs     atomic write primitives (temp + sync_all + rename)
   commands/
     document.rs   document commands
     workspace.rs  workspace commands
@@ -361,6 +437,8 @@ src-tauri/src/
     image.rs      remote image fetch
     config.rs     app settings/history (~/.md-writer/) + migration
     session.rs    window sessions (~/.md-writer/sessions/)
+    history.rs    document snapshot history (.md-writer-history/)
+    search.rs     workspace full-text search
     ai.rs         AI commands (chat stream/complete/tools/sessions/usage)
 ```
 
@@ -369,6 +447,8 @@ src-tauri/src/
 - `lib.rs` 不承载业务实现
 - 领域模块优先于“工具模块”
 - DTO 和事件 payload 不散落在命令实现里
+- 所有写盘一律走 `fs_utils::atomic_write` / `atomic_write_text`，禁止在命令里自己拼
+  「写临时文件再 `rename`」或「先 `remove` 再写」——后者在 Windows 上有非原子窗口期
 
 ## 9. 维护约束
 

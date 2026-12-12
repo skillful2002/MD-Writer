@@ -165,22 +165,75 @@ MD Writer 是一款跨平台 Markdown 编辑器，目标是用桌面原生边界
 30 秒内被写盘固化。另外 Windows 分支是 `remove_file` 后再 `rename`，两步之间留有非原子窗口期。
 结论：自动备份与 P9 原「文档历史版本」是同一件事，合并为这一项，优先级提到多标签页之前。
 
-- [ ] S1 保存前快照 + 历史列表 + 另存为（先落地，够用）
-  - 存储：文档同目录 `.md-writer-history/<文件名>.<YYYYMMDD-HHmmss>.md`；隐藏目录，后续可配全局目录
-  - 触发：`save_document` 内、`atomic_write` 之前快照**磁盘上的旧内容**（不是内存新内容）；
-    新旧内容相同则跳过；自动保存按「距上次快照 ≥ 5 分钟」节流，手动保存可强制快照
+- [x] S1 保存前快照 + 历史列表 + 另存为 + 覆盖恢复（2026-12-12 完成：代码与自动化验证通过，三平台手工验收待做）
+  - 存储：文档同目录 `.md-writer-history/<stem>.<YYYYMMDD-HHmmss>[-N].<ext>`，同秒写入自动加 `-1`
+    `-2` 序号；每份快照旁写一个同名 `.sha256`（SHA-256 只用于发现意外损坏与截断，不承诺防篡改）。
+    快照保存磁盘旧文件的**原始字节**，不经过 `String` 转换，GB18030 / BOM 文件恢复后编码不变。
+    隐藏目录按文档前缀分区，`list` / `clear` / `cleanup` / `relocate` 一律按 `stem.ext` 过滤，
+    不会误伤同目录其它文档的历史。
+  - 触发：`save_document` 内、原子写之前快照**磁盘上的旧内容**（不是内存新内容）；
+    新旧内容相同则跳过；自动保存按「距最新快照 ≥ 5 分钟」节流（`AUTO_THROTTLE_SECS = 300`），
+    手动保存不节流。快照失败只回一条 `snapshot_warning`，保存本身照常成功。
   - 命令：`list_document_history` / `read_document_history` / `restore_document_history` /
-    `clear_document_history`；`restore` 默认另存为（`<名>.restored.md`），不直接覆盖当前文档
-  - 前端：菜单「文件 → 历史版本…」+ `src/components/History/HistoryPanel.vue`
-    （列表按时间倒序、只读预览、另存为、单份删除、空态提示）
-  - 设置：`保留历史版本` 开关 + 保留份数（默认 30）+ 保留天数（默认 7）+ 备份位置（同目录 / 全局）
-  - 清理：保存时按份数 / 天数清理旧快照；清理失败只记日志，不阻断保存
-  - 配套必做：`workspace.rs` 的 `list_directory` 过滤以 `.` 开头的隐藏目录（否则 `.md-writer-history`
-    会出现在文件树里）；文件 watcher 忽略该目录，避免快照写入触发树刷新抖动
-- [ ] S2 增强：历史版本 Diff 视图（复用 AI Dock 已有版本对比）、全局备份目录索引、保留策略设置页
-- [ ] 顺手修 Windows `atomic_write` 窗口期：`rename` 失败再 `remove` 重试，或改用 `ReplaceFileW`
-- [ ] 测试：Rust 侧快照生成 / 内容去重 / 节流 / 保留清理（含只读磁盘旧内容的断言）；
-      前端 `HistoryPanel` 渲染、另存为调用、空态
+    `delete_document_history` / `clear_document_history`。列表只返回 `id` / 时间 / 大小 /
+    `sha256`（缺失时置 `digest_missing`），**不读正文、不重算校验**——校验推迟到预览或恢复时。
+    `restore` 支持另存为（`<名>.restored-<时间戳>.<ext>`，重名自动加序号）与覆盖当前文档两种；
+    覆盖需显式 `confirm_overwrite`，且覆盖前再快照一次，避免恢复本身变成新的数据丢失点。
+    另存为 / 覆盖目标必须落在文档所在目录内（`canonicalize` 父目录 + 路径组件比较，防
+    `/a/doc-secret` 这类前缀误放行）。
+  - 前端：菜单「文件 → 历史版本…」（无默认快捷键）+ 命令面板 `file.documentHistory` +
+    `src/components/History/HistoryPanel.vue`：列表按时间倒序、三态校验标记
+    （未校验 / 已校验 / 校验失败）、只读预览、另存为、单份删除、清空、空态提示。
+    覆盖恢复成功后由面板回调 `reloadDocumentIntoTab` 重载内容，并通过
+    `tabsStore.requestHistoryReset` 让编辑器重建 `EditorState` 以清空撤销栈，
+    mtime 与 dirty 一并归零（不重建状态的话，一次 `undo` 就能把刚恢复的内容撤掉）。
+  - 设置：`保留历史版本` 开关 + 保留份数（默认 30，5–100）+ 保留天数（默认 7，1–90），
+    `configVersion` 升到 11 并带迁移默认值；备份位置当前固定同目录，全局目录仍待做。
+  - 清理：保存后按份数 / 天数清理旧快照，只清当前文档前缀；删单份优先走回收站，
+    回收站不可用时退化为直接删除（历史是派生数据，不能因为回收站失败就报错）。
+  - 配套：`list_workspace_entries` 跳过 `.` 开头目录（顺带隐藏 `.images`）；watcher 事件按路径
+    分段判定 `is_history_path` 后丢弃，避免快照写入触发文件树抖动；全文搜索 `WalkBuilder`
+    显式 `.hidden(true)`，历史目录不进搜索结果；改名 / 移动时 `relocate_document_history`
+    搬迁历史目录，删除文件时 `trash_document_history` 一并清掉，失败只回 `history_warning`。
+- [x] S2 历史版本 Diff 视图（2026-12-12 完成：代码与自动化验证通过，三平台手工验收待做）
+  - 依赖：`diff@9`（jsdiff，BSD-3-Clause）。**不装 `@types/diff`**——它从 8.0 起已退化为
+    stub 并标记 deprecated，jsdiff 9 自带类型。计划原写的 `npm i -D @types/diff` 据此作废。
+  - 对比范围只有一种：**历史版本 ↔ 当前编辑内容**。不做两个历史版本互比，也不比磁盘当前文件。
+  - 右栏取 `tabsStore` 里的内存内容（含未保存修改），选中历史版本即快照成字符串并进入对比，
+    对比期间继续编辑不会跳动；重新点「对比」才刷新。
+  - 算法：`src/utils/text-diff.ts` 的 `buildSideBySideDiff` 先按行切分再用 `diffArrays`
+    求最短编辑脚本，然后把「连续删除块 + 紧跟的连续新增块」按序号两两配成 `changed` 行，
+    多出来的一侧留成 `removed` / `added`。插入一行不再导致后续所有行被误标（对比 AI Dock
+    内联旧算法的行为）。
+  - 行尾归一化：CRLF 统一成 LF，末尾换行符不算多出一行（但再多一个换行就是真实空行）。
+    历史快照是磁盘原始字节、当前内容来自编辑器序列化，不做这层归一化会整篇标红。
+  - 视图：`src/components/History/HistoryDiffView.vue`，CSS Grid 同一 row 内左右单元格
+    **高度自动一致**，长行折行也不会错位，因此只需一个滚动容器，不用 JS 同步两侧 scrollTop。
+    行号列固定宽度、新增绿底 `--success-bg` / 删除红底 `--error-bg`、空缺侧淡底。
+    窄屏（< 720px）退化为上下两段：相同行只渲染一份，纯新增 / 纯删除行的空侧直接隐藏。
+  - 显示范围：工具栏提供「仅差异 / 全部内容」档位，仅差异时保留差异行前后各 3 行上下文并
+    提示隐藏行数；初始档位按体积决定（超过 5000 行或 1 MB 默认仅差异）。统计始终按完整文档计算。
+  - 入口：选中历史版本后默认进入对比；历史面板顶部保留「预览 / 对比」分段控件可回退。
+    对比严格只读，不提供「接受更改」，恢复仍走原有的「另存为恢复」「覆盖当前文档」两个按钮。
+    活动标签不存在（文档已关闭）或版本损坏时按钮禁用并提示。
+    左侧列表宽 240px，按钮统一 `white-space: nowrap` + `flex-shrink: 0`，窄面板由元信息截断让位。
+  - 测试：`src/utils/__tests__/text-diff.spec.ts` 17 个用例覆盖纯新增 / 纯删除 / 修改配对 /
+    连续块多余侧 / 空文本 / CRLF 与末尾换行 / 行号连续 / 首个差异下标 / 大文件折叠与展开 /
+    `shouldCollapseBySize` 阈值。布局另用临时 vite 页面 + Chrome headless 截图核对过宽屏、
+    窄屏、窄面板与深色模式。
+- [ ] S2 其余增强：全局备份目录索引、历史版本 Diff 视图的「忽略空白」开关
+- [x] 顺手修 Windows `atomic_write` 窗口期（2026-12-12 完成）：新增 `src-tauri/src/fs_utils.rs`
+      `atomic_write` / `atomic_write_text` 统一实现，写临时文件 + `sync_all` + `rename`，
+      去掉 Windows「先 `remove_file` 再 `rename`」那段非原子窗口；`rename` 失败时清理临时文件
+      并返回带中文提示的 `Io` 错误。`commands/document.rs`、`commands/workspace.rs`、
+      `commands/config.rs` 的写盘全部改走它。
+- [x] 测试（2026-12-12 完成）：Rust 侧新增 34 个单测覆盖快照生成 / 只读磁盘旧内容 / 内容去重 /
+      自动节流与手动不节流 / 同秒序号 / GB18030 字节保真 / 列表只读元信息 / 前缀隔离 /
+      篡改与缺校验拒绝 / 另存为重名与越界 / 覆盖确认 / 删除清空隔离 / 保留清理 / 改名移动迁移 /
+      隐藏目录不进文件树与搜索 / watcher 忽略；前端补 `history.spec.ts`、
+      `replaceDocumentAndResetHistory`、`requestHistoryReset` 与设置迁移断言；
+      S2 另补 `text-diff.spec.ts` 17 个用例与 `shouldCollapseBySize` 阈值断言。
+      最终自动化：`cargo test` 148 passed / 1 ignored，`vitest` 85 文件 / 904 测试通过。
 
 ### P7：文档组织（当前与 Typora 差距最大的一块）✅ 基本完成（剩尾项）
 
