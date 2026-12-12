@@ -1,6 +1,7 @@
 import type { EditorView } from '@tiptap/pm/view';
 
 import { useFileStore } from '../../../stores/file';
+import { relativePathFrom } from '../../../utils/path';
 import { emitImagePasteWarning } from './editor-image-paste';
 
 /** 应用内文件树拖拽图片时使用的自定义 MIME，值为图片文件的绝对路径。 */
@@ -63,29 +64,11 @@ function baseNameNoExt(path: string): string {
   return dot > 0 ? name.slice(0, dot) : name;
 }
 
-/** 计算从 baseDir 到 target 文件的相对路径（跨盘符时退回绝对路径）。 */
-export function relativePathFrom(baseDir: string, target: string): string {
-  const split = (value: string) => value.replace(/\\/g, '/').split('/').filter(Boolean);
-  const base = split(baseDir);
-  const targetParts = split(target);
-
-  if (base[0]?.toLowerCase() !== targetParts[0]?.toLowerCase()) {
-    return target;
-  }
-
-  let shared = 0;
-  while (
-    shared < base.length &&
-    shared < targetParts.length &&
-    base[shared].toLowerCase() === targetParts[shared].toLowerCase()
-  ) {
-    shared += 1;
-  }
-
-  const up = base.length - shared;
-  const relative = [...Array<string>(up).fill('..'), ...targetParts.slice(shared)];
-  return relative.join('/');
-}
+/**
+ * 计算从 baseDir 到 target 文件的相对路径（跨盘符时退回绝对路径）。
+ * 实现下沉到 utils/path（移动后重写引用也要用同一套口径），这里保持原导出名不变。
+ */
+export { relativePathFrom };
 
 /**
  * 计算拖放的插入位置：优先用鼠标放开时的坐标；坐标落在非文本块时退到该块内部位置；

@@ -16,6 +16,12 @@ import {
 import { useTabsStore } from '../stores/tabs';
 import { useFoldedHeadingsStore } from '../stores/foldedHeadings';
 import { wikilinkResolver } from '../services/wikilink-resolver';
+import {
+  reverseMapMovedPath,
+  rewriteRelativeReferences,
+  type MovedPathPair,
+} from '../services/reference-rewriter';
+import { rewriteWorkspaceReferences } from '../services/reference-rewriter-io';
 
 export interface TreeNode {
   name: string;
@@ -236,11 +242,59 @@ export function useWorkspaceSession(options: WorkspaceSessionOptions) {
   }
 
   /**
+   * 移动后重写正文里的相对路径引用。
+   *
+   * 已打开的文档改内存缓冲并标脏（可复核、可撤销，随保存落盘）；
+   * 没打开的 Markdown 只能就地重写，否则会留着一批指向旧路径的死链。
+   */
+  async function rewriteReferencesAfterMove(pairs: MovedPathPair[]) {
+    let tabChanges = 0;
+    let tabCount = 0;
+    const openPaths: string[] = [];
+
+    for (const tab of [...tabsStore.tabs]) {
+      if (!tab.path) continue;
+      openPaths.push(tab.path);
+      // 标签路径此时已迁移到新位置，反推移动前的路径才能算对基准目录
+      const before = reverseMapMovedPath(tab.path, pairs) ?? tab.path;
+      const result = rewriteRelativeReferences(tab.content, {
+        docPathBefore: before,
+        docPathAfter: tab.path,
+        moved: pairs,
+      });
+      if (result.changes === 0) continue;
+      tabChanges += result.changes;
+      tabCount += 1;
+      // 必须先标「用户编辑」再写内容：syncEditorContent 只对脏标签保留原基准，
+      // 顺序反了这次改写会被当成已保存，静默丢失。
+      tabsStore.markUserEdit(tab.id);
+      tabsStore.updateContent(tab.id, result.content);
+    }
+
+    const disk = rootFolder.value
+      ? await rewriteWorkspaceReferences({
+          rootFolder: rootFolder.value,
+          moved: pairs,
+          skipPaths: openPaths,
+        })
+      : { files: 0, changes: 0 };
+
+    if (tabChanges === 0 && disk.changes === 0) return;
+
+    const parts: string[] = [];
+    if (tabChanges > 0) parts.push(`${tabCount} 个已打开文档中的 ${tabChanges} 处`);
+    if (disk.files > 0) parts.push(`${disk.files} 个文件中（已落盘）的 ${disk.changes} 处`);
+    await message(
+      `已自动重写相对路径引用：${parts.join('，')}。打开的文档已标记为未保存，保存后生效。`,
+      { title: '引用已更新', kind: 'info' },
+    );
+  }
+
+  /**
    * 把文件/目录移动到另一个目录（文件树拖动）。
    *
    * 后端判定「目标就是原目录」时会原样返回源路径，此时不做任何刷新与迁移，
-   * 避免空移动触发一次 watcher 往返。移动后正文里的相对路径引用不会自动改写，
-   * 这是当前已知限制。
+   * 避免空移动触发一次 watcher 往返。移动完成后会重写正文里的相对路径引用。
    */
   async function moveEntry(sourcePath: string, targetDir: string) {
     try {
@@ -260,6 +314,12 @@ export function useWorkspaceSession(options: WorkspaceSessionOptions) {
         }
         targetNode.expanded = true;
         rebuildWikilinkIndex(treeNodes.value);
+      }
+      try {
+        await rewriteReferencesAfterMove([{ from: sourcePath, to: moved.path }]);
+      } catch (error) {
+        // 引用重写属于移动的附加动作：失败不该把「移动成功」报成失败
+        console.warn('[workspace] 重写相对引用失败:', error);
       }
     } catch (error) {
       await message(`移动失败: ${String(error)}`, { title: '错误', kind: 'error' });

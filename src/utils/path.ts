@@ -62,3 +62,32 @@ export function resolveFrom(baseDir: string, target: string): string {
   if (drive) return joined ? `${drive}/${joined}` : `${drive}/`;
   return baseDir.trimStart().startsWith('/') ? `/${joined}` : joined;
 }
+
+/**
+ * 计算从 baseDir 到 target 的相对路径（跨盘符 / 跨根时退回 target 绝对路径）。
+ *
+ * 与 `resolveFrom()` 互为逆运算：文档里写相对路径、解析时拼绝对路径、
+ * 搬动文件后重新算相对路径，三条链路共用同一套分隔符口径（统一输出正斜杠）。
+ */
+export function relativePathFrom(baseDir: string, target: string): string {
+  const split = (value: string) => value.replace(/\\/g, '/').split('/').filter(Boolean);
+  const base = split(baseDir);
+  const targetParts = split(target);
+
+  if (base[0]?.toLowerCase() !== targetParts[0]?.toLowerCase()) {
+    return target;
+  }
+
+  let shared = 0;
+  while (
+    shared < base.length &&
+    shared < targetParts.length &&
+    base[shared].toLowerCase() === targetParts[shared].toLowerCase()
+  ) {
+    shared += 1;
+  }
+
+  const up = base.length - shared;
+  const relative = [...Array<string>(up).fill('..'), ...targetParts.slice(shared)];
+  return relative.join('/');
+}
