@@ -1,10 +1,12 @@
 <script setup lang="ts">
+import { ref } from 'vue';
 import type { TreeNode } from '../../composables/useWorkspaceSession';
 import type { RecentFile, RecentFolder } from '../../services/tauri/history-store';
+import { canMoveInto, isTreeEntryDrag, peekTreeEntry, takeTreeEntry } from './tiptap/tree-entry-drag';
 import FileTreePanel from './FileTreePanel.vue';
 import FileTreeSearchResults from './FileTreeSearchResults.vue';
 
-defineProps<{
+const props = defineProps<{
   rootFolder: string | null;
   rootFolderName: string;
   searchQuery: string;
@@ -26,6 +28,48 @@ const emit = defineEmits<{
   (e: 'new-markdown'): void;
   (e: 'folder-menu', event: MouseEvent): void;
 }>();
+
+/** 列表空白区域是否处于可放置状态（高亮用）。 */
+const rootDropActive = ref(false);
+
+/**
+ * 列表空白区域 = 移回工作区根目录。
+ *
+ * 节点行会自己吃掉带节点语义的拖拽事件（含非法落点），所以能冒泡到这里的一定是
+ * 空白处；搜索结果是扁平视图，不参与拖放，避免误把文件搬回根目录。
+ */
+function resolveRootDropTarget(): string | null {
+  if (!props.rootFolder || props.searchQuery) return null;
+  const entry = peekTreeEntry();
+  if (!entry) return null;
+  return canMoveInto(entry, props.rootFolder) ? props.rootFolder : null;
+}
+
+function handleRootDragOver(event: DragEvent) {
+  if (!isTreeEntryDrag(event)) return;
+  event.preventDefault();
+  const target = resolveRootDropTarget();
+  if (event.dataTransfer) event.dataTransfer.dropEffect = target ? 'move' : 'none';
+  rootDropActive.value = !!target;
+}
+
+function handleRootDragLeave(event: DragEvent) {
+  const next = event.relatedTarget as Node | null;
+  if (!next || !(event.currentTarget as HTMLElement | null)?.contains(next)) {
+    rootDropActive.value = false;
+  }
+}
+
+function handleRootDrop(event: DragEvent) {
+  if (!isTreeEntryDrag(event)) return;
+  rootDropActive.value = false;
+  const target = resolveRootDropTarget();
+  if (!target) return;
+  event.preventDefault();
+  const entry = takeTreeEntry();
+  if (!entry) return;
+  emit('move-entry', entry.path, target);
+}
 </script>
 
 <template>
@@ -104,7 +148,13 @@ const emit = defineEmits<{
         </div>
       </div>
 
-      <div class="flex-1 overflow-y-auto py-1">
+      <div
+        class="flex-1 overflow-y-auto py-1"
+        :class="{ 'is-root-drop-target': rootDropActive }"
+        @dragover="handleRootDragOver"
+        @dragleave="handleRootDragLeave"
+        @drop="handleRootDrop"
+      >
         <FileTreeSearchResults
           v-if="searchQuery"
           :nodes="searchResults"
@@ -180,5 +230,12 @@ const emit = defineEmits<{
 
 .sidebar-search-clear:hover {
   color: var(--text-color);
+}
+
+/* 拖到列表空白处：整块描边，提示「松手就移回根目录」 */
+.is-root-drop-target {
+  box-shadow: inset 0 0 0 1px var(--accent-color, #3b82f6);
+  background: var(--active-bg, rgba(59, 130, 246, 0.06));
+  border-radius: 4px;
 }
 </style>

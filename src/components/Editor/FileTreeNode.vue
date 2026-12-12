@@ -91,15 +91,14 @@ function isDropTarget(event: DragEvent): boolean {
 }
 
 function handleDragOver(event: DragEvent) {
-  if (!isDropTarget(event)) {
-    dropActive.value = false;
-    return;
-  }
-  // 必须阻止默认行为，否则浏览器不认这里为合法落点，drop 永远不触发
+  if (!isTreeEntryDrag(event)) return;
+  // 文件树拖拽必须在本行吃完事件：漏给父级会落到「空白区 = 移回根目录」的落点上，
+  // 把「拖到不能放的目录上」误判成「移回根目录」。
   event.preventDefault();
   event.stopPropagation();
-  if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
-  dropActive.value = true;
+  const allowed = isDropTarget(event);
+  if (event.dataTransfer) event.dataTransfer.dropEffect = allowed ? 'move' : 'none';
+  dropActive.value = allowed;
 }
 
 function handleDragLeave(event: DragEvent) {
@@ -111,15 +110,15 @@ function handleDragLeave(event: DragEvent) {
 }
 
 function handleDrop(event: DragEvent) {
-  if (!isDropTarget(event)) {
-    dropActive.value = false;
-    return;
-  }
-  const targetDir = dropTargetDir.value;
-  if (!targetDir) return;
+  if (!isTreeEntryDrag(event)) return;
+  // 同样是「行内优先」：非法落点就地吃掉，不交给根区域
   event.preventDefault();
   event.stopPropagation();
   dropActive.value = false;
+
+  if (!isDropTarget(event)) return;
+  const targetDir = dropTargetDir.value;
+  if (!targetDir) return;
 
   const entry = takeTreeEntry();
   if (!entry) return;

@@ -45,6 +45,18 @@ describe('canMoveInto', () => {
   });
 });
 
+describe('空白区移回根目录', () => {
+  it('子目录里的文件 / 目录可以移回根目录', () => {
+    expect(canMoveInto(entry('/ws/sub/a.md'), '/ws')).toBe(true);
+    expect(canMoveInto(entry('/ws/a/b', 'directory'), '/ws')).toBe(true);
+  });
+
+  it('已经在根目录里的条目不点亮（空移动）', () => {
+    expect(canMoveInto(entry('/ws/a.md'), '/ws')).toBe(false);
+    expect(canMoveInto(entry('/ws/sub', 'directory'), '/ws')).toBe(false);
+  });
+});
+
 describe('resolveDropTargetDir', () => {
   it('目录行落到它自己', () => {
     expect(resolveDropTargetDir({ path: '/ws/test', is_dir: true })).toBe('/ws/test');
