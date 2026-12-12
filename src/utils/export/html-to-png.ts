@@ -7,8 +7,10 @@
  * foreignObject」支持不完整，实测报「长图渲染失败」。
  *
  * 调用方需保证正文里的图片已替换为 data URL（asset:// 会造成 canvas 污染）。
+ *
+ * html2canvas 按需动态加载（体积大且内部含多个动态子模块），避免进入
+ * Vite 调试模式的初始模块图拖慢启动。
  */
-import html2canvas from 'html2canvas';
 
 export interface LongImageOptions {
   /** 正文宽度（CSS px），决定长图排版宽度 */
@@ -279,6 +281,7 @@ export async function renderHtmlToCanvasWithAnchors(
     await waitForContent(content, options.fontWaitMs ?? 120);
     const measured = measureContent(content);
     styleTag.textContent = css + CANVAS_HEADING_STYLES;
+    const { default: html2canvas } = await import('html2canvas');
     const canvas = await html2canvas(content, {
       backgroundColor: '#ffffff',
       scale,
