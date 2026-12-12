@@ -296,9 +296,10 @@ function applyInitialCursor() {
   emitCursor();
 }
 
-// 「跳转到行」（源码模式）：把光标放到目标行首，并让该行落在可视区约 40% 高度处。
+// 「跳转到行」（源码模式）：把光标放到目标行，并让该行落在可视区约 40% 高度处。
+// 传入 column / matchLen 时直接选中命中词（跨文件搜索结果跳转）；不传则落在行首。
 // 行高/内边距从 textarea 计算样式读取，避免与模板里的 1.75rem / 1rem 重复硬编码。
-function gotoLine(line: number) {
+function gotoLine(line: number, column?: number, matchLen?: number) {
   const ta = textareaRef.value;
   if (!ta || !line || line < 1) return;
   // 跳转落点由这里决定（40% 高度），打字机滚动让位
@@ -308,8 +309,19 @@ function gotoLine(line: number) {
   let offset = 0;
   for (let i = 0; i < target; i++) offset += lines[i].length + 1;
 
+  // 列按字符计（与后端口径一致）；用码点数组换算成 code unit 偏移，emoji 不会被切半。
+  const targetLine = lines[target] ?? '';
+  const charStart = Math.max(0, (column ?? 1) - 1);
+  const startPrefix = Array.from(targetLine).slice(0, charStart).join('');
+  const hitText =
+    matchLen && matchLen > 0
+      ? Array.from(targetLine).slice(charStart, charStart + matchLen).join('')
+      : '';
+  const selectionStart = offset + startPrefix.length;
+  const selectionEnd = selectionStart + hitText.length;
+
   ta.focus({ preventScroll: true });
-  ta.setSelectionRange(offset, offset);
+  ta.setSelectionRange(selectionStart, selectionEnd);
   currentLine.value = target + 1;
 
   const targetOffset = ta.clientHeight * 0.4;
@@ -340,7 +352,8 @@ function insertPlainText(text: string) {
 }
 
 defineExpose({
-  gotoLine: (line: number) => gotoLine(line),
+  gotoLine: (line: number, column?: number, matchLen?: number) =>
+    gotoLine(line, column, matchLen),
   insertPlainText: (text: string) => insertPlainText(text),
   getTotalLines: () => Math.max(1, props.content.split('\n').length),
   getCurrentLine: () => currentLine.value,

@@ -681,3 +681,58 @@ export function lineToPmPos(map: SourceMap, targetLine: number): number {
       ? pmPositions[pmPositions.length - 1]
       : 0;
 }
+
+/**
+ * 源码 1-based 行/列 → 源码偏移（UTF-16 code unit，与 markdown 字符串索引一致）。
+ *
+ * 列按「字符」计（中文 1 个字符 = 1 列，与后端返回口径一致）；
+ * 若该行含 emoji 等代理对，用码点数组换算成 code unit 前缀长度，避免切到半个字符。
+ */
+export function lineColumnToSrcOffset(
+  markdown: string,
+  line: number,
+  column: number,
+): number {
+  const lines = markdown.split('\n');
+  const targetLine = Math.min(Math.max(1, line), Math.max(1, lines.length));
+  let offset = 0;
+  for (let i = 0; i < targetLine - 1; i++) {
+    offset += lines[i].length + 1;
+  }
+  const text = lines[targetLine - 1] ?? '';
+  const charIndex = Math.max(0, column - 1);
+  const prefix = Array.from(text).slice(0, charIndex).join('');
+  return offset + prefix.length;
+}
+
+/**
+ * 源码偏移 → PM 文档位置。
+ *
+ * 映射表只记录「纯文本字符」的对应关系，标记符号（`## ` / `- ` / 代码围栏）没有独立条目，
+ * 因此按「不大于目标的最近映射项 + 偏移差」推算。返回 null 表示该偏移在首个映射点之前，
+ * 调用方应回退到行级定位（`lineToPmPos`）。
+ */
+export function srcOffsetToPmPos(map: SourceMap, srcOffset: number): number | null {
+  const { pmPositions, srcOffsets } = map;
+  if (pmPositions.length === 0 || srcOffsets.length === 0) return null;
+
+  let lo = 0;
+  let hi = srcOffsets.length - 1;
+  let ans = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (srcOffsets[mid] <= srcOffset) {
+      ans = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+
+  if (ans < 0) {
+    // 目标落在首个映射字符之前：向前回推，但不超过文档起点
+    const delta = srcOffsets[0] - srcOffset;
+    return Math.max(1, pmPositions[0] - delta);
+  }
+  return pmPositions[ans] + (srcOffset - srcOffsets[ans]);
+}

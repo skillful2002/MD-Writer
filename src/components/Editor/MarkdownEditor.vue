@@ -117,7 +117,13 @@ import {
   getEditorWordCount,
   type EditorOutlineItem,
 } from './tiptap/editor-metadata';
-import { getSourceCursor, serializeWithMap, lineToPmPos } from './tiptap/markdown/serializer';
+import {
+  getSourceCursor,
+  lineColumnToSrcOffset,
+  lineToPmPos,
+  serializeWithMap,
+  srcOffsetToPmPos,
+} from './tiptap/markdown/serializer';
 import { handleEditorImageDrop, isEditorImageDragOver } from './tiptap/editor-image-drop';
 import { handleEditorImagePaste, isPastedImage } from './tiptap/editor-image-paste';
 import { useEditorAppearance } from './tiptap/useEditorAppearance';
@@ -997,6 +1003,53 @@ function gotoLine(line: number) {
   });
 }
 
+// 「搜索结果跳转」：选中命中词本身，并把所在块滚到视口 40% 处。
+// 与 gotoLine 共用滚动落点；映射不到精确位置时退回行级定位。
+function gotoLineColumn(line: number, column: number, matchLen = 0) {
+  if (!editor.value || !line || line < 1) return;
+  typewriter.suppress(320);
+  const map = serializeWithMap(editor.value.state.doc);
+  const charCol = Math.max(1, column);
+  const startOffset = lineColumnToSrcOffset(map.markdown, line, charCol);
+  const endOffset =
+    matchLen > 0
+      ? lineColumnToSrcOffset(map.markdown, line, charCol + matchLen)
+      : startOffset;
+
+  const from = srcOffsetToPmPos(map, startOffset);
+  if (from == null) {
+    // 该行没有逐字符映射（引用块 / 表格 / 公式等），只能落在块起始位置
+    gotoLine(line);
+    return;
+  }
+  const toRaw = matchLen > 0 ? srcOffsetToPmPos(map, endOffset) : null;
+  const to = toRaw != null && toRaw > from ? toRaw : from;
+
+  const view = editor.value.view;
+  const wrap = editorWrapRef.value;
+  if (!wrap) return;
+
+  view.dom.focus({ preventScroll: true });
+  editor.value.commands.setTextSelection({ from, to });
+
+  requestAnimationFrame(() => {
+    const d = view.domAtPos(from);
+    let node: Node | null = d.node;
+    if (!(node instanceof HTMLElement)) node = node.parentElement;
+    while (node && node.parentElement && node.parentElement !== view.dom) {
+      node = node.parentElement;
+    }
+    if (!(node instanceof HTMLElement) || node.parentElement !== view.dom) return;
+
+    const nodeRect = node.getBoundingClientRect();
+    const wrapRect = wrap.getBoundingClientRect();
+    const delta = nodeRect.top - wrapRect.top;
+    const targetOffset = wrap.clientHeight * 0.4;
+    const maxScroll = Math.max(0, wrap.scrollHeight - wrap.clientHeight);
+    wrap.scrollTop = Math.max(0, Math.min(wrap.scrollTop + delta - targetOffset, maxScroll));
+  });
+}
+
 // ── 标题折叠：收起 / 展开全部（模板按钮与外部调用共用）──────────
 
 function collapseAllHeadings() {
@@ -1017,6 +1070,8 @@ defineExpose({
   scrollToPos: (pos: number) => scrollToPosition(pos),
   scrollToLine: (line: number) => scrollToLine(line),
   gotoLine: (line: number) => gotoLine(line),
+  gotoLineColumn: (line: number, column: number, matchLen?: number) =>
+    gotoLineColumn(line, column, matchLen),
   /** 把防抖里待写入的内容立刻落库（保存 / 切标签 / 关闭前调用）。 */
   flushUpdate: () => {
     debouncedUpdate.flush();

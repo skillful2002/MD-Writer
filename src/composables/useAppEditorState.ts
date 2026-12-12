@@ -11,6 +11,8 @@ export type AppEditorExpose = {
   openSearch: (showReplace?: boolean) => void;
   /** 按源码行号定位光标，并把该行滚动到视口约 40% 高度处。 */
   gotoLine?: (line: number) => void;
+  /** 按源码行列定位并选中命中词（跨文件搜索结果跳转用）。 */
+  gotoLineColumn?: (line: number, column: number, matchLen?: number) => void;
   /** 把 300ms 防抖里待写入的内容立刻落库（保存 / 切标签 / 关闭前调用）。 */
   flushUpdate?: () => void;
   getScrollTop?: () => number;

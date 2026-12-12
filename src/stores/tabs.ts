@@ -438,6 +438,11 @@ export const useTabsStore = defineStore('tabs', {
       this.resolveTab(id).cursor = { ...cursor };
     },
 
+    /** 首次挂载时光标落到指定行（搜索结果跳转用；已挂载的标签直接走编辑器 gotoLine）。 */
+    setInitialLine(id: string | undefined, line: number): void {
+      this.resolveTab(id).initialLine = line;
+    },
+
     updateScroll(id: string | undefined, scrollTop: number): void {
       this.resolveTab(id).scrollTop = Math.max(0, scrollTop);
     },
