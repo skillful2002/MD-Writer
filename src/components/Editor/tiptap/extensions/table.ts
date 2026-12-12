@@ -25,7 +25,11 @@ const cellAlignAttribute = {
 };
 
 export const CustomTable = Table.configure({
-  resizable: false,
+  // 列宽拖拽：Tiptap 将每列宽度写入单元格 colwidth 属性；
+  // markdown 无列宽语法，宽度由 markdown 插件序列化成占位注释，保证往返保真。
+  resizable: true,
+  handleWidth: 5,
+  cellMinWidth: 50,
   renderWrapper: true,
   HTMLAttributes: {
     class: 'mk-table',

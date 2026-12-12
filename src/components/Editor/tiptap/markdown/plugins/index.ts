@@ -10,6 +10,9 @@ import { mathMarkdownPlugin } from './math';
 import { mermaidMarkdownPlugin } from './mermaid';
 import { wikilinkMarkdownPlugin } from './wikilink';
 import { abbreviationMarkdownPlugin } from './abbr';
+import { tocMarkdownPlugin } from './toc';
+import { tableWidthMarkdownPlugin } from './table-width';
+import { emojiMarkdownPlugin } from './emoji';
 
 export interface PreprocessContext {
   content: string;
@@ -63,6 +66,9 @@ export const markdownSyntaxPlugins = [
   deflistMarkdownPlugin,
   footnoteMarkdownPlugin,
   abbreviationMarkdownPlugin,
+  tocMarkdownPlugin,
+  tableWidthMarkdownPlugin,
+  emojiMarkdownPlugin,
 ] satisfies MarkdownSyntaxPlugin[];
 
 export function getPluginTokenHandlers(schema: Schema): Record<string, TokenHandler> {

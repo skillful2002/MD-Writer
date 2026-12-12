@@ -28,6 +28,8 @@ import { MermaidBlock } from './extensions/mermaid-block';
 import { createAiGhostTextExtension } from './extensions/ai-ghost-text';
 import { Callout } from './extensions/callout';
 import { Frontmatter } from './extensions/frontmatter';
+import { TableOfContents } from './extensions/toc';
+import { Emoji } from './extensions/emoji';
 import { MarkdownInput } from './extensions/markdown-input';
 import { MarkdownPaste } from './extensions/markdown-paste';
 import { Superscript, Subscript } from './extensions/sub-sup';
@@ -137,6 +139,8 @@ export function createEditorExtensions(options: EditorExtensionOptions) {
     MermaidBlock,
     Callout,
     Frontmatter,
+    TableOfContents,
+    Emoji,
     MarkdownInput,
     MarkdownPaste,
     Superscript,

@@ -140,6 +140,13 @@ export function createMarkdownCompatSchema(): Schema {
         parseDOM: [{ tag: 'div[data-type="callout"]' }],
         toDOM: () => ['div', { 'data-type': 'callout' }, 0],
       },
+      tocBlock: {
+        group: 'block',
+        atom: true,
+        selectable: true,
+        parseDOM: [{ tag: 'div[data-type="toc"]' }],
+        toDOM: () => ['div', { 'data-type': 'toc' }],
+      },
       frontmatter: {
         group: 'block',
         content: 'text*',
@@ -165,7 +172,7 @@ export function createMarkdownCompatSchema(): Schema {
         content: 'block+',
         tableRole: 'header_cell',
         isolating: true,
-        attrs: { align: { default: null } },
+        attrs: { align: { default: null }, colwidth: { default: null } },
         parseDOM: [{ tag: 'th' }],
         toDOM: (node: PMNode) => [
           'th',
@@ -177,7 +184,7 @@ export function createMarkdownCompatSchema(): Schema {
         content: 'block+',
         tableRole: 'cell',
         isolating: true,
-        attrs: { align: { default: null } },
+        attrs: { align: { default: null }, colwidth: { default: null } },
         parseDOM: [{ tag: 'td' }],
         toDOM: (node: PMNode) => [
           'td',
@@ -195,6 +202,14 @@ export function createMarkdownCompatSchema(): Schema {
         },
         parseDOM: [{ tag: 'span[data-wikilink]' }],
         toDOM: () => ['span', { 'data-wikilink': '' }, 0],
+      },
+      emoji: {
+        inline: true,
+        group: 'inline',
+        atom: true,
+        attrs: { shortcode: { default: '' } },
+        parseDOM: [{ tag: 'span[data-emoji]' }],
+        toDOM: (node: PMNode) => ['span', { 'data-emoji': String(node.attrs.shortcode) }],
       },
       footnoteRef: {
         inline: true,

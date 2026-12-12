@@ -127,6 +127,14 @@ function createTestSchema(): Schema {
         parseDOM: [{ tag: 'span[data-wikilink]' }],
         toDOM: () => ['span', { 'data-wikilink': '' }, 0],
       },
+      emoji: {
+        inline: true,
+        group: 'inline',
+        atom: true,
+        attrs: { shortcode: { default: '' } },
+        parseDOM: [{ tag: 'span[data-emoji]' }],
+        toDOM: () => ['span', { 'data-emoji': '' }],
+      },
       text: { group: 'inline' },
     },
     marks: {

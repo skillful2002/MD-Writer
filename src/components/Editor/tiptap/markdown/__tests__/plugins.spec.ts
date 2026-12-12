@@ -24,6 +24,9 @@ describe('markdown syntax plugin registry', () => {
       'deflist',
       'footnote',
       'abbreviation',
+      'toc',
+      'tableWidth',
+      'emoji',
     ]);
   });
 
@@ -33,9 +36,11 @@ describe('markdown syntax plugin registry', () => {
       'callout',
       'footnote',
       'abbreviation',
+      'toc',
+      'tableWidth',
     ]);
     expect(getPluginFenceHandlers(schema)).toHaveLength(1);
-    expect(getPluginTokenInterceptors(schema)).toHaveLength(3);
+    expect(getPluginTokenInterceptors(schema)).toHaveLength(4);
     expect(Object.keys(getPluginTokenHandlers(schema)).sort()).toEqual([
       'dd_close',
       'dd_open',
@@ -53,12 +58,14 @@ describe('markdown syntax plugin registry', () => {
       'definitionDescription',
       'definitionList',
       'definitionTerm',
+      'emoji',
       'footnoteBlock',
       'footnoteRef',
       'frontmatter',
       'mathBlock',
       'mathInline',
       'mermaidBlock',
+      'tocBlock',
       'wikilink',
     ]);
   });
@@ -113,12 +120,16 @@ describe('markdown syntax plugin registry', () => {
     const footnoteRefNode = minimalSchema.nodes.footnoteRef;
     const footnoteBlockNode = minimalSchema.nodes.footnoteBlock;
     const abbreviationBlockNode = minimalSchema.nodes.abbreviationBlock;
+    const tocBlockNode = minimalSchema.nodes.tocBlock;
+    const tableCellNode = minimalSchema.nodes.tableCell;
     const abbrMark = minimalSchema.marks.abbr;
 
     delete (minimalSchema.nodes as Record<string, unknown>).callout;
     delete (minimalSchema.nodes as Record<string, unknown>).footnoteRef;
     delete (minimalSchema.nodes as Record<string, unknown>).footnoteBlock;
     delete (minimalSchema.nodes as Record<string, unknown>).abbreviationBlock;
+    delete (minimalSchema.nodes as Record<string, unknown>).tocBlock;
+    delete (minimalSchema.nodes as Record<string, unknown>).tableCell;
     delete (minimalSchema.marks as Record<string, unknown>).abbr;
 
     expect(getPluginPreprocessors(minimalSchema).map((item) => item.name)).toEqual([
@@ -130,6 +141,8 @@ describe('markdown syntax plugin registry', () => {
     (minimalSchema.nodes as Record<string, unknown>).footnoteRef = footnoteRefNode;
     (minimalSchema.nodes as Record<string, unknown>).footnoteBlock = footnoteBlockNode;
     (minimalSchema.nodes as Record<string, unknown>).abbreviationBlock = abbreviationBlockNode;
+    (minimalSchema.nodes as Record<string, unknown>).tocBlock = tocBlockNode;
+    (minimalSchema.nodes as Record<string, unknown>).tableCell = tableCellNode;
     (minimalSchema.marks as Record<string, unknown>).abbr = abbrMark;
   });
 });

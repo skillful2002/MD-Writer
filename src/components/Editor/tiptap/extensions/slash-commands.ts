@@ -185,6 +185,20 @@ export const slashCommandItems: SlashCommandItem[] = [
     },
   },
   {
+    title: 'Emoji',
+    description: '插入 Emoji 短码占位，例如 :smile:，输入后即时渲染',
+    icon: 'Smile',
+    category: '高级',
+    command: ({ editor, range }) => {
+      editor
+        .chain()
+        .focus()
+        .deleteRange(range)
+        .insertContent({ type: 'emoji', attrs: { shortcode: 'smile' } })
+        .run();
+    },
+  },
+  {
     title: '缩写',
     description: '插入 *[标签]: 全称 定义行，敲入全称后转为缩写定义块',
     icon: 'Abbr',

@@ -6,6 +6,7 @@
  */
 import type { Node as PMNode, Mark, Fragment as PMFragment } from '@tiptap/pm/model';
 import { getPluginNodeSerializers } from './plugins';
+import { tableWidthComment } from './plugins/table-width';
 
 // ── 序列化状态 ────────────────────────────────────���─────────────
 
@@ -348,6 +349,12 @@ const nodeSerializers: Record<string, NodeSerializer> = {
     const rows: PMNode[] = [];
     node.forEach((row) => rows.push(row));
     if (rows.length === 0) return;
+
+    // 列宽占位注释：只在存在 colwidth 时写出，保证往返保真
+    const firstRowCells: Array<{ colwidth?: unknown }> = [];
+    rows[0].forEach((cell) => firstRowCells.push({ colwidth: cell.attrs.colwidth }));
+    const widthComment = tableWidthComment([firstRowCells]);
+    if (widthComment) state.writeLine(widthComment.trimEnd());
 
     // 收集列数
     const colCount = rows[0].childCount;

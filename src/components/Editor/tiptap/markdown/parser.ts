@@ -24,6 +24,11 @@ import {
   getPluginTokenHandlers,
   getPluginTokenInterceptors,
 } from './plugins';
+import {
+  beginTableWidths,
+  clearTableWidths,
+  nextCellWidth,
+} from './plugins/table-width';
 
 // ── markdown-it 实例 ───────────────────────────────────────────
 
@@ -224,9 +229,11 @@ function getTokenHandlers(schema: Schema): Record<string, TokenHandler> {
   };
 
   handlers.table_open = (state) => {
+    beginTableWidths(state);
     state.openNode(schema.nodes.table);
   };
   handlers.table_close = (state) => {
+    clearTableWidths(state);
     state.closeNode();
   };
 
@@ -242,8 +249,13 @@ function getTokenHandlers(schema: Schema): Record<string, TokenHandler> {
     state.closeNode();
   };
 
+  const cellWidthAttrs = (state: MarkdownParseState, token: Token): Record<string, unknown> => {
+    const width = nextCellWidth(state);
+    return width ? { ...cellAlignAttrs(token), colwidth: width } : cellAlignAttrs(token);
+  };
+
   handlers.th_open = (state, token) => {
-    state.openNode(schema.nodes.tableHeader, cellAlignAttrs(token));
+    state.openNode(schema.nodes.tableHeader, cellWidthAttrs(state, token));
     state.openNode(schema.nodes.paragraph);
   };
   handlers.th_close = (state) => {
@@ -252,7 +264,7 @@ function getTokenHandlers(schema: Schema): Record<string, TokenHandler> {
   };
 
   handlers.td_open = (state, token) => {
-    state.openNode(schema.nodes.tableCell, cellAlignAttrs(token));
+    state.openNode(schema.nodes.tableCell, cellWidthAttrs(state, token));
     state.openNode(schema.nodes.paragraph);
   };
   handlers.td_close = (state) => {
