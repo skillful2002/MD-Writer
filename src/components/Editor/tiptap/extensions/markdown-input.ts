@@ -293,7 +293,7 @@ function markdownInputPlugin(): Plugin<MarkdownInputState> {
       // 1.5 pending code fence → codeBlock：``` / ~~~ + 空格/回车后立即转换；
       //     IME 期间被 composing / suppressUntil 挡住，由 compositionend 的
       //     forceCheck 兜底，保证上屏的围栏整段落在代码块外。
-      const codeFence = convertPendingCodeFence(newState.tr, newState.doc);
+      const codeFence = convertPendingCodeFence(newState.tr, newState);
       if (codeFence) return codeFence;
 
       // 1.6 pending list → 真列表：`1. ` / `- ` 前缀后已有内容且输入稳定时转换。
@@ -522,30 +522,35 @@ function matchCodeFence(text: string, bare: boolean) {
   return match;
 }
 
-function findPendingCodeFence(doc: PMNode): PendingCodeFence | null {
-  if (!doc.type.schema.nodes.codeBlock) return null;
+/**
+ * 只检查光标所在段落是否是刚输入的围栏。
+ *
+ * 早期实现扫描整篇文档并转换第一个匹配段落：当文档前面存在未转换的字面
+ * ` ``` ` 段落时，新输入的围栏会被旧段落"抢走"转换，看起来就是"输入了
+ * 但没反应"。改为以 selection 为准，只认光标所在 paragraph。
+ */
+function findPendingCodeFence(state: EditorState): PendingCodeFence | null {
+  if (!state.schema.nodes.codeBlock) return null;
 
-  let pending: PendingCodeFence | null = null;
-  doc.descendants((node, pos) => {
-    if (pending || node.type.name !== 'paragraph') return true;
-    const match = matchCodeFence(node.textContent, false);
-    if (!match) return false;
+  const { $cursor } = state.selection as TextSelection;
+  if (!$cursor || $cursor.parent.type.name !== 'paragraph') return null;
 
-    // 围栏与语言必须是刚输入的纯文本，不能带 mark（避免误伤行内代码等）。
-    if (node.childCount !== 1 || !node.firstChild?.isText) return false;
+  const para = $cursor.parent;
+  const match = matchCodeFence(para.textContent, false);
+  if (!match) return null;
 
-    // ```mermaid 由专门的 input rule 处理。
-    if (match[3]?.toLowerCase() === 'mermaid') return false;
+  // 围栏与语言必须是刚输入的纯文本，不能带 mark（避免误伤行内代码等）。
+  if (para.childCount !== 1 || !para.firstChild?.isText) return null;
 
-    pending = {
-      paragraphPos: pos,
-      prefixLength: match[0].length,
-      language: match[3] || null,
-      deletePrefix: true,
-    };
-    return false;
-  });
-  return pending;
+  // ```mermaid 由专门的 input rule 处理。
+  if (match[3]?.toLowerCase() === 'mermaid') return null;
+
+  return {
+    paragraphPos: $cursor.before(),
+    prefixLength: match[0].length,
+    language: match[3] || null,
+    deletePrefix: true,
+  };
 }
 
 /** 删除残留的围栏文本（如有），再把该段落切成 codeBlock。 */
@@ -564,10 +569,10 @@ function applyCodeFence(tr: Transaction, doc: PMNode, pos: number, pending: Pend
  * 导出供单测直接驱动；运行时只经 appendTransaction 调用（外层已有 composing /
  * suppressUntil 闸门与 compositionend 的 forceCheck 兜底）。
  */
-export function convertPendingCodeFence(tr: Transaction, doc: PMNode): Transaction | null {
-  const pending = findPendingCodeFence(doc);
+export function convertPendingCodeFence(tr: Transaction, state: EditorState): Transaction | null {
+  const pending = findPendingCodeFence(state);
   if (!pending) return null;
-  applyCodeFence(tr, doc, pending.paragraphPos, pending);
+  applyCodeFence(tr, state.doc, pending.paragraphPos, pending);
   return tr.docChanged ? tr : null;
 }
 

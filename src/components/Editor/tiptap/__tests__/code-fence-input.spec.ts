@@ -19,7 +19,7 @@ import type { SlashCommandItem } from '../extensions/slash-commands';
 let editor: Editor | null = null;
 let mount: HTMLElement | null = null;
 
-function mountEditor(content = '<p></p>') {
+function mountEditor(content: string | Record<string, unknown> = '<p></p>') {
   mount = document.createElement('div');
   document.body.appendChild(mount);
   editor = new Editor({
@@ -111,6 +111,70 @@ describe('代码块围栏输入链路', () => {
     typeText(ed, '``` ');
     expect(contentBlocks(ed)).toEqual([
       { type: 'heading', text: 'Title', language: null },
+      { type: 'codeBlock', text: '', language: null },
+    ]);
+  });
+
+  it('紧邻上一个代码块的下一段输入围栏，空格路径仍转换', () => {
+    const ed = mountEditor({
+      type: 'doc',
+      content: [
+        {
+          type: 'codeBlock',
+          attrs: { language: 'js' },
+          content: [{ type: 'text', text: 'abc' }],
+        },
+        { type: 'paragraph' },
+      ],
+    });
+    ed.commands.setTextSelection(ed.state.doc.firstChild!.nodeSize + 1);
+    typeText(ed, '``` ');
+    expect(contentBlocks(ed)).toEqual([
+      { type: 'codeBlock', text: 'abc', language: 'js' },
+      { type: 'codeBlock', text: '', language: null },
+    ]);
+  });
+
+  it('紧邻上一个代码块的下一段输入围栏，回车路径仍转换', () => {
+    const ed = mountEditor({
+      type: 'doc',
+      content: [
+        {
+          type: 'codeBlock',
+          attrs: { language: 'js' },
+          content: [{ type: 'text', text: 'abc' }],
+        },
+        { type: 'paragraph' },
+      ],
+    });
+    ed.commands.setTextSelection(ed.state.doc.firstChild!.nodeSize + 1);
+    typeText(ed, '```');
+    expect(pressEnter(ed)).toBe(true);
+    expect(contentBlocks(ed)).toEqual([
+      { type: 'codeBlock', text: 'abc', language: 'js' },
+      { type: 'codeBlock', text: '', language: null },
+    ]);
+  });
+
+  it('前文存在未转换的字面围栏时，只转换光标所在段落', () => {
+    const ed = mountEditor({
+      type: 'doc',
+      content: [
+        { type: 'paragraph', content: [{ type: 'text', text: '``` ' }] },
+        {
+          type: 'codeBlock',
+          attrs: { language: 'js' },
+          content: [{ type: 'text', text: 'abc' }],
+        },
+        { type: 'paragraph' },
+      ],
+    });
+    const start = ed.state.doc.child(0).nodeSize + ed.state.doc.child(1).nodeSize + 1;
+    ed.commands.setTextSelection(start);
+    typeText(ed, '``` ');
+    expect(contentBlocks(ed)).toEqual([
+      { type: 'paragraph', text: '``` ', language: null },
+      { type: 'codeBlock', text: 'abc', language: 'js' },
       { type: 'codeBlock', text: '', language: null },
     ]);
   });
