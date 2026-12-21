@@ -7,7 +7,7 @@
 
 use crate::commands::document::decode_bytes;
 use crate::error::AppError;
-use crate::models::{LinkOccurrence, LinkScanOptions, LinkScanResponse, SearchBufferOverride};
+use crate::models::{LinkOccurrence, LinkScanOptions, LinkScanResponse};
 use ignore::WalkBuilder;
 use std::collections::HashMap;
 use std::fs;
@@ -23,7 +23,6 @@ const MAX_LINE_CHARS: usize = 512;
 pub async fn scan_workspace_links(
     options: LinkScanOptions,
 ) -> Result<LinkScanResponse, AppError> {
-    let request_id = options.request_id.clone();
     tauri::async_runtime::spawn_blocking(move || run_scan(&options))
         .await
         .map_err(|error| AppError::Native(format!("链接扫描任务执行失败: {error}")))?
