@@ -88,11 +88,31 @@ function buildDecorations(
  * - 不能挂滚动容器用 absolute：容器是 position: static，overlay 会相对
  *   更外层祖先定位，位置整体偏移且滚动时不跟内容走。
  * fixed 方案下滚动与尺寸变化由 scroll / resize 监听驱动重算。
+ *
+ * 代码行可能因过长而软换行，此时一个逻辑行占多个视觉行。高亮必须覆盖
+ * 整行的所有视觉行（不只是光标所在的那一行），位置由逻辑行首尾的
+ * 真实坐标（coordsAtPos）决定，不能用 lineIndex * lineHeight 推算。
  */
 const codeLineOverlay: {
   el: HTMLElement | null;
   targetPos: number | null;
 } = { el: null, targetPos: null };
+
+/** 光标所在逻辑行的起止文档位置（起止包含换行前的全部内容）。 */
+function resolveCodeLineRange(
+  doc: import('@tiptap/pm/model').Node,
+  blockPos: number,
+  cursorPos: number,
+): { from: number; to: number } {
+  const contentStart = blockPos + 1;
+  const contentEnd = blockPos + doc.nodeAt(blockPos)!.nodeSize - 1;
+  const offset = Math.max(0, Math.min(cursorPos - contentStart, contentEnd - contentStart));
+  const text = doc.nodeAt(blockPos)!.textContent;
+  const lineStart = text.lastIndexOf('\n', offset - 1) + 1;
+  const nextBreak = text.indexOf('\n', offset);
+  const lineEnd = nextBreak === -1 ? text.length : nextBreak;
+  return { from: contentStart + lineStart, to: contentStart + lineEnd };
+}
 let currentView: EditorView | null = null;
 let lastCursorPos = -1;
 let listening = false;
@@ -153,6 +173,55 @@ function ensureListeners(pre: HTMLElement) {
   }
 }
 
+/**
+ * 用 DOM Range 量出光标所在逻辑行覆盖的所有视觉行矩形。
+ *
+ * `coordsAtPos(lineEnd)` 在行尾会落到下一个字符（下一个视觉行的开头），
+ * 用它算行底会凭空多出一行。这里对行内的 DOM 文本节点建 Range，
+ * `getClientRects()` 会精确返回这一行软换行后的每个视觉行盒。
+ * 取不到矩形时（编辑器尚未布局、无头环境）退回按逻辑行号估算。
+ */
+export function measureCaretRow(
+  view: EditorView,
+  cursorPos: number,
+  blockPos: number,
+  node: import('@tiptap/pm/model').Node,
+  pre: HTMLElement,
+  preRect: DOMRect,
+  lineRange?: { from: number; to: number },
+): { lineTop: number; lineBottom: number } {
+  const style = getComputedStyle(pre);
+  const lineHeight = parseFloat(style.lineHeight) || 20;
+  const paddingTop = parseFloat(style.paddingTop) || 0;
+
+  const offset = Math.max(0, cursorPos - blockPos - 1);
+  const lineIndex = node.textContent.slice(0, offset).split('\n').length - 1;
+  const fallbackTop = preRect.top + paddingTop + lineIndex * lineHeight;
+
+  const rects: DOMRect[] = [];
+  if (lineRange && lineRange.to > lineRange.from) {
+    try {
+      const start = view.domAtPos(lineRange.from, -1);
+      const end = view.domAtPos(lineRange.to, -1);
+      const range = document.createRange();
+      range.setStart(start.node, start.offset);
+      range.setEnd(end.node, end.offset);
+      rects.push(...Array.from(range.getClientRects()));
+    } catch {
+      // 位置暂时无效（文档重排中）时退回估算，下一帧会重新测量。
+    }
+  }
+
+  const visibleRects = rects.filter((r) => r.height > 0 && r.bottom > r.top);
+  if (!visibleRects.length) {
+    return { lineTop: fallbackTop, lineBottom: fallbackTop + lineHeight };
+  }
+
+  const lineTop = Math.min(...visibleRects.map((r) => r.top));
+  const lineBottom = Math.max(...visibleRects.map((r) => r.bottom));
+  return { lineTop, lineBottom };
+}
+
 function updateCodeLineOverlay(view: EditorView | null, state: EditorState, force = false) {
   const cursorPos = state.selection.from;
   if (!force && cursorPos === lastCursorPos && codeLineOverlay.el?.isConnected) {
@@ -192,17 +261,17 @@ function updateCodeLineOverlay(view: EditorView | null, state: EditorState, forc
   }
   ensureListeners(pre);
 
-  // 光标在 code_block 内容中的偏移 → 行号（内容从 blockPos + 1 开始）。
-  const offset = Math.max(0, cursorPos - targetPos! - 1);
-  const lineIndex = node.textContent.slice(0, offset).split('\n').length - 1;
-
-  const style = getComputedStyle(pre);
-  const lineHeight = parseFloat(style.lineHeight) || 20;
-  const paddingTop = parseFloat(style.paddingTop) || 0;
-
+  const lineRange = resolveCodeLineRange(state.doc, targetPos!, cursorPos);
   const preRect = pre.getBoundingClientRect();
-  const lineTop = preRect.top + paddingTop + lineIndex * lineHeight;
-  const lineBottom = lineTop + lineHeight;
+  const { lineTop, lineBottom } = measureCaretRow(
+    view!,
+    cursorPos,
+    targetPos!,
+    node,
+    pre,
+    preRect,
+    lineRange,
+  );
   const overlay = codeLineOverlay.el!;
   overlay.style.position = 'fixed';
   // 只用 pre 的可见区域做基准：pre 内部横向滚动时高亮条不应跟着移动。

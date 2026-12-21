@@ -559,7 +559,6 @@ html.dark .tiptap-editor mark {
   user-select: none;
 }
 
-/* 代码块内当前行高亮条（绝对定位，随光标行移动） */
 /* 代码块内当前行高亮条：fixed 定位挂在 body 上，坐标由 line-focus.ts 计算。
    放在 body 而非 pre 里，是为了避开 ProseMirror 对 pre 子节点的同步清理；
    不用 absolute 是因为滚动容器 position: static，会导致定位基准错乱。 */
