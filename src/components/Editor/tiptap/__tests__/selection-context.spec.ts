@@ -12,7 +12,7 @@ import { describe, it, expect } from 'vitest';
 import { getSchema } from '@tiptap/core';
 import { ref } from 'vue';
 import { parseMarkdown } from '../markdown/parser';
-import { serializeSelection } from '../selection-context';
+import { getSelectionPlainText, serializeSelection } from '../selection-context';
 import { createEditorExtensions } from '../editor-extensions';
 
 function createRealSchema() {
@@ -91,6 +91,25 @@ describe('serializeSelection', () => {
 
     expect(out).toContain('SELECT * FROM t WHERE a = 1');
     expect(out).not.toContain('\\=');
+  });
+
+  it('keeps markdown syntax but drops backslash escapes for copy', () => {
+    const schema = createRealSchema();
+    const doc = parseMarkdown(
+      schema,
+      '# 标题\n\n普通 **加粗** 文本 a = 1 与 \\[x\\]、反斜杠 \\ 结尾\n',
+    );
+
+    const out = getSelectionPlainText(doc, 1, doc.content.size);
+
+    expect(out).toContain('# 标题');
+    expect(out).toContain('**加粗**');
+    expect(out).toContain('a = 1');
+    expect(out).toContain('[x]');
+    expect(out).toContain('反斜杠 \\ 结尾');
+    expect(out).not.toContain('\\=');
+    expect(out).not.toContain('\\\\[');
+    expect(out).not.toContain('\\\\');
   });
 
   it('still serializes non-code selections to markdown', () => {

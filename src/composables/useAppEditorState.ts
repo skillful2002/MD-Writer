@@ -22,6 +22,8 @@ export type AppEditorExpose = {
   getContent?: () => string;
   getDoc?: () => PMNode | null;
   getSelectionMarkdown?: () => string;
+  /** 取选区 Markdown 用于复制（保留语法标记、去掉转义符）。 */
+  getSelectionText?: () => string;
   /** 插入 Markdown 文本：有选区则替换，无选区则插入到光标处。 */
   insertMarkdown?: (markdown: string) => Promise<boolean>;
   /** 删除当前选区（含失焦后记忆的选区）；工具栏「剪切」使用。 */

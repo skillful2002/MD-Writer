@@ -22,7 +22,18 @@ export function isRangeInCodeBlock(doc: ResolvableDoc, from: number, to: number)
   }
 }
 
-/** 取选区的 AI 解析 / @ 引用 / 复制用文本：
+/** 取选区的 Markdown 文本用于复制：保留 **、# 等正常 Markdown 标记，
+ *  但去掉序列化器为了「原样表示字符」而加的反斜杠转义符。
+ *  例如 `a \= 1` → `a = 1`、`\[x\]` → `[x]`、`\\` → `\`。
+ *  注意：代码块选区仍取原始代码，不能做反转义（否则代码里的 `\n` 会被破坏）。 */
+export function getSelectionPlainText(doc: PMNode, from: number, to: number): string {
+  if (isRangeInCodeBlock(doc, from, to)) {
+    return doc.textBetween(from, to, '\n');
+  }
+  return serializeFragment(doc.slice(from, to).content).replace(/\\([\\`[\]()*~^=!?|])/g, '$1');
+}
+
+/** 取选区的 AI 解析 / @ 引用用文本：
  *  - 代码块内选区 → 原始代码文本（不套 ``` 围栏、不转义反斜杠/引号等字符），
  *    与复制的「原生取节点文本」同口径；
  *  - 其余选区 → 片段级 Markdown 序列化（保留表格/列表等块级语法）。

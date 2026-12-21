@@ -105,7 +105,7 @@ import { useTabsStore } from '../../stores/tabs';
 import { useFoldedHeadingsStore } from '../../stores/foldedHeadings';
 import { parseMarkdown } from './tiptap/markdown/parser';
 import { serializeMarkdown } from './tiptap/markdown/serializer';
-import { serializeSelection } from './tiptap/selection-context';
+import { getSelectionPlainText, serializeSelection } from './tiptap/selection-context';
 import type { SlashCommandItem } from './tiptap/extensions/slash-commands';
 import {
   executeEditorCommand,
@@ -806,7 +806,7 @@ function onBubbleMenuAction(type: string, data?: BubbleMenuActionData) {
   runBubbleMenuAction(editor.value, type, data);
 }
 
-/** 悬浮菜单剪切/复制：与原生 Ctrl+C 复制同口径（选区序列化为 Markdown）。
+/** 悬浮菜单剪切/复制：取选区 Markdown（保留 **、# 等语法标记，但不带反斜杠转义符）。
  *  剪切额外删除选区；执行后清空记忆选区，避免后续误引用。 */
 async function handleClipboardAction(type: 'copy' | 'cut') {
   const ed = editor.value;
@@ -814,11 +814,11 @@ async function handleClipboardAction(type: 'copy' | 'cut') {
   const range = resolveSelectionRange(ed);
   if (!range || range.from === range.to) return;
 
-  const markdown = serializeSelection(ed.state.doc, range.from, range.to);
-  if (!markdown) return;
+  const text = getSelectionPlainText(ed.state.doc, range.from, range.to);
+  if (!text) return;
 
   try {
-    await writeText(markdown);
+    await writeText(text);
   } catch {
     return;
   }
@@ -1255,6 +1255,13 @@ defineExpose({
     return serializeMarkdown(editor.value.state.doc);
   },
   getDoc: () => editor.value?.state.doc ?? null,
+  /** 取选区 Markdown 用于复制：保留语法标记、去掉反斜杠转义符。 */
+  getSelectionText: () => {
+    if (!editor.value) return '';
+    const range = resolveSelectionRange(editor.value);
+    if (!range) return '';
+    return getSelectionPlainText(editor.value.state.doc, range.from, range.to);
+  },
   getSelectionMarkdown: () => {
     if (!editor.value) return '';
     // 失焦后选区可能被折叠：回退到最近一次非空选区，避免 AI Dock 里 @ 引用取不到内容。

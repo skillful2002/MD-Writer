@@ -7,9 +7,8 @@ import { createEditorExtensions } from '../../components/Editor/tiptap/editor-ex
 import { parseMarkdown } from '../../components/Editor/tiptap/markdown/parser';
 
 /**
- * onCopy 回归：编辑器选区复制默认走 Markdown 序列化（保留标题/列表等语法）。
- * 但代码块内复制必须是「原始代码」——不套 ``` 围栏、不转义引号/反斜杠，
- * 交由 ProseMirror 默认复制处理（其取节点文本，天然无转义）。
+ * onCopy 回归：编辑器选区复制保留 Markdown 标记（**、# 等），但不带反斜杠转义符。
+ * 代码块内复制同样交给 ProseMirror 默认处理（其取节点文本，天然无转义）。
  */
 describe('useAppDomEvents.onCopy', () => {
   it('lets native copy handle selections inside a code block (no fence, no escaping)', () => {
@@ -75,6 +74,64 @@ describe('useAppDomEvents.onCopy', () => {
     editor.destroy();
   });
 
+  it('copies markdown syntax without backslash escapes', () => {
+    const extensions = createEditorExtensions({
+      slashMenuRef: ref(null),
+      slashMenuItems: ref([]),
+      slashMenuCommand: ref(() => {}),
+    });
+    const doc = parseMarkdown(
+      getSchema(extensions),
+      '# 标题\n\n普通 **加粗** 文本 a = 1 与 \\[x\\]\n',
+    );
+    const editor = new Editor({ extensions, content: doc.toJSON() as never });
+    const view = editor.view;
+    vi.spyOn(view, 'hasFocus').mockReturnValue(true);
+    editor.commands.setTextSelection({ from: 1, to: doc.content.size });
+
+    const editorRef = ref<AppDomEditorApi | null>({
+      getEditorView: () => view,
+      getSelectionMarkdown: () => '# 标题\n\n普通 **加粗** 文本 a \\= 1 与 \\\\[x\\\\]\n',
+      getSelectionText: () => '# 标题\n\n普通 **加粗** 文本 a = 1 与 [x]\n',
+    });
+
+    const { onCopy } = useAppDomEvents({
+      editorRef,
+      activeViewMode: ref('editor'),
+      isSourceMode: ref(false),
+      isFullscreenPreview: ref(false),
+      isFocusMode: () => false,
+      customShortcuts: () => ({}),
+      findCommandByShortcut: () => undefined,
+      executeCommand: async () => false,
+      clearFullscreenPreview: () => {},
+      toggleFocusMode: () => {},
+      showImagePasteWarning: () => {},
+      insertPlainText: async () => true,
+    });
+
+    const textNode = view.dom.querySelector('h1')?.firstChild ?? view.dom.firstChild;
+    const range = document.createRange();
+    range.selectNodeContents(textNode as Node);
+    const selection = document.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+
+    const preventDefault = vi.fn();
+    const setData = vi.fn();
+    onCopy({ clipboardData: { setData }, preventDefault } as unknown as ClipboardEvent);
+
+    expect(preventDefault).toHaveBeenCalled();
+    const copied = setData.mock.calls[0]?.[1] as string;
+    expect(copied).toContain('# 标题');
+    expect(copied).toContain('**加粗**');
+    expect(copied).toContain('a = 1');
+    expect(copied).toContain('[x]');
+    expect(copied).not.toContain('\\=');
+    expect(copied).not.toContain('\\\\[');
+    editor.destroy();
+  });
+
   it('still serializes normal text selections to markdown', () => {
     const extensions = createEditorExtensions({
       slashMenuRef: ref(null),
@@ -90,6 +147,7 @@ describe('useAppDomEvents.onCopy', () => {
     const editorRef = ref<AppDomEditorApi | null>({
       getEditorView: () => view,
       getSelectionMarkdown: () => '# 标题\n\n普通 **加粗** 文本\n',
+      getSelectionText: () => '# 标题\n\n普通 **加粗** 文本\n',
     });
 
     const { onCopy } = useAppDomEvents({

@@ -18,6 +18,8 @@ export interface AppDomEditorApi {
     };
   } | null;
   getSelectionMarkdown?: () => string;
+  /** 取选区 Markdown 用于复制（保留语法标记、去掉转义符）。 */
+  getSelectionText?: () => string;
 }
 
 export interface AppDomEventsOptions {
@@ -104,9 +106,9 @@ export function useAppDomEvents(options: AppDomEventsOptions) {
     // 这里放行给 ProseMirror 的默认复制处理（它取节点文本，天然无转义）。
     if (isSelectionInCodeBlock(view)) return;
 
-    const markdown = options.editorRef.value.getSelectionMarkdown?.() || '';
-    if (!markdown) return;
-    event.clipboardData?.setData('text/plain', markdown);
+    const text = options.editorRef.value.getSelectionText?.() || '';
+    if (!text) return;
+    event.clipboardData?.setData('text/plain', text);
     event.preventDefault();
   }
 

@@ -60,8 +60,9 @@ bun run test
 ### Clipboard commands
 
 - `edit.cut` / `edit.copy` / `edit.paste` are registered as `scope: 'app'` so they work in source mode too and never get greyed out by the source-mode rule.
-- Copy reads `getSelectionMarkdown()` (Markdown, code-block aware, falls back to the remembered selection) and writes it with `writeText`; cut does the same then calls `MarkdownEditor.deleteSelection()` or `SourceEditorView.deleteSelection()`; paste reads the clipboard with `readText()` and inserts through `insertPlainText` (the plugin only exposes plain text, so it shares the paste implementation).
-- `useAppDomEvents` deliberately lets the native shortcut win when the event target is editable (`.tiptap-editor`, `input`, `textarea`, `contenteditable`) — add any new clipboard command to `NATIVE_CLIPBOARD_COMMANDS` or it will hijack ⌘C / ⌘X / ⌘V inside inputs.
+- Copy takes the selection's Markdown source (`getSelectionText()` → `getSelectionPlainText()` in `selection-context.ts`), keeping normal syntax markers (`**`, `#`) but stripping backslash escapes added by the serializer (`\=`, `\[`, `\\`). `getSelectionMarkdown()` still exists for AI context / @ references and keeps escapes; clipboard paths must use `getSelectionText()`. Source mode copies the textarea's raw selection as before.
+- Cut does the same then calls `MarkdownEditor.deleteSelection()` or `SourceEditorView.deleteSelection()`; paste reads the clipboard with `readText()` and inserts through `insertPlainText` (the plugin only exposes plain text, so it shares the paste implementation).
+- `useAppDomEvents` lets the native shortcut win when the event target is editable (`.tiptap-editor`, `input`, `textarea`, `contenteditable`) — add any new clipboard command to `NATIVE_CLIPBOARD_COMMANDS` or it will hijack ⌘C / ⌘X / ⌘V inside inputs. Its copy interceptor uses `getSelectionText()` (Markdown minus escapes) so ⌘C matches toolbar/cut/copy output.
 
 ### State and cross-cutting logic
 

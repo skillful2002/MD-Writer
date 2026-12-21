@@ -1009,7 +1009,7 @@ async function insertPlainText(text: string): Promise<boolean> {
 }
 
 // ── 复制 / 剪切（工具栏、菜单、命令面板）────────────────────────
-// 编辑器内的 ⌘C / ⌘X 仍走原生路径（useAppDomEvents 的 copy 拦截改写成 Markdown）；
+// 编辑器内的 ⌘C / ⌘X 仍走原生路径（useAppDomEvents 的 copy 拦截改写成 Markdown，但去掉转义符）；
 // 这里服务于「焦点不在编辑器」的入口，选区取的是编辑器记忆的最近非空选区。
 function getSelectionText(): string {
   if (isSourceMode.value) {
@@ -1018,7 +1018,12 @@ function getSelectionText(): string {
   if (activeViewMode.value !== 'editor') {
     return '';
   }
-  return activeEditorRef.value?.getSelectionMarkdown?.() ?? '';
+  // 复制取 Markdown 但去掉反斜杠转义符：保留 **、# 等语法标记。
+  return (
+    activeEditorRef.value?.getSelectionText?.() ??
+    activeEditorRef.value?.getSelectionMarkdown?.() ??
+    ''
+  );
 }
 
 async function copySelection(): Promise<boolean> {
