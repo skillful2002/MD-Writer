@@ -962,6 +962,15 @@ export const COMMANDS: CommandDefinition[] = [
     palette: true,
   },
   {
+    id: 'ai.complete',
+    title: 'AI 补全当前位置',
+    description: '立即请求一次 AI 续写建议（Tab 接受 / Esc 放弃）',
+    icon: 'svg:sparkles',
+    scope: 'editor',
+    group: 'ai',
+    palette: true,
+  },
+  {
     id: 'ai.audit',
     title: 'AI 整理工作区',
     description: '扫描重复文件名与缺失图片引用，逐项确认处理',

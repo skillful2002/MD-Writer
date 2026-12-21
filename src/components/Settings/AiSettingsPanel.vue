@@ -325,6 +325,23 @@ async function onToggleAiEnabled(value: boolean) {
     // save() 已写入 lastError；开关状态保留在本地，用户可再次尝试保存。
   }
 }
+
+// ── 自动补全（P0） ───────────────────────────────────────────
+/** 补全设置改动后立即落盘：编辑器通过 store 读取，改完无需重开文档。 */
+async function saveCompletion(patch: Record<string, unknown>) {
+  aiConfigStore.updateGlobal({
+    completion: { ...aiConfigStore.config.global.completion, ...patch },
+  } as never);
+  try {
+    await aiConfigStore.save();
+  } catch {
+    // save() 已写入 lastError；本地状态保留，用户可再次保存。
+  }
+}
+
+function clampCompletionInt(value: string, min: number, max: number, fallback: number): number {
+  return clampInt(value, min, max, fallback);
+}
 </script>
 
 <template>
@@ -560,18 +577,6 @@ async function onToggleAiEnabled(value: boolean) {
         还没有可用的模型：请在上方启用一个 Provider 并选择默认模型，否则 AI 命令仍保持禁用。
       </div>
 
-      <div class="settings-row">
-        <div>
-          <label class="settings-row-title">自动触发</label>
-          <p class="settings-row-desc">开启后满足条件时自动发起 AI 建议（当前版本仅预留）</p>
-        </div>
-        <SettingsSwitch
-          :model-value="aiConfigStore.config.global.autoTrigger"
-          label="自动触发"
-          @update:model-value="(value: boolean) => aiConfigStore.updateGlobal({ autoTrigger: value })"
-        />
-      </div>
-
       <div class="settings-row settings-row--column">
         <div>
           <label class="settings-row-title">单会话保留轮次：{{ aiConfigStore.config.global.historyRounds }}</label>
@@ -644,6 +649,113 @@ async function onToggleAiEnabled(value: boolean) {
         <button class="ai-primary-btn" type="button" :disabled="aiConfigStore.isSaving" @click="save">
           {{ aiConfigStore.isSaving ? '保存中…' : '保存默认参数' }}
         </button>
+      </div>
+    </section>
+
+    <!-- 自动补全分区 -->
+    <section v-if="aiConfigStore.config.global.enabled" class="settings-section-card">
+      <div>
+        <div class="settings-section-title">自动补全</div>
+        <p class="settings-section-desc">
+          编辑时以灰色 ghost text 提示续写内容，Tab 接受、Esc 放弃；改动即时生效，无需重开文档。
+        </p>
+      </div>
+
+      <div v-if="!aiConfigStore.isAiUsable" class="ai-empty-hint">
+        还没有可用模型：请先在上方启用 Provider 并选择默认模型。
+      </div>
+      <p v-if="aiConfigStore.lastCompletionError" class="ai-fetch-error">
+        最近一次补全失败：{{ aiConfigStore.lastCompletionError }}
+      </p>
+
+      <div class="settings-row">
+        <div>
+          <label class="settings-row-title">启用自动补全</label>
+          <p class="settings-row-desc">独立于 AI 总开关，默认关闭</p>
+        </div>
+        <SettingsSwitch
+          :model-value="aiConfigStore.config.global.completion.enabled"
+          :disabled="!aiConfigStore.isAiUsable"
+          label="启用自动补全"
+          @update:model-value="(value: boolean) => saveCompletion({ enabled: value })"
+        />
+      </div>
+
+      <div class="settings-row">
+        <div>
+          <label class="settings-row-title">补全范围</label>
+          <p class="settings-row-desc">代码块 / Markdown 正文 / 两者</p>
+        </div>
+        <select
+          class="ai-text-input"
+          :value="aiConfigStore.config.global.completion.scope"
+          @change="saveCompletion({ scope: ($event.target as HTMLSelectElement).value })"
+        >
+          <option value="code">仅代码块</option>
+          <option value="markdown">仅 Markdown 正文（单行续写）</option>
+          <option value="both">代码块 + Markdown 正文</option>
+        </select>
+      </div>
+
+      <div class="settings-row">
+        <div>
+          <label class="settings-row-title">触发方式</label>
+          <p class="settings-row-desc">手动触发通过命令面板 ai.complete；用户可自行绑定快捷键</p>
+        </div>
+        <select
+          class="ai-text-input"
+          :value="aiConfigStore.config.global.completion.trigger"
+          @change="saveCompletion({ trigger: ($event.target as HTMLSelectElement).value })"
+        >
+          <option value="manual">仅手动</option>
+          <option value="auto">停顿后自动</option>
+          <option value="off">关闭触发</option>
+        </select>
+      </div>
+
+      <div class="settings-row settings-row--column">
+        <div>
+          <label class="settings-row-title">自动触发延迟：{{ aiConfigStore.config.global.completion.debounceMs }} ms</label>
+          <p class="settings-row-desc">仅自动触发生效，范围 300–3000</p>
+        </div>
+        <input
+          class="ai-text-input"
+          type="number"
+          min="300"
+          max="3000"
+          :value="aiConfigStore.config.global.completion.debounceMs"
+          @change="saveCompletion({ debounceMs: clampCompletionInt(($event.target as HTMLInputElement).value, 300, 3000, 800) })"
+        />
+      </div>
+
+      <div class="settings-row settings-row--column">
+        <div>
+          <label class="settings-row-title">上下文字符预算：{{ aiConfigStore.config.global.completion.contextChars }}</label>
+          <p class="settings-row-desc">控制单次补全发送的上下文长度，范围 500–16000</p>
+        </div>
+        <input
+          class="ai-text-input"
+          type="number"
+          min="500"
+          max="16000"
+          :value="aiConfigStore.config.global.completion.contextChars"
+          @change="saveCompletion({ contextChars: clampCompletionInt(($event.target as HTMLInputElement).value, 500, 16000, 4000) })"
+        />
+      </div>
+
+      <div class="settings-row settings-row--column">
+        <div>
+          <label class="settings-row-title">补全超时：{{ aiConfigStore.config.global.completion.timeoutMs }} ms</label>
+          <p class="settings-row-desc">补全请求独立超时，范围 2000–30000</p>
+        </div>
+        <input
+          class="ai-text-input"
+          type="number"
+          min="2000"
+          max="30000"
+          :value="aiConfigStore.config.global.completion.timeoutMs"
+          @change="saveCompletion({ timeoutMs: clampCompletionInt(($event.target as HTMLInputElement).value, 2000, 30000, 8000) })"
+        />
       </div>
     </section>
 

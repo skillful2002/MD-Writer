@@ -11,6 +11,8 @@ export interface EditorCommandApi {
   executeCommand?: (commandId: string) => boolean;
   hasFocus?: () => boolean;
   openSearch?: (showReplace?: boolean) => void;
+  /** 手动触发 AI 补全（ai.complete）。 */
+  triggerAiCompletion?: () => boolean;
 }
 
 export interface SourceEditorCommandApi {
@@ -136,6 +138,15 @@ export function useCommandDispatcher(options: CommandDispatcherOptions) {
         return true;
       }
       return false;
+    }
+
+    // AI 补全不走 Dock 会话，而是直接让编辑器发起一次 ghost text 请求。
+    // 必须在 isAiCommand 分支之前处理，否则会被转给 AiDock.runFeature。
+    if (commandId === 'ai.complete') {
+      if (options.isSourceMode.value || activeViewMode.value !== 'editor') {
+        return false;
+      }
+      return editorRef.value?.triggerAiCompletion?.() ?? false;
     }
 
     // ── AI 功能命令：由 App 级 AI 编排处理（展开 Dock / 发起会话）──

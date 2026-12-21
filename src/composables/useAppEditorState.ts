@@ -41,6 +41,8 @@ export type AppEditorExpose = {
   /** 在当前光标处插入图片节点（窗口级拖入图片用）。 */
   insertImage?: (src: string, alt: string) => boolean;
   getEditorView: () => EditorView | null;
+  /** 手动触发一次 AI 补全（命令面板 ai.complete）。 */
+  triggerAiCompletion?: () => boolean;
   hasFocus?: () => boolean;
   focus: () => void;
   executeCommand?: (commandId: string) => boolean;

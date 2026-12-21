@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { TAURI_COMMANDS } from '../command-names';
-import type { AiStreamEvent } from '../ai';
+import type { AiConfigFile, AiStreamEvent } from '../ai';
 
 const mocks = vi.hoisted(() => {
   return {
@@ -184,8 +184,8 @@ describe('tauri ai config service', () => {
     mocks.channelInstance = null;
   });
 
-  const makeConfig = () => ({
-    configVersion: 1,
+  const makeConfig = (): AiConfigFile => ({
+    configVersion: 2,
     global: {
       enabled: true,
       autoTrigger: false,
@@ -194,6 +194,14 @@ describe('tauri ai config service', () => {
       perRequestTokenBudget: 8192,
       dailyWarningTokenBudget: 200000,
       monthlyWarningTokenBudget: 2000000,
+      completion: {
+        enabled: false,
+        scope: 'code',
+        trigger: 'manual',
+        debounceMs: 800,
+        contextChars: 4000,
+        timeoutMs: 8000,
+      },
     },
     providers: [
       {

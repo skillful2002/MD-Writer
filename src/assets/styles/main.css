@@ -419,6 +419,10 @@ html.dark .hljs-meta html.dark .hljs-string {
 .ai-ghost-text {
   opacity: 0.45;
   pointer-events: none;
+  /* 多行补全需要保留换行与缩进；inline-block 让整段建议随光标一起换行。 */
+  display: inline-block;
+  white-space: pre-wrap;
+  vertical-align: text-top;
 }
 
 /* ── 工具栏悬停提示（TIP）───────────────────────────────────

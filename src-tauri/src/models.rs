@@ -512,6 +512,38 @@ pub struct AiProviderConfig {
     pub advanced: AiAdvancedParams,
 }
 
+/// AI 自动补全配置（`ai-config.json` 的 global.completion 段）。
+/// 范围/触发方式用字符串而非枚举，便于旧配置缺字段时走 serde default。
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AiCompletionConfig {
+    /// 自动补全总开关（独立于 AI 总开关；默认关闭）。
+    pub enabled: bool,
+    /// 补全范围：code / markdown / both。
+    pub scope: String,
+    /// 触发方式：manual / auto / off。
+    pub trigger: String,
+    /// 自动触发停顿时间（毫秒）。
+    pub debounce_ms: u32,
+    /// 单次请求携带的上下文字符预算。
+    pub context_chars: u32,
+    /// 补全请求独立超时（毫秒），不复用对话的 120s。
+    pub timeout_ms: u32,
+}
+
+impl Default for AiCompletionConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            scope: "code".to_string(),
+            trigger: "manual".to_string(),
+            debounce_ms: 800,
+            context_chars: 4000,
+            timeout_ms: 8000,
+        }
+    }
+}
+
 /// AI 全局参数（`ai-config.json` 的 global 段）。
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", default)]
@@ -532,6 +564,9 @@ pub struct AiGlobalConfig {
     pub per_request_token_budget: u32,
     pub daily_warning_token_budget: u64,
     pub monthly_warning_token_budget: u64,
+    /// 自动补全配置（旧配置缺字段时走 `AiCompletionConfig::default()`）。
+    #[serde(default)]
+    pub completion: AiCompletionConfig,
 }
 
 /// 旧配置缺 `enabled` 字段时的兜底值：视为「未关闭」。
@@ -551,6 +586,7 @@ impl Default for AiGlobalConfig {
             per_request_token_budget: 8192,
             daily_warning_token_budget: 200_000,
             monthly_warning_token_budget: 2_000_000,
+            completion: AiCompletionConfig::default(),
         }
     }
 }
@@ -568,7 +604,8 @@ pub struct AiConfigFile {
 impl Default for AiConfigFile {
     fn default() -> Self {
         Self {
-            config_version: 1,
+            // 2：新增 global.completion（字段级兼容，旧配置无需数据迁移）。
+            config_version: 2,
             global: AiGlobalConfig::default(),
             providers: Vec::new(),
         }

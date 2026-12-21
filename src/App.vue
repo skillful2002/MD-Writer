@@ -1196,13 +1196,15 @@ onMounted(async () => {
 
   // settings 加载完成后，以下任务彼此独立，并行执行减少串行 IPC 等待。
   // workspaceSession.setup 仅注册事件监听；windowSession.setup 恢复会话并打开文件；
-  // 三个 store.load 各自读取独立数据源；syncMenuShortcuts 重建原生菜单（macOS）。
+  // 各 store.load 各自读取独立数据源；syncMenuShortcuts 重建原生菜单（macOS）。
+  // AI 配置启动时加载：补全等入口需在设置面板未打开时也能读取开关。
   await Promise.all([
     workspaceSession.setup(),
     windowSession.setup(),
     recentFoldersStore.load(),
     recentFilesStore.load(),
     foldedHeadingsStore.load(),
+    aiConfigStore.load(),
   ]);
   await syncMenuShortcuts();
 });

@@ -26,7 +26,10 @@ import { CustomImage } from './extensions/image';
 import { MathBlock } from './extensions/math-block';
 import { MathInline } from './extensions/math-inline';
 import { MermaidBlock } from './extensions/mermaid-block';
-import { createAiGhostTextExtension } from './extensions/ai-ghost-text';
+import {
+  createAiGhostTextExtension,
+  type AiGhostTextOptions,
+} from './extensions/ai-ghost-text';
 import { Callout } from './extensions/callout';
 import { Frontmatter } from './extensions/frontmatter';
 import { TableOfContents } from './extensions/toc';
@@ -82,15 +85,25 @@ interface EditorExtensionOptions {
   emojiMenuRef?: Ref<EmojiMenuController | null>;
   emojiMenuItems?: Ref<SlashCommandItem[]>;
   emojiMenuCommand?: Ref<(item: SlashCommandItem) => void>;
-  /** AI ghost text 补全请求（步骤 18；未启用时不注入扩展）。 */
-  aiGhostRequest?: (params: {
-    code: string;
-    offsetInBlock: number;
-    language: string;
-    signal: { aborted: boolean };
-  }) => Promise<string>;
-  /** AI ghost text 是否启用。 */
+  /** AI 补全请求（由 MarkdownEditor 注入，内部调用 ai_complete）。 */
+  aiGhostRequest?: AiGhostTextOptions['requestCompletion'];
+  /** 取消补全请求（复用 ai_cancel_chat）。 */
+  aiGhostCancel?: (requestId: string) => void;
+  /** 补全失败/成功上报（设置面板显示最近失败原因）。 */
+  aiGhostOnError?: (error: unknown) => void;
+  aiGhostOnSuccess?: () => void;
+  /** AI 补全是否可用（AI 总开关 + 补全开关 + 可用模型）。 */
   aiGhostEnabled?: () => boolean;
+  /** 是否自动触发（false 时仅响应手动命令）。 */
+  aiGhostAuto?: () => boolean;
+  /** 自动触发停顿毫秒。 */
+  aiGhostDebounceMs?: () => number;
+  /** 补全范围。 */
+  aiGhostScope?: () => 'code' | 'markdown' | 'both';
+  /** 上下文字符预算。 */
+  aiGhostContextChars?: () => number;
+  /** 编辑器实例标识，用于 requestId 防串。 */
+  aiGhostInstanceId?: () => string;
   /** 当前 Tab 宽度（空格数），供 TabIndent 运行时读取设置；缺省 4。 */
   tabWidth?: () => number;
   /** 当前行高亮开关（缺省开启）。 */
@@ -223,12 +236,21 @@ export function createEditorExtensions(options: EditorExtensionOptions) {
     HeadingReference,
   ];
 
-  // AI ghost text 代码补全（步骤 18）：仅在显式启用时注入。
-  if (options.aiGhostRequest && options.aiGhostEnabled?.()) {
+  // AI ghost text 补全：始终注入，由 isEnabled 在触发时判断。
+  // 这样设置面板切换开关后无需重建编辑器实例。
+  if (options.aiGhostRequest) {
     extensions.push(
       createAiGhostTextExtension({
         requestCompletion: options.aiGhostRequest,
-        isEnabled: options.aiGhostEnabled,
+        cancelRequest: options.aiGhostCancel,
+        onError: options.aiGhostOnError,
+        onSuccess: options.aiGhostOnSuccess,
+        isEnabled: options.aiGhostEnabled ?? (() => false),
+        shouldAutoTrigger: options.aiGhostAuto ?? (() => false),
+        debounceMs: options.aiGhostDebounceMs ?? (() => 800),
+        scope: options.aiGhostScope ?? (() => 'code'),
+        contextChars: options.aiGhostContextChars ?? (() => 4000),
+        instanceId: options.aiGhostInstanceId ?? (() => 'default'),
       }),
     );
   }

@@ -9,7 +9,7 @@ import {
   type AiProviderPreset,
 } from '../services/tauri/ai';
 import { normalizeTauriError } from '../services/tauri/client';
-import { DEFAULT_AI_GLOBAL_CONFIG } from './ai-defaults';
+import { DEFAULT_AI_COMPLETION_CONFIG, DEFAULT_AI_GLOBAL_CONFIG } from './ai-defaults';
 
 /** 把任意错误归一化为可读文本（结构化 TauriAppError → message）。 */
 function errorToText(error: unknown): string {
@@ -38,6 +38,13 @@ function normalizeConfig(config: AiConfigFile): AiConfigFile {
       ...config.global,
       // 注意用 ?? 而不是 !== false：首次运行的默认值就是 false，不能被改写。
       enabled: config.global?.enabled ?? true,
+      // 旧配置没有 completion 时按默认值补齐；旧 autoTrigger 映射到 trigger。
+      completion: config.global?.completion
+        ? { ...DEFAULT_AI_COMPLETION_CONFIG, ...config.global.completion }
+        : {
+            ...DEFAULT_AI_COMPLETION_CONFIG,
+            trigger: config.global?.autoTrigger ? 'auto' : 'manual',
+          },
     },
   };
 }
@@ -55,6 +62,8 @@ export const useAiConfigStore = defineStore('aiConfig', {
     isLoaded: false,
     isSaving: false,
     lastError: null as string | null,
+    /** 最近一次补全失败原因（仅设置面板展示，输入过程保持静默）。 */
+    lastCompletionError: null as string | null,
   }),
 
   getters: {
@@ -88,6 +97,14 @@ export const useAiConfigStore = defineStore('aiConfig', {
      *  语义是「未关闭」而不是「已关闭」。 */
     isAiUsable(): boolean {
       return this.config.global?.enabled !== false && this.readyProviders.length > 0;
+    },
+    /** 自动补全是否可用：AI 可用 + 补全开关开启 + 触发方式非 off。 */
+    isCompletionUsable(): boolean {
+      return (
+        this.isAiUsable &&
+        this.config.global?.completion?.enabled === true &&
+        this.config.global.completion.trigger !== 'off'
+      );
     },
     /** 不可用原因（可用时返回 null），供入口显示悬停提示。 */
     aiUnavailableReason(): string | null {
@@ -187,6 +204,11 @@ export const useAiConfigStore = defineStore('aiConfig', {
 
     updateGlobal(patch: Partial<AiConfigFile['global']>) {
       this.config.global = { ...this.config.global, ...patch };
+    },
+
+    /** 补全失败只记录最近原因，不弹窗、不打断输入。 */
+    setCompletionError(message: string | null) {
+      this.lastCompletionError = message;
     },
   },
 });

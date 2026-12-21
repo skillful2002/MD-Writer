@@ -116,6 +116,10 @@ import {
 import { createEditorExtensions, type SlashMenuController } from './tiptap/editor-extensions';
 import { refreshLineFocus } from './tiptap/extensions/line-focus';
 import {
+  discardAiCompletion,
+  triggerAiCompletion,
+} from './tiptap/extensions/ai-ghost-text';
+import {
   extractEditorOutline,
   getEditorWordCount,
   type EditorOutlineItem,
@@ -150,6 +154,7 @@ import {
   expandHeadingForPos,
 } from './tiptap/extensions/heading-fold';
 import { useSettingsStore } from '../../stores/settings';
+import { useAiConfigStore } from '../../stores/aiConfig';
 import { writeText } from '../../services/tauri/clipboard';
 import { findActiveOutlinePos, findOutlinePosForCursor } from './outline-active';
 import { centeredScrollTop } from './typewriter-scroll';
@@ -194,6 +199,7 @@ const emit = defineEmits<{
 
 const tabsStore = useTabsStore();
 const settingsStore = useSettingsStore();
+const aiConfigStore = useAiConfigStore();
 const foldedHeadingsStore = useFoldedHeadingsStore();
 
 /** 取本实例对应的标签；关闭标签的瞬间可能已被移除，调用方需容忍 null。 */
@@ -205,8 +211,12 @@ function findTab() {
 function foldPath(): string | null {
   return findTab()?.path ?? null;
 }
-// AI ghost text（步骤 18）：启用状态后续由 AI 设置控制（当前先接通链路）。
-const aiGhostEnabled = ref(false);
+/** AI 补全是否可用：总开关 + 补全开关 + 可用 Provider/模型；运行期读取设置。 */
+const aiCompletionEnabled = () =>
+  aiConfigStore.isAiUsable && aiConfigStore.config.global.completion.enabled;
+
+/** 当前标签的补全实例标识：requestId 带它，避免多标签页互相取消/覆盖。 */
+const aiCompletionInstanceId = () => props.tabId;
 const editorWrapRef = ref<HTMLElement | null>(null);
 const bubbleMenuRef = ref<InstanceType<typeof BubbleMenuComponent> | null>(null);
 const searchBarRef = ref<InstanceType<typeof SearchBar> | null>(null);
@@ -366,37 +376,66 @@ function createEditor(content: string) {
     emojiMenuRef,
     emojiMenuItems,
     emojiMenuCommand,
-    aiGhostEnabled: () => aiGhostEnabled.value,
+    aiGhostEnabled: aiCompletionEnabled,
+    aiGhostAuto: () => aiConfigStore.config.global.completion.trigger === 'auto',
+    aiGhostDebounceMs: () => aiConfigStore.config.global.completion.debounceMs,
+    aiGhostScope: () => aiConfigStore.config.global.completion.scope,
+    aiGhostContextChars: () => aiConfigStore.config.global.completion.contextChars,
+    aiGhostInstanceId: aiCompletionInstanceId,
+    aiGhostCancel: (requestId) => {
+      void import('../../services/tauri/ai').then(({ aiCancelChat }) => {
+        void aiCancelChat(requestId);
+      });
+    },
+    aiGhostOnError: (error) => {
+      aiConfigStore.setCompletionError(
+        error instanceof Error ? error.message : typeof error === 'string' ? error : '补全请求失败',
+      );
+    },
+    aiGhostOnSuccess: () => aiConfigStore.setCompletionError(null),
     tabWidth: () => settingsStore.settings.tabWidth,
     lineFocus: () => settingsStore.settings.lineFocus,
     autoPair: () => settingsStore.settings.autoPair,
     // 路径在另存为后会变，这里用取值函数而不是快照值，写回时按最新路径归档
     initialFoldedKeys: () => foldedHeadingsStore.getKeys(foldPath()),
     onFoldedKeysChange: (keys) => foldedHeadingsStore.setKeys(foldPath(), keys),
-    aiGhostRequest: async ({ code, offsetInBlock, language, signal }) => {
+    aiGhostRequest: async ({
+      requestId,
+      kind,
+      blockType,
+      code,
+      prefix,
+      suffix,
+      offsetInBlock,
+      language,
+      signal,
+    }) => {
       const { aiComplete } = await import('../../services/tauri/ai');
-      const { useAiConfigStore } = await import('../../stores/aiConfig');
-      const aiConfigStore = useAiConfigStore();
       // 与悬浮菜单同一判定：总开关 + 已启用且配置了默认模型的 Provider。
-      if (!aiConfigStore.isAiUsable) {
-        throw new Error('AI 未启用或未配置模型');
+      if (!aiCompletionEnabled()) {
+        signal.aborted = true;
+        throw new Error('AI 补全未启用或未配置模型');
       }
       const provider = aiConfigStore.activeProvider;
       if (!provider?.defaultModelId) {
+        signal.aborted = true;
         throw new Error('AI 未配置');
       }
-      signal.aborted = !aiGhostEnabled.value;
+      const isMarkdown = kind === 'markdown';
+      const prompt = isMarkdown
+        ? `你是 Markdown 写作续写助手。当前位于${blockType || '正文'}中，请在 <<CURSOR>> 处续写一行自然文字；` +
+          `光标前上下文：\n${prefix}\n<<CURSOR>>\n光标后上下文：\n${suffix}\n\n` +
+          `只输出一行可插入的续写文字，不要解释、不要 Markdown 标记或标题符号、不要重复已有上下文。`
+        : `你是代码补全助手。根据以下${language || ''}代码补全光标处内容；` +
+          `光标前上下文：\n${prefix}\n<<CURSOR>>\n光标后上下文：\n${suffix}\n` +
+          `完整代码（光标偏移 ${offsetInBlock}）：\n${code}\n\n` +
+          `只输出应当插入到光标处的代码（最多 8 行），不要解释、不要代码围栏、不要重复已有上下文。`;
       return aiComplete({
-        requestId: `ghost-${Date.now()}`,
+        requestId,
         providerId: provider.id,
         modelId: provider.defaultModelId,
-        feature: 'codeCompletion',
-        messages: [
-          {
-            role: 'user',
-            content: `你是代码补全助手。根据以下${language || ''}代码（光标位于 offset=${offsetInBlock} 处），只输出光标处应补全的一行代码，不要解释、不要代码围栏：\n\n\`\`\`\n${code}\n\`\`\``,
-          },
-        ],
+        feature: isMarkdown ? 'textCompletion' : 'codeCompletion',
+        messages: [{ role: 'user', content: prompt }],
       });
     },
   });
@@ -463,6 +502,11 @@ function createEditor(content: string) {
     },
     onFocus: () => {
       typewriter.schedule();
+    },
+    onBlur: () => {
+      // 失焦即放弃补全：避免 ghost 留在界面上，也让 Rust 侧请求尽早退出。
+      const ed = editor.value;
+      if (ed) ed.view.dispatch(discardAiCompletion(ed.state));
     },
   });
 
@@ -1180,6 +1224,14 @@ function expandAllHeadings() {
 // ── Expose ────────────────────────────────────────────────────
 
 defineExpose({
+  /** 命令面板 ai.complete 入口：立即请求一次补全。 */
+  triggerAiCompletion: () => {
+    const ed = editor.value;
+    if (!ed) return false;
+    if (!aiCompletionEnabled()) return false;
+    ed.view.dispatch(triggerAiCompletion(ed.state));
+    return true;
+  },
   scrollToPos: (pos: number) => scrollToPosition(pos),
   scrollToLine: (line: number) => scrollToLine(line),
   gotoLine: (line: number) => gotoLine(line),

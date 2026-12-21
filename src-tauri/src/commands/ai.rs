@@ -191,8 +191,29 @@ fn validate_provider(provider: &AiProviderConfig) -> Result<(), AppError> {
     Ok(())
 }
 
+/// 校验自动补全参数（范围由设置面板约束；这里兜底防止手改配置文件越界）。
+fn validate_completion_config(config: &crate::models::AiCompletionConfig) -> Result<(), AppError> {
+    if !matches!(config.scope.as_str(), "code" | "markdown" | "both") {
+        return Err(AppError::validation("补全范围必须是 code / markdown / both"));
+    }
+    if !matches!(config.trigger.as_str(), "manual" | "auto" | "off") {
+        return Err(AppError::validation("补全触发方式必须是 manual / auto / off"));
+    }
+    if !(300..=3000).contains(&config.debounce_ms) {
+        return Err(AppError::validation("自动触发延迟必须在 300–3000ms 之间"));
+    }
+    if !(500..=16000).contains(&config.context_chars) {
+        return Err(AppError::validation("上下文字符预算必须在 500–16000 之间"));
+    }
+    if !(2000..=30000).contains(&config.timeout_ms) {
+        return Err(AppError::validation("补全超时必须在 2000–30000ms 之间"));
+    }
+    Ok(())
+}
+
 /// 校验完整 AI 配置文件。
 fn validate_ai_config(config: &AiConfigFile) -> Result<(), AppError> {
+    validate_completion_config(&config.global.completion)?;
     let mut ids = std::collections::HashSet::new();
     for provider in &config.providers {
         if !ids.insert(provider.id.as_str()) {
@@ -223,9 +244,27 @@ pub fn read_ai_config() -> Result<AiConfigFile, AppError> {
         Ok(content) => content,
         Err(_) => return Ok(AiConfigFile::default()),
     };
-    let config: AiConfigFile = serde_json::from_str(&content)
+    let mut config: AiConfigFile = serde_json::from_str(&content)
         .map_err(|error| AppError::Validation(format!("AI 配置文件结构无效: {error}")))?;
+    normalize_ai_config(&mut config);
     Ok(config)
+}
+
+/// 归一化 AI 配置：旧版本字段补默认值、升级 configVersion。
+/// - `global.autoTrigger` 是旧版自动触发开关；旧配置没有 completion.trigger 时映射过去。
+/// - 新增字段由 serde default 补齐，这里只处理「旧值语义迁移」和版本号。
+fn normalize_ai_config(config: &mut AiConfigFile) {
+    // 旧配置（configVersion 1）由旧开关映射补全触发方式，避免升级后行为突变。
+    if config.config_version < 2 {
+        if config.global.auto_trigger && config.global.completion.trigger == "manual" {
+            config.global.completion.trigger = "auto".to_string();
+        }
+        config.config_version = 2;
+    }
+    // 用户手改配置导致越界时回落到默认值，不让读取直接失败。
+    if validate_completion_config(&config.global.completion).is_err() {
+        config.global.completion = crate::models::AiCompletionConfig::default();
+    }
 }
 
 /// 归一化「默认 Provider」标记：指向不存在的 Provider 时清空，
@@ -242,6 +281,7 @@ fn normalize_default_provider(config: &mut AiConfigFile) {
 /// Tauri 命令：写入 AI 配置（先整体校验再原子写）。
 #[tauri::command]
 pub fn write_ai_config(mut config: AiConfigFile) -> Result<AiConfigFile, AppError> {
+    normalize_ai_config(&mut config);
     validate_ai_config(&config)?;
     normalize_default_provider(&mut config);
     let path = ai_config_path()?;
@@ -1433,15 +1473,43 @@ pub async fn ai_complete<R: Runtime>(
     let preset = find_preset(&provider.preset_id)
         .ok_or_else(|| AppError::Validation("未知 Provider 预设".to_string()))?;
 
+    // 补全请求也纳入取消注册表，前端 ai_cancel_chat(requestId) 可打断等待。
+    let requests = requests_guard(&app);
+    requests.register(&request.request_id)?;
+    let timeout = Duration::from_millis(
+        config
+            .global
+            .completion
+            .timeout_ms
+            .max(provider.advanced.timeout_ms.unwrap_or(0) as u32) as u64,
+    );
+
     let started = std::time::Instant::now();
-    let text = match preset.protocol {
-        crate::models::AiProviderProtocol::Ollama => {
-            complete_ollama(&app, &request, provider).await?
-        }
-        crate::models::AiProviderProtocol::OpenAiCompatible => {
-            complete_openai_compatible(&app, &request, provider).await?
+    let completion = async {
+        match preset.protocol {
+            crate::models::AiProviderProtocol::Ollama => {
+                complete_ollama(&request, provider, timeout).await
+            }
+            crate::models::AiProviderProtocol::OpenAiCompatible => {
+                complete_openai_compatible(&request, provider, timeout).await
+            }
         }
     };
+    let poll_cancelled = async {
+        loop {
+            if requests.is_cancelled(&request.request_id).unwrap_or(false) {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    let outcome = tokio::select! {
+        _ = poll_cancelled => Err(AppError::cancelled("用户放弃了补全")),
+        result = completion => result,
+    };
+
+    let _ = requests.unregister(&request.request_id);
+    let text = outcome?;
 
     record_usage_from_chat(
         &request,
@@ -1460,10 +1528,10 @@ pub async fn ai_complete<R: Runtime>(
 }
 
 /// Ollama 非流式补全：`POST /api/chat`（stream:false），取 `message.content`。
-async fn complete_ollama<R: Runtime>(
-    _app: &AppHandle<R>,
+async fn complete_ollama(
     request: &AiChatRequest,
     provider: &AiProviderConfig,
+    timeout: Duration,
 ) -> Result<String, AppError> {
     let base_url = provider.base_url.trim_end_matches('/');
     let url = format!("{base_url}/api/chat");
@@ -1476,7 +1544,7 @@ async fn complete_ollama<R: Runtime>(
     let client = ai_http_client()?;
     let response = client
         .post(&url)
-        .timeout(CHAT_HTTP_TIMEOUT)
+        .timeout(timeout)
         .json(&body)
         .send()
         .await
@@ -1503,10 +1571,10 @@ async fn complete_ollama<R: Runtime>(
 }
 
 /// OpenAI-compatible 非流式补全：`POST /chat/completions`（stream:false）。
-async fn complete_openai_compatible<R: Runtime>(
-    _app: &AppHandle<R>,
+async fn complete_openai_compatible(
     request: &AiChatRequest,
     provider: &AiProviderConfig,
+    timeout: Duration,
 ) -> Result<String, AppError> {
     let base_url = provider.base_url.trim_end_matches('/');
     let url = format!("{base_url}/chat/completions");
@@ -1523,7 +1591,7 @@ async fn complete_openai_compatible<R: Runtime>(
     }
 
     let client = ai_http_client()?;
-    let mut req = client.post(&url).timeout(CHAT_HTTP_TIMEOUT).json(&body);
+    let mut req = client.post(&url).timeout(timeout).json(&body);
     if let Some(key) = provider
         .api_key_ref
         .as_deref()
@@ -1821,13 +1889,14 @@ mod tests {
     use super::{
         ai_config_path, ai_provider_presets, ai_run_tool, chat_openai_compatible,
         find_sse_frame_end, list_openai_compatible_models, list_ollama_models,
-        normalize_default_provider, quoted_content_full, quoted_content_preview, resolve_preset_key, validate_ai_config, validate_provider,
+        normalize_ai_config, normalize_default_provider, quoted_content_full, quoted_content_preview,
+        resolve_preset_key, validate_ai_config, validate_completion_config, validate_provider,
         AiActiveRequests, AiModelCache, AiModelCacheEntry,
     };
     use crate::error::AppError;
     use crate::models::{
-        AiAdvancedParams, AiChatMessage, AiChatRequest, AiConfigFile, AiGlobalConfig, AiModelInfo,
-        AiProviderConfig, AiProviderProtocol, AiStreamEvent,
+        AiAdvancedParams, AiChatMessage, AiChatRequest, AiCompletionConfig, AiConfigFile,
+        AiGlobalConfig, AiModelInfo, AiProviderConfig, AiProviderProtocol, AiStreamEvent,
     };
     use std::fs;
     use std::path::PathBuf;
@@ -2181,6 +2250,34 @@ mod tests {
         let legacy = r#"{"configVersion":1,"global":{},"providers":[]}"#;
         let parsed: AiConfigFile = serde_json::from_str(legacy).unwrap();
         assert_eq!(parsed.global.default_provider_id, None);
+    }
+
+    #[test]
+    fn completion_config_defaults_and_validation() {
+        let config = AiCompletionConfig::default();
+        assert!(!config.enabled);
+        assert_eq!(config.scope, "code");
+        assert_eq!(config.trigger, "manual");
+        assert_eq!(config.debounce_ms, 800);
+        assert_eq!(config.timeout_ms, 8000);
+        assert!(validate_completion_config(&config).is_ok());
+
+        let bad = AiCompletionConfig {
+            debounce_ms: 100,
+            ..Default::default()
+        };
+        assert!(validate_completion_config(&bad).is_err());
+    }
+
+    #[test]
+    fn legacy_config_maps_auto_trigger_and_bumps_version() {
+        let mut config: AiConfigFile =
+            serde_json::from_str(r#"{"configVersion":1,"global":{"autoTrigger":true},"providers":[]}"#)
+                .unwrap();
+        assert_eq!(config.global.completion.trigger, "manual");
+        normalize_ai_config(&mut config);
+        assert_eq!(config.global.completion.trigger, "auto");
+        assert_eq!(config.config_version, 2);
     }
 
     #[test]

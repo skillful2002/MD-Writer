@@ -105,6 +105,22 @@ export interface AiProviderConfig {
   advanced: AiAdvancedParams;
 }
 
+/** 自动补全范围：代码块 / Markdown 正文 / 两者。 */
+export type AiCompletionScope = 'code' | 'markdown' | 'both';
+/** 自动补全触发方式：手动 / 停顿后自动 / 关闭。 */
+export type AiCompletionTrigger = 'manual' | 'auto' | 'off';
+
+/** AI 自动补全配置（ai-config.json 的 global.completion 段）。 */
+export interface AiCompletionConfig {
+  /** 自动补全总开关（独立于 AI 总开关）。 */
+  enabled: boolean;
+  scope: AiCompletionScope;
+  trigger: AiCompletionTrigger;
+  debounceMs: number;
+  contextChars: number;
+  timeoutMs: number;
+}
+
 /** AI 全局参数（ai-config.json 的 global 段）。 */
 export interface AiGlobalConfig {
   /** AI 功能总开关（关闭后所有 AI 入口禁用）。 */
@@ -117,6 +133,7 @@ export interface AiGlobalConfig {
   perRequestTokenBudget: number;
   dailyWarningTokenBudget: number;
   monthlyWarningTokenBudget: number;
+  completion: AiCompletionConfig;
 }
 
 /** ~/.md-writer/ai-config.json 顶层结构（与 Rust AiConfigFile 对应）。 */

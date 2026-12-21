@@ -163,6 +163,16 @@ describe('aiConfig store', () => {
     expect(store.enabledProviders.map((p) => p.id)).toEqual(['p2']);
   });
 
+  it('records and clears the last completion error', async () => {
+    const { useAiConfigStore } = await import('../aiConfig');
+    const store = useAiConfigStore();
+
+    store.setCompletionError('补全请求失败');
+    expect(store.lastCompletionError).toBe('补全请求失败');
+    store.setCompletionError(null);
+    expect(store.lastCompletionError).toBeNull();
+  });
+
   it('updates global config without losing other fields', async () => {
     const { useAiConfigStore } = await import('../aiConfig');
     const store = useAiConfigStore();
@@ -344,6 +354,41 @@ describe('aiConfig availability gating', () => {
     seedProvider(store, { enabled: true, defaultModelId: '   ' });
 
     expect(store.isAiUsable).toBe(false);
+  });
+
+  it('fills completion defaults and maps legacy autoTrigger', async () => {
+    const legacy = {
+      configVersion: 1,
+      global: {
+        enabled: true,
+        autoTrigger: true,
+        historyRounds: 10,
+        sessionRetentionDays: 30,
+        perRequestTokenBudget: 8192,
+        dailyWarningTokenBudget: 200000,
+        monthlyWarningTokenBudget: 2000000,
+      },
+      providers: [provider({ enabled: true, defaultModelId: 'llama3' })],
+    } as unknown as AiConfigFile;
+    mocks.readAiConfig.mockResolvedValueOnce(legacy);
+
+    const { useAiConfigStore } = await import('../aiConfig');
+    const store = useAiConfigStore();
+    await store.load();
+
+    expect(store.config.global.completion).toEqual({
+      enabled: false,
+      scope: 'code',
+      trigger: 'auto',
+      debounceMs: 800,
+      contextChars: 4000,
+      timeoutMs: 8000,
+    });
+    expect(store.isCompletionUsable).toBe(false);
+    store.updateGlobal({
+      completion: { ...store.config.global.completion, enabled: true },
+    });
+    expect(store.isCompletionUsable).toBe(true);
   });
 
   it('treats an old config without global.enabled as enabled', async () => {

@@ -1,6 +1,7 @@
 <script setup lang="ts">
-defineProps<{
+const props = defineProps<{
   label: string;
+  disabled?: boolean;
 }>();
 
 const model = defineModel<boolean>({ required: true });
@@ -14,7 +15,9 @@ const model = defineModel<boolean>({ required: true });
     :class="{ 'settings-switch--on': model }"
     :aria-checked="model"
     :aria-label="label"
-    @click="model = !model"
+    :disabled="props.disabled"
+    :aria-disabled="props.disabled || undefined"
+    @click="!props.disabled && (model = !model)"
   >
     <span class="settings-switch__thumb" :class="{ 'settings-switch__thumb--on': model }" />
   </button>
@@ -36,7 +39,12 @@ const model = defineModel<boolean>({ required: true });
     box-shadow 0.18s ease;
 }
 
-.settings-switch:hover {
+.settings-switch:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.settings-switch:hover:not(:disabled) {
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary-light) 72%, transparent 28%);
 }
 

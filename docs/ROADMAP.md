@@ -384,6 +384,11 @@ html2canvas 的 CJK 基线偏移 + 克隆 iframe 视口与真实视口不一致�
 
 - [x] 图床上传（v2.5.0 上线、v2.5.1 补齐）：自定义图床系统，解决「必须先保存文档才能插图」的限制。共 9 个内置预设——7 个 S3 兼容（AWS S3 / 阿里云 OSS / 腾讯云 COS / 华为 OBS / 七牛云 Kodo / MinIO / 通用 S3）+ 2 个 HTTP（PicGo-Server / 自定义接口）；凭据 AES-256-GCM 加密存配置文件。详见 `docs/IMAGEBED-PLAN.md`、`docs/IMAGEBED-GUIDE.md`。
 - 文档历史版本 → 已并入 P6.5（保存前快照 / 文档历史），不再单列
+- [ ] AI 自动补全增强（P0 已完成 2026-12-21）：代码块补全设置化、运行期生效、多标签页隔离、
+      `ai.complete` 命令面板入口、`ai_complete` 取消与独立超时（详见 `docs/AI-AUTOCOMPLETE-PLAN.md`）；
+      P1 / P2 亦完成（2026-12-21）：FIM 前后文、多行补全、结果清洗与失败原因可见；
+      Markdown 正文单行续写（段落 / 标题 / 列表 / 引用，排除 Frontmatter / 数学 / Mermaid / TOC / 行内代码）；
+      待做：补全用量细分与源码模式（P3）
 - [ ] 更强的插件化或扩展点设计
 - [ ] 更稳定的多窗口协同体验
 - [ ] 更完整的文档资源管理能力

@@ -1,5 +1,8 @@
 # MD Writer — 分支准备 + AI 能力完整实施方案
 
+> 状态说明（2026-12-21）：本文为历史实施方案，文中“AI 主体尚未开工”等状态已过时。
+> 当前 AI 能力状态以 `docs/ROADMAP.md` 与 `docs/AI-AUTOCOMPLETE-PLAN.md` 为准。
+
 > 版本：v2.1 · 日期：2026-11-29
 > 范围：markdown-ed（MD Writer）项目
 > 文档性质：实施方案与逐步骤执行计划（逐步确认制）
