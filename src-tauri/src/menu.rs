@@ -110,28 +110,30 @@ fn build_menu(
     if !has_recents && !has_recent_files {
         history_owned.push(Box::new(MenuItem::with_id(app, "file.openRecent.empty", "（无历史记录）", false, None::<&str>)?));
     } else {
-        // 最近打开的文件夹
-        for (i, (recent_path, recent_name)) in recents.iter().take(menu_limit).enumerate() {
-            let label = if recent_name.is_empty() {
-                recent_path.clone()
-            } else {
-                recent_name.clone()
-            };
-            history_owned.push(Box::new(MenuItem::with_id(app, format!("file.openRecent.{i}"), label, true, None::<&str>)?));
+        // 最近打开的文件夹：显示完整路径
+        for (i, (recent_path, _)) in recents.iter().take(menu_limit).enumerate() {
+            history_owned.push(Box::new(MenuItem::with_id(
+                app,
+                format!("file.openRecent.{i}"),
+                recent_path.clone(),
+                true,
+                None::<&str>,
+            )?));
         }
-        // 最近打开的文件
+        // 最近打开的文件：显示完整路径
         if has_recent_files {
             if has_recents {
                 history_owned.push(Box::new(PredefinedMenuItem::separator(app)?));
                 history_owned.push(Box::new(MenuItem::with_id(app, "file.openRecentFile.header", "最近打开的文件", false, None::<&str>)?));
             }
-            for (i, (file_path, file_name)) in recent_files.iter().take(menu_limit).enumerate() {
-                let label = if file_name.is_empty() {
-                    file_path.clone()
-                } else {
-                    file_name.clone()
-                };
-                history_owned.push(Box::new(MenuItem::with_id(app, format!("file.openRecentFile.{i}"), label, true, None::<&str>)?));
+            for (i, (file_path, _)) in recent_files.iter().take(menu_limit).enumerate() {
+                history_owned.push(Box::new(MenuItem::with_id(
+                    app,
+                    format!("file.openRecentFile.{i}"),
+                    file_path.clone(),
+                    true,
+                    None::<&str>,
+                )?));
             }
         }
     }

@@ -3,6 +3,7 @@ import {
   addRecentFolder as persistAddRecentFolder,
   clearRecentFolders as persistClearRecentFolders,
   getRecentFolders,
+  removeRecentFolder as persistRemoveRecentFolder,
   type RecentFolder,
 } from '../services/tauri/history-store';
 
@@ -51,6 +52,16 @@ export const useRecentFoldersStore = defineStore('recentFolders', {
         await persistClearRecentFolders();
       } catch (error) {
         console.error('[RecentFolders] 清除历史失败:', error);
+      }
+    },
+
+    /** 打开失败时移除指定路径的历史记录（同步持久化）。 */
+    async remove(path: string) {
+      this.folders = this.folders.filter((folder) => folder.path !== path);
+      try {
+        await persistRemoveRecentFolder(path);
+      } catch (error) {
+        console.error('[RecentFolders] 移除历史失败:', error);
       }
     },
   },

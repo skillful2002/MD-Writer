@@ -662,11 +662,18 @@ function folderNameFromPath(path: string): string {
   return parts[parts.length - 1] ?? path;
 }
 
-async function openWorkspaceByPath(path: string): Promise<boolean> {
-  const ok = await workspaceSession.loadWorkspace(path);
+async function openWorkspaceByPath(path: string, fromHistory = false): Promise<boolean> {
+  // 历史记录打开失败时由调用方统一移除记录并提示，避免与 loadWorkspace 弹框重复
+  const ok = await workspaceSession.loadWorkspace(path, fromHistory);
   if (ok) {
     isSidebarOpen.value = true;
     await recentFoldersStore.add(path, folderNameFromPath(path));
+  } else if (fromHistory) {
+    await recentFoldersStore.remove(path);
+    void showDialogMessage(`无法打开历史记录中的文件夹：${path}`, {
+      title: '打开历史记录失败',
+      kind: 'error',
+    });
   }
   return ok;
 }
@@ -682,14 +689,30 @@ async function handleOpenFolder() {
 async function openRecentByIndex(index: number) {
   const folder = recentFoldersStore.folders[index];
   if (folder) {
-    await openWorkspaceByPath(folder.path);
+    await openWorkspaceByPath(folder.path, true);
   }
 }
 
 async function openRecentFileByIndex(index: number) {
   const file = recentFilesStore.files[index];
   if (file) {
-    await handleOpenFile(file.path);
+    await openRecentFile(file.path);
+  }
+}
+
+/**
+ * 从历史记录打开文件：失败时删除该条历史并给出提示。
+ * 侧栏「最近打开的文件」也复用此入口，保证两端行为一致。
+ */
+async function openRecentFile(path: string) {
+  // 历史打开失败时由这里统一提示，抑制 openDocumentWithPrompt 内部弹框
+  const ok = await documentSession.openDocumentWithPrompt(path, true, true);
+  if (!ok) {
+    await recentFilesStore.remove(path);
+    void showDialogMessage(`无法打开历史记录中的文件：${path}`, {
+      title: '打开历史记录失败',
+      kind: 'error',
+    });
   }
 }
 
@@ -1301,9 +1324,9 @@ onUnmounted(() => {
           @search-submit="submitWorkspaceSearch"
           @search-close="closeWorkspaceSearch"
           @open-folder="handleOpenFolder"
-          @open-recent="openWorkspaceByPath"
+          @open-recent="(p) => openWorkspaceByPath(p, true)"
           @open-file="(p) => handleOpenFile(p, false)"
-          @open-recent-file="handleOpenFile"
+          @open-recent-file="openRecentFile"
           @open-image="handleOpenImage"
           @toggle-dir="toggleDir"
           @open-file-in-new-window="handleOpenNewWindow"

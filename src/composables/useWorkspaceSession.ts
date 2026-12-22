@@ -134,7 +134,7 @@ export function useWorkspaceSession(options: WorkspaceSessionOptions) {
 
   const flatFiles = computed(() => flatAllNodes.value.filter((node) => !node.is_dir));
 
-  async function loadWorkspace(rootPath: string) {
+  async function loadWorkspace(rootPath: string, silentOnError = false) {
     try {
       const entries = await listWorkspaceEntries(rootPath);
       rootFolder.value = rootPath;
@@ -151,7 +151,9 @@ export function useWorkspaceSession(options: WorkspaceSessionOptions) {
       return true;
     } catch (error) {
       console.error('Failed to load workspace:', error);
-      await message(`读取文件夹失败: ${String(error)}`, { title: '错误', kind: 'error' });
+      if (!silentOnError) {
+        await message(`读取文件夹失败: ${String(error)}`, { title: '错误', kind: 'error' });
+      }
       return false;
     }
   }

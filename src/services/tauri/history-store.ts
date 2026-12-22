@@ -70,6 +70,16 @@ function trimmedFolders(list: RecentFolder[]): RecentFolder[] {
   return list.slice(0, MAX_RECENT_FOLDERS);
 }
 
+export async function removeRecentFolder(path: string): Promise<void> {
+  const history = await readHistory();
+  await writeHistory({
+    ...history,
+    recentFolders: trimmedFolders(
+      parseEntries(history.recentFolders).filter((item) => item.path !== path),
+    ),
+  });
+}
+
 export async function clearRecentFolders(): Promise<void> {
   const history = await readHistory();
   await writeHistory({ ...history, recentFolders: [] });
@@ -88,6 +98,16 @@ export async function addRecentFile(path: string, name: string): Promise<void> {
   await writeHistory({
     ...history,
     recentFiles: filtered.slice(0, MAX_RECENT_FILES),
+  });
+}
+
+export async function removeRecentFile(path: string): Promise<void> {
+  const history = await readHistory();
+  await writeHistory({
+    ...history,
+    recentFiles: parseEntries(history.recentFiles)
+      .filter((item) => item.path !== path)
+      .slice(0, MAX_RECENT_FILES),
   });
 }
 

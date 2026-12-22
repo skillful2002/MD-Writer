@@ -156,7 +156,7 @@ export function useDocumentSession(options: DocumentSessionOptions = {}) {
    * 打开文件：同路径已有标签则激活（脏标签不从盘刷新，避免覆盖未保存内容），
    * 否则新建标签并读盘。多标签后不再需要「当前文档脏 → 询问放弃」这一步。
    */
-  async function openDocumentWithPrompt(path: string, recordAsRecent = false) {
+  async function openDocumentWithPrompt(path: string, recordAsRecent = false, silentOnError = false) {
     const existing = tabsStore.findTabByPath(path);
     if (existing) {
       // 同路径已有标签：走统一激活流程，切换前先检查外部修改。
@@ -182,7 +182,7 @@ export function useDocumentSession(options: DocumentSessionOptions = {}) {
       return false;
     }
 
-    const loaded = await loadDocumentIntoTab(id, path);
+    const loaded = await loadDocumentIntoTab(id, path, true, silentOnError);
     if (!loaded) {
       // 新开出来的标签读盘失败：撤掉空标签，避免留下空白占位
       if (created) tabsStore.removeTab(id);

@@ -3,6 +3,7 @@ import {
   addRecentFile as persistAddRecentFile,
   clearRecentFiles as persistClearRecentFiles,
   getRecentFiles,
+  removeRecentFile as persistRemoveRecentFile,
   type RecentFile,
 } from '../services/tauri/history-store';
 
@@ -51,6 +52,16 @@ export const useRecentFilesStore = defineStore('recentFiles', {
         await persistClearRecentFiles();
       } catch (error) {
         console.error('[RecentFiles] 清除历史失败:', error);
+      }
+    },
+
+    /** 打开失败时移除指定路径的历史记录（同步持久化）。 */
+    async remove(path: string) {
+      this.files = this.files.filter((file) => file.path !== path);
+      try {
+        await persistRemoveRecentFile(path);
+      } catch (error) {
+        console.error('[RecentFiles] 移除历史失败:', error);
       }
     },
   },
