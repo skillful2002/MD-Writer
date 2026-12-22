@@ -1,7 +1,14 @@
-import { describe, expect, it } from 'vitest';
+// @vitest-environment happy-dom
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Schema } from '@tiptap/pm/model';
 import { EditorState, TextSelection } from '@tiptap/pm/state';
-import { SELECTION_ANCHOR_CLASS, buildSelectionDecorations } from '../selection-background';
+import { Editor } from '@tiptap/vue-3';
+import StarterKit from '@tiptap/starter-kit';
+import {
+  SELECTION_ANCHOR_CLASS,
+  SelectionBackground,
+  buildSelectionDecorations,
+} from '../selection-background';
 
 /**
  * 选中背景扩展单元测试：用最小 schema 验证 decoration 范围精确覆盖选区相交的
@@ -125,5 +132,82 @@ describe('selection background decorations', () => {
     expect(found.length).toBe(2); // p1 整块 + codeBlock 相交部分
     const ranges = found.map((d) => `${d.from}-${d.to}`);
     expect(ranges).toEqual(['23-41', '43-52']);
+  });
+});
+
+describe('selection background overlay / 多标签', () => {
+  const editors: Editor[] = [];
+  const panes: HTMLElement[] = [];
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    editors.splice(0).forEach((editor) => editor.destroy());
+    panes.splice(0).forEach((pane) => pane.remove());
+  });
+
+  function makeEditor(content: string): { pane: HTMLElement; editor: Editor } {
+    // 模拟真实结构：tab-pane > mk-editor > ProseMirror dom
+    // 非活动 pane 由 CSS 加 visibility:hidden，overlay 必须继承它。
+    const pane = document.createElement('div');
+    pane.className = 'tab-pane';
+    const mount = document.createElement('div');
+    mount.className = 'mk-editor';
+    pane.appendChild(mount);
+    document.body.appendChild(pane);
+    panes.push(pane);
+
+    const editor = new Editor({
+      element: mount,
+      extensions: [StarterKit, SelectionBackground],
+      content,
+    });
+    editors.push(editor);
+    return { pane, editor };
+  }
+
+  function selectRange(editor: Editor, from: number, to: number) {
+    editor.commands.setTextSelection({ from, to });
+    // 插件的 overlay 在 requestAnimationFrame 中重绘。
+    return new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+  }
+
+  it('overlay 留在自己的 tab-pane 内，不写内联 visibility，不浮到别的标签上', async () => {
+    vi.spyOn(window, 'getComputedStyle').mockReturnValue({
+      overflowY: 'visible',
+      paddingRight: '24px',
+    } as CSSStyleDeclaration);
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
+      top: 40,
+      bottom: 240,
+      left: 0,
+      right: 300,
+      width: 300,
+      height: 200,
+    } as DOMRect);
+
+    const a = makeEditor('<p>first tab</p>');
+    const b = makeEditor('<p>second tab</p>');
+
+    await selectRange(a.editor, 1, 6);
+    const overlayA = a.pane.querySelector<HTMLElement>('.mk-selection-overlay');
+    expect(overlayA).not.toBeNull();
+    expect(overlayA!.closest('.tab-pane')).toBe(a.pane);
+    expect(overlayA!.style.visibility).toBe('');
+    expect(a.pane.querySelectorAll('.mk-selection-row').length).toBeGreaterThan(0);
+
+    // 切到 B 并选中内容：B 的 overlay 归属 B，A 的 overlay 仍留在 A 的 pane。
+    await selectRange(b.editor, 1, 7);
+    const overlayB = b.pane.querySelector<HTMLElement>('.mk-selection-overlay');
+    expect(overlayB).not.toBeNull();
+    expect(overlayB).not.toBe(overlayA);
+    expect(overlayB!.closest('.tab-pane')).toBe(b.pane);
+    expect(overlayB!.style.visibility).toBe('');
+    expect(overlayA!.parentElement).toBe(a.pane.querySelector('.mk-editor'));
+    expect(a.pane.contains(overlayB)).toBe(false);
+
+    // 销毁 B 只移除 B 的 overlay，A 不受影响。
+    b.editor.destroy();
+    expect(b.pane.querySelector('.mk-selection-overlay')).toBeNull();
+    expect(a.pane.querySelector('.mk-selection-overlay')).not.toBeNull();
   });
 });

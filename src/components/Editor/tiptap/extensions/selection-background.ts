@@ -25,6 +25,10 @@ const ROW_CLASS = 'mk-selection-row';
  *
  * overlay 用半透明主题色且 pointer-events:none，铺在文字之上也不会遮挡内容；
  * ::selection 保持透明，避免原生高亮与 overlay 双重着色。
+ *
+ * overlay 挂在编辑器自己的容器里、随所在 tab-pane 的 visibility 一起隐藏：
+ * 多标签各实例常驻，非活动 pane 只是 visibility:hidden，挂 body 会继承不到
+ * 隐藏状态，切到别的标签后旧标签的选中背景仍浮在新标签上。
  */
 export function buildSelectionDecorations(
   doc: import('@tiptap/pm/model').Node,
@@ -175,6 +179,7 @@ function measureRows(view: EditorView): RowRect[] {
 function renderOverlay(handle: OverlayHandle): void {
   handle.raf = null;
   const { root, view } = handle;
+  ensureOverlayHost(handle);
   root.replaceChildren();
   if (view.state.selection.empty || !view.dom.isConnected) return;
 
@@ -197,7 +202,10 @@ function scheduleRender(handle: OverlayHandle): void {
 function createOverlay(view: EditorView): OverlayHandle {
   const root = document.createElement('div');
   root.className = OVERLAY_CLASS;
-  document.body.appendChild(root);
+  // 与 line-focus 的代码行高亮同理：挂到编辑器自己的容器，让 overlay 继承
+  // tab-pane 的 visibility；绝不写内联 visibility，否则会覆盖继承的 hidden。
+  const host = view.dom.parentElement ?? document.body;
+  host.appendChild(root);
 
   const handle: OverlayHandle = {
     view,
@@ -229,6 +237,18 @@ function createOverlay(view: EditorView): OverlayHandle {
   };
 
   return handle;
+}
+
+/**
+ * Tiptap 创建时 view.dom 可能还在游离的临时容器里（EditorContent 随后才搬入
+ * .mk-editor）。DOM 落地后把 overlay 跟到编辑器当前容器，确保它始终处于
+ * 对应 tab-pane 内。
+ */
+function ensureOverlayHost(handle: OverlayHandle): void {
+  const host = handle.view.dom.parentElement ?? document.body;
+  if (handle.root.parentElement !== host) {
+    host.appendChild(handle.root);
+  }
 }
 
 function destroyOverlay(handle: OverlayHandle): void {
