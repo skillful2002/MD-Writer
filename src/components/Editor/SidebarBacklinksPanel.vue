@@ -20,6 +20,8 @@ const props = defineProps<{
 const emit = defineEmits<{
   /** 文件名 / 说明 / 行号点击：打开对应文件并定位到引用所在行。 */
   (e: 'open-file', path: string, line: number): void;
+  /** 出链行号点击：在当前文档内跳转到该行，不打开目标文件。 */
+  (e: 'jump-to-line', line: number): void;
   (e: 'create-target', rawTarget: string, directory: string): void;
 }>();
 
@@ -81,6 +83,11 @@ function openIncoming(item: ResolvedOccurrence) {
 /** 出链的说明指向被引用文件；未解析时没有可打开的目标。 */
 function openOutgoing(item: ResolvedOccurrence) {
   if (item.resolvedPath) emit('open-file', item.resolvedPath, item.line);
+}
+
+/** 出链行号指向当前文档中链接所在行，直接在当前编辑器定位。 */
+function jumpToCurrentLine(line: number) {
+  emit('jump-to-line', line);
 }
 
 function createTarget(item: ResolvedOccurrence) {
@@ -209,8 +216,8 @@ const isEmpty = computed(
               <button
                 type="button"
                 class="backlink-line-button"
-                :title="`打开 ${group.label} 的第 ${item.line} 行`"
-                @click="openOutgoing(item)"
+                :title="`跳转到当前文档的第 ${item.line} 行`"
+                @click="jumpToCurrentLine(item.line)"
               >
                 {{ item.line }}
               </button>

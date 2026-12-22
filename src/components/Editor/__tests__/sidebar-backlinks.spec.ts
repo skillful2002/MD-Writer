@@ -31,6 +31,7 @@ function mountPanel(props: {
   truncated?: boolean;
   handlers?: {
     openFile?: (path: string, line: number) => void;
+    jumpToLine?: (line: number) => void;
     createTarget?: (rawTarget: string, directory: string) => void;
   };
 }) {
@@ -50,6 +51,7 @@ function mountPanel(props: {
       h(SidebarBacklinksPanel, {
         ...state,
         'onOpenFile': props.handlers?.openFile,
+        'onJumpToLine': props.handlers?.jumpToLine,
         'onCreateTarget': props.handlers?.createTarget,
       }),
   });
@@ -94,6 +96,26 @@ describe('SidebarBacklinksPanel', () => {
 
     expect(openFile).toHaveBeenCalledTimes(3);
     expect(openFile).toHaveBeenCalledWith('/ws/Source.md', 12);
+  });
+
+  it('jumps to the current document line on outgoing line number, and opens target from description', async () => {
+    const openFile = vi.fn();
+    const jumpToLine = vi.fn();
+    const { host: container } = mountPanel({
+      incoming: [],
+      outgoing: [occurrence('/ws/Current.md', 'Target', 7)],
+      unresolved: [],
+      handlers: { openFile, jumpToLine },
+    });
+    await nextTick();
+
+    expect(container?.textContent).toContain('出链 (1)');
+    buttons(container!, '7')[0].click();
+    expect(jumpToLine).toHaveBeenCalledWith(7);
+    expect(openFile).not.toHaveBeenCalled();
+
+    buttons(container!, 'Target')[0].click();
+    expect(openFile).toHaveBeenCalledWith('/ws/Target.md', 7);
   });
 
   it('offers creation for unresolved links', async () => {

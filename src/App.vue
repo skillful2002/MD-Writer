@@ -381,6 +381,12 @@ const {
 
 const isGraphOpen = ref(false);
 
+/** 右栏标签上的计数：入链、出链都显示，数量为 0 的省略，都为 0 时不带括号。 */
+const backlinkCountsLabel = computed(() => {
+  const counts = [linkIndex.incoming.length, linkIndex.outgoing.length].filter((n) => n > 0);
+  return counts.length > 0 ? `(${counts.join('/')})` : '';
+});
+
 function openGraph() {
   if (!rootFolder.value) return;
   scheduleLinkRefresh(0);
@@ -1502,7 +1508,7 @@ onUnmounted(() => {
             :style="showBacklinks ? { background: 'var(--hover-bg)' } : { color: 'var(--muted-color)' }"
             @click="switchPanelTab('backlinks')"
           >
-            反向链接 ({{ linkIndex.incoming.length }})
+            反向链接{{ backlinkCountsLabel }}
           </button>
           <button
             type="button"
@@ -1532,6 +1538,7 @@ onUnmounted(() => {
           :error="linkIndex.error"
           :truncated="linkIndex.index.truncated"
           @open-file="handleLinkNavigate"
+          @jump-to-line="confirmGotoLine"
           @create-target="handleCreateLinkTarget"
         />
       </aside>
