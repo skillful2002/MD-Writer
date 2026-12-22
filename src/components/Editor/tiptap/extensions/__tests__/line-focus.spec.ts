@@ -93,8 +93,8 @@ describe('LineFocus 代码块 overlay', () => {
 
     const overlay = document.body.querySelector<HTMLElement>('.mk-code-line-highlight');
     expect(overlay).not.toBeNull();
-    expect(overlay!.style.top).toBe('52px');
-    expect(overlay!.style.height).toBe('20px');
+    expect(overlay!.style.top).toBe('50px');
+    expect(overlay!.style.height).toBe('24px');
   });
 
   it('第二行未换行时只覆盖一行，不会因前置换行多出一行', () => {
@@ -111,8 +111,8 @@ describe('LineFocus 代码块 overlay', () => {
 
     const overlay = document.body.querySelector<HTMLElement>('.mk-code-line-highlight');
     expect(overlay).not.toBeNull();
-    expect(overlay!.style.top).toBe('72px');
-    expect(overlay!.style.height).toBe('20px');
+    expect(overlay!.style.top).toBe('70px');
+    expect(overlay!.style.height).toBe('24px');
   });
 
   it('逻辑行自身软换行时覆盖全部视觉行', () => {
@@ -133,8 +133,8 @@ describe('LineFocus 代码块 overlay', () => {
 
     const overlay = document.body.querySelector<HTMLElement>('.mk-code-line-highlight');
     expect(overlay).not.toBeNull();
-    expect(overlay!.style.top).toBe('52px');
-    expect(overlay!.style.height).toBe('40px');
+    expect(overlay!.style.top).toBe('50px');
+    expect(overlay!.style.height).toBe('44px');
   });
 
   it('前置逻辑行软换行时，定位以当前行的真实矩形为准', () => {
@@ -152,7 +152,118 @@ describe('LineFocus 代码块 overlay', () => {
 
     const overlay = document.body.querySelector<HTMLElement>('.mk-code-line-highlight');
     expect(overlay).not.toBeNull();
-    expect(overlay!.style.top).toBe('92px');
-    expect(overlay!.style.height).toBe('20px');
+    expect(overlay!.style.top).toBe('90px');
+    expect(overlay!.style.height).toBe('24px');
+  });
+
+  it('两个编辑器各有独立 overlay：旧 tab 不会被最后打开的 tab 抢走高亮', () => {
+    stubComputedStyle();
+
+    // tab A：第二行，52 + 20 = 72
+    const mountA = makeEditor('<pre><code>line1\nline2</code></pre>');
+    mounts.push(mountA);
+    const editorA = editors[editors.length - 1];
+    const preA = editorA.view.dom.querySelector('pre')!;
+    preA.getBoundingClientRect = () => rect(PRE_TOP, 200);
+    stubRangeRects([{ top: 72, bottom: 92 }]);
+    editorA.commands.setTextSelection(9);
+    refresh(editorA);
+
+    // tab B：第一行，52
+    const mountB = makeEditor('<pre><code>line1\nline2</code></pre>');
+    mounts.push(mountB);
+    const editorB = editors[editors.length - 1];
+    const preB = editorB.view.dom.querySelector('pre')!;
+    preB.getBoundingClientRect = () => rect(PRE_TOP, 200);
+    stubRangeRects([{ top: 52, bottom: 72 }]);
+    editorB.commands.setTextSelection(3);
+    refresh(editorB);
+
+    const overlayA = mountA.querySelector<HTMLElement>('.mk-code-line-highlight');
+    const overlayB = mountB.querySelector<HTMLElement>('.mk-code-line-highlight');
+    expect(overlayA).not.toBeNull();
+    expect(overlayB).not.toBeNull();
+    expect(overlayA).not.toBe(overlayB);
+    expect(overlayA!.style.top).toBe('70px');
+    expect(overlayB!.style.top).toBe('50px');
+    // overlay 挂在各自的编辑器容器里，不是 body：隐藏 tab 时会被一起隐藏。
+    expect(overlayA!.parentElement).toBe(mountA);
+    expect(overlayB!.parentElement).toBe(mountB);
+    expect(document.body.querySelectorAll('.mk-code-line-highlight')).toHaveLength(2);
+    // 关键：overlay 不能内联设置 visibility，否则会覆盖父级 tab-pane 的
+    // visibility:hidden，导致隐藏 tab 的高亮条浮在活动 tab 上。
+    expect(overlayA!.style.visibility).toBe('');
+    expect(overlayB!.style.visibility).toBe('');
+
+    // 关闭 tab B 只销毁它自己的 overlay，A 不受影响。
+    editorB.destroy();
+    expect(mountB.querySelector('.mk-code-line-highlight')).toBeNull();
+    expect(mountA.querySelector('.mk-code-line-highlight')).not.toBeNull();
+  });
+
+  it('非活动 tab-pane 内的 overlay 不内联 visibility，随 pane 一起隐藏', () => {
+    stubComputedStyle();
+
+    // 模拟真实 DOM：tab-pane > mk-editor(editor 容器)
+    const pane = document.createElement('div');
+    pane.className = 'tab-pane';
+    const mount = document.createElement('div');
+    pane.appendChild(mount);
+    document.body.appendChild(pane);
+    mounts.push(pane);
+
+    const editor = new Editor({
+      element: mount,
+      extensions: [
+        StarterKit.configure({ codeBlock: false }),
+        CustomCodeBlock,
+        LineFocus.configure({ isEnabled: () => true }),
+      ],
+      content: '<pre><code>line1\nline2</code></pre>',
+    });
+    editors.push(editor);
+    const pre = editor.view.dom.querySelector('pre')!;
+    pre.getBoundingClientRect = () => rect(PRE_TOP, 200);
+    stubRangeRects([{ top: 52, bottom: 72 }]);
+
+    editor.commands.setTextSelection(3);
+    refresh(editor);
+
+    const overlay = mount.querySelector<HTMLElement>('.mk-code-line-highlight');
+    expect(overlay).not.toBeNull();
+    // overlay 必须在 pane 内部，且不能内联 visibility——否则会覆盖
+    // .tab-pane:not(.is-active) 的 visibility:hidden，浮到活动 tab 上。
+    expect(overlay!.closest('.tab-pane')).toBe(pane);
+    expect(overlay!.style.visibility).toBe('');
+  });
+
+  it('窗口滚动后各 overlay 仍留在自己的编辑器容器内', async () => {
+    stubComputedStyle();
+
+    const mountA = makeEditor('<pre><code>line1\nline2</code></pre>');
+    mounts.push(mountA);
+    const editorA = editors[editors.length - 1];
+    const preA = editorA.view.dom.querySelector('pre')!;
+    preA.getBoundingClientRect = () => rect(PRE_TOP, 200);
+
+    const mountB = makeEditor('<pre><code>line1\nline2</code></pre>');
+    mounts.push(mountB);
+    const editorB = editors[editors.length - 1];
+    const preB = editorB.view.dom.querySelector('pre')!;
+    preB.getBoundingClientRect = () => rect(PRE_TOP + 60, 200);
+    stubRangeRects([{ top: 52, bottom: 72 }]);
+
+    editorA.commands.setTextSelection(3);
+    editorB.commands.setTextSelection(3);
+    refresh(editorA);
+    refresh(editorB);
+
+    window.dispatchEvent(new Event('scroll'));
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+
+    expect(mountA.querySelector('.mk-code-line-highlight')).not.toBeNull();
+    expect(mountB.querySelector('.mk-code-line-highlight')).not.toBeNull();
+    // 滚动只重算各自的 view，不会把 tab B 的 overlay 挪到 body 或 A 上。
+    expect(document.body.querySelectorAll('.mk-code-line-highlight')).toHaveLength(2);
   });
 });

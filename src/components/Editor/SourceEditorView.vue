@@ -33,12 +33,14 @@ const caretVisualHeight = ref(28);
 const sourceScrollTop = ref(0);
 const sourcePaddingInline = ref(16);
 const caretMirrorStyle = ref<Record<string, string>>({});
+// 当前行高亮条上下各向外扩 2px，避免背景贴着文字上下边缘。打字机滚动仍用原始行框计算。
+const LINE_HIGHLIGHT_PADDING_Y = 2;
 const highlightStyle = computed<Record<string, string>>(() => ({
   position: 'absolute',
-  top: `${caretVisualTop.value - sourceScrollTop.value}px`,
+  top: `${caretVisualTop.value - sourceScrollTop.value - LINE_HIGHLIGHT_PADDING_Y}px`,
   left: `${sourcePaddingInline.value}px`,
   right: `${sourcePaddingInline.value}px`,
-  height: `${caretVisualHeight.value}px`,
+  height: `${caretVisualHeight.value + LINE_HIGHLIGHT_PADDING_Y * 2}px`,
 }));
 // 有选区时隐藏当前行灰底，让选区背景自己显示。
 const hasSelection = ref(false);
@@ -554,9 +556,9 @@ defineExpose({
   z-index: 1;
 }
 
-/* 深色模式下高亮提亮，保证在深色背景上的辨识度 */
+/* 深色模式：与富文本当前行一致，用中性冷灰，和蓝色选区拉开色相与明度差异。 */
 html.dark .source-line-highlight-layer {
-  background-color: rgba(205, 214, 244, 0.07);
+  background-color: rgba(148, 163, 184, 0.13);
 }
 
 /* 选区颜色保持蓝色且比当前行更深；::selection 之上的镜像层只画中性色，

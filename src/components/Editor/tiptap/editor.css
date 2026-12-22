@@ -569,9 +569,9 @@ html.dark .tiptap-editor mark {
   pointer-events: none;
 }
 
-/* 深色模式下高亮提亮 */
+/* 深色模式：与正文当前行一致，用中性冷灰替代靛蓝，和蓝色选区拉开色相差异。 */
 html.dark .mk-code-line-highlight {
-  background-color: rgba(129, 140, 248, 0.24);
+  background-color: rgba(148, 163, 184, 0.15);
 }
 
 .tiptap-editor pre code {

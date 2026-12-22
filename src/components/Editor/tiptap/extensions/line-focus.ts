@@ -81,7 +81,7 @@ function buildDecorations(
  * 代码块内「当前行」高亮：ProseMirror 的 code_block 是一个整体节点，
  * 行与行之间没有节点边界，无法用 decoration 做行级高亮。
  *
- * 高亮条用 fixed 定位挂在 body 上，坐标直接取自 pre 的视口矩形，
+ * 高亮条用 fixed 定位挂在编辑器的 DOM 容器内，坐标直接取自 pre 的视口矩形，
  * 不依赖任何定位上下文。原因有两个：
  * - 不能挂进 pre：pre 在 PM 的 DOM 同步范围内，多余的子节点会被清掉
  *   （高亮「出现后消失」）。
@@ -89,14 +89,26 @@ function buildDecorations(
  *   更外层祖先定位，位置整体偏移且滚动时不跟内容走。
  * fixed 方案下滚动与尺寸变化由 scroll / resize 监听驱动重算。
  *
+ * 多标签是 keep-alive 多编辑器实例，因此 overlay 及其全部游标/监听状态必须
+ * 属于单个 EditorView。反过来，挂到编辑器自己的容器而非 body，可让隐藏 tab
+ * 的 overlay 随 `.tab-pane:not(.is-active)` 一起隐藏，避免浮在其他 tab 上。
+ *
  * 代码行可能因过长而软换行，此时一个逻辑行占多个视觉行。高亮必须覆盖
  * 整行的所有视觉行（不只是光标所在的那一行），位置由逻辑行首尾的
  * 真实坐标（coordsAtPos）决定，不能用 lineIndex * lineHeight 推算。
  */
-const codeLineOverlay: {
-  el: HTMLElement | null;
+
+interface CodeLineOverlayHandle {
+  view: EditorView;
+  root: HTMLDivElement;
   targetPos: number | null;
-} = { el: null, targetPos: null };
+  lastCursorPos: number;
+  raf: number | null;
+  resizeObserver: ResizeObserver | null;
+  classObserver: MutationObserver | null;
+  cleanupListeners: (() => void) | null;
+  observedPre: HTMLElement | null;
+}
 
 /** 光标所在逻辑行的起止文档位置（起止包含换行前的全部内容）。 */
 function resolveCodeLineRange(
@@ -113,25 +125,70 @@ function resolveCodeLineRange(
   const lineEnd = nextBreak === -1 ? text.length : nextBreak;
   return { from: contentStart + lineStart, to: contentStart + lineEnd };
 }
-let currentView: EditorView | null = null;
-let lastCursorPos = -1;
-let listening = false;
 
-function clearCodeLineOverlay() {
-  codeLineOverlay.el?.remove();
-  codeLineOverlay.el = null;
-  codeLineOverlay.targetPos = null;
+function createOverlayHandle(view: EditorView): CodeLineOverlayHandle {
+  const root = document.createElement('div');
+  root.className = 'mk-code-line-highlight';
+  // 挂到编辑器自己的容器：fixed 定位不受普通容器影响，但隐藏 tab 会连带隐藏它。
+  const host = view.dom.parentElement ?? document.body;
+  host.appendChild(root);
+
+  const handle: CodeLineOverlayHandle = {
+    view,
+    root,
+    targetPos: null,
+    lastCursorPos: -1,
+    raf: null,
+    resizeObserver: null,
+    classObserver: null,
+    cleanupListeners: null,
+    observedPre: null,
+  };
+
+  const reposition = () => scheduleReposition(handle);
+  const onScroll = () => reposition();
+  window.addEventListener('scroll', onScroll, { capture: true, passive: true });
+  window.addEventListener('resize', onScroll, { passive: true });
+  handle.resizeObserver = new ResizeObserver(reposition);
+  handle.classObserver = new MutationObserver(reposition);
+  handle.classObserver.observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ['class'],
+  });
+  handle.cleanupListeners = () => {
+    window.removeEventListener('scroll', onScroll, { capture: true });
+    window.removeEventListener('resize', onScroll);
+  };
+
+  return handle;
 }
 
-function repositionOverlay() {
-  if (!currentView) return;
-  updateCodeLineOverlay(currentView, currentView.state, true);
+function destroyOverlayHandle(handle: CodeLineOverlayHandle | null): void {
+  if (!handle) return;
+  if (handle.raf !== null) cancelAnimationFrame(handle.raf);
+  handle.cleanupListeners?.();
+  handle.resizeObserver?.disconnect();
+  handle.classObserver?.disconnect();
+  handle.root.remove();
+}
+
+function clearCodeLineOverlay(handle: CodeLineOverlayHandle) {
+  handle.root.remove();
+  handle.targetPos = null;
+}
+
+/** 合并同一帧内的多次布局变化，避免滚动/观察器回调重复测量。 */
+function scheduleReposition(handle: CodeLineOverlayHandle) {
+  if (handle.raf !== null) return;
+  handle.raf = requestAnimationFrame(() => {
+    handle.raf = null;
+    updateCodeLineOverlay(handle, handle.view.state, true);
+  });
 }
 
 /** 找到编辑器的滚动容器（mk-editor 或首个 overflowY auto/scroll 的祖先）。 */
-function findScroller(): HTMLElement | null {
-  if (!currentView) return null;
-  let el: HTMLElement | null = currentView.dom.parentElement;
+function findScroller(view: EditorView): HTMLElement | null {
+  let el: HTMLElement | null = view.dom.parentElement;
   while (el && el !== document.body) {
     const ov = getComputedStyle(el).overflowY;
     if (ov === 'auto' || ov === 'scroll') return el;
@@ -141,35 +198,29 @@ function findScroller(): HTMLElement | null {
 }
 
 /**
+ * Tiptap 创建时 view.dom 可能还在游离的临时容器里（EditorContent 随后才搬入
+ * .mk-editor）。DOM 落地后把 overlay 跟到编辑器当前容器，这样它才能继承
+ * tab-pane 的 visibility，隐藏 tab 时自动隐藏。
+ */
+function ensureOverlayHost(handle: CodeLineOverlayHandle): void {
+  const host = handle.view.dom.parentElement ?? document.body;
+  if (handle.root.parentElement !== host) {
+    host.appendChild(handle.root);
+  }
+}
+
+/**
  * 滚动、窗口尺寸、以及「阅读模式切换」都会让 fixed 坐标失效：
  * 阅读模式收窄内容区会让文本重排，代码块整体位移，但窗口尺寸并未变化，
  * 所以除了 scroll/resize 还要盯住布局 —— 用 ResizeObserver 观察代码块自身，
  * 并监听 html 的 class 变化（focus-mode 切换）。
  */
-let layoutObserver: ResizeObserver | null = null;
-let observedPre: HTMLElement | null = null;
-let classObserver: MutationObserver | null = null;
-
-function ensureListeners(pre: HTMLElement) {
-  if (!listening) {
-    listening = true;
-    window.addEventListener('scroll', repositionOverlay, { capture: true, passive: true });
-    window.addEventListener('resize', repositionOverlay, { passive: true });
-    layoutObserver = new ResizeObserver(() => repositionOverlay());
-    classObserver = new MutationObserver(() => {
-      // 布局在这一帧之后才稳定，等两帧再量
-      requestAnimationFrame(() => requestAnimationFrame(repositionOverlay));
-    });
-    classObserver.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ['class'],
-    });
-  }
+function ensureListeners(handle: CodeLineOverlayHandle, pre: HTMLElement) {
   // 代码块重渲染后是新的 DOM 节点，需要改观察目标
-  if (observedPre !== pre) {
-    if (observedPre) layoutObserver?.unobserve(observedPre);
-    observedPre = pre;
-    layoutObserver?.observe(pre);
+  if (handle.observedPre !== pre) {
+    if (handle.observedPre) handle.resizeObserver?.unobserve(handle.observedPre);
+    handle.observedPre = pre;
+    handle.resizeObserver?.observe(pre);
   }
 }
 
@@ -222,16 +273,17 @@ export function measureCaretRow(
   return { lineTop, lineBottom };
 }
 
-function updateCodeLineOverlay(view: EditorView | null, state: EditorState, force = false) {
+function updateCodeLineOverlay(handle: CodeLineOverlayHandle, state: EditorState, force = false) {
+  const view = handle.view;
   const cursorPos = state.selection.from;
-  if (!force && cursorPos === lastCursorPos && codeLineOverlay.el?.isConnected) {
+  if (!force && cursorPos === handle.lastCursorPos && handle.root.isConnected) {
     return;
   }
-  lastCursorPos = cursorPos;
+  handle.lastCursorPos = cursorPos;
 
   // 选区存在时当前行由选区背景负责，隐藏代码块光标行高亮，避免两套高亮叠加。
   if (!state.selection.empty) {
-    clearCodeLineOverlay();
+    clearCodeLineOverlay(handle);
     return;
   }
 
@@ -242,37 +294,32 @@ function updateCodeLineOverlay(view: EditorView | null, state: EditorState, forc
     if (state.doc.nodeAt(blockPos)?.type.name === 'codeBlock') targetPos = blockPos;
   }
 
-  if (codeLineOverlay.targetPos !== targetPos || !codeLineOverlay.el) {
-    clearCodeLineOverlay();
-    if (targetPos === null || !view) return;
-    codeLineOverlay.targetPos = targetPos;
+  if (handle.targetPos !== targetPos || !handle.root.isConnected) {
+    clearCodeLineOverlay(handle);
+    if (targetPos === null) return;
+    handle.targetPos = targetPos;
   }
 
-  const node = state.doc.nodeAt(targetPos!);
-  const shell = view!.nodeDOM(targetPos!);
+  const node = targetPos === null ? null : state.doc.nodeAt(targetPos);
+  const shell = targetPos === null ? null : view.nodeDOM(targetPos);
   const pre = shell instanceof HTMLElement ? shell.querySelector('pre') : null;
-  if (!node || !pre) return;
+  if (targetPos === null || !node || !pre) return;
 
-  if (!codeLineOverlay.el) {
-    const overlay = document.createElement('div');
-    overlay.className = 'mk-code-line-highlight';
-    document.body.appendChild(overlay);
-    codeLineOverlay.el = overlay;
-  }
-  ensureListeners(pre);
+  ensureOverlayHost(handle);
+  ensureListeners(handle, pre);
 
-  const lineRange = resolveCodeLineRange(state.doc, targetPos!, cursorPos);
+  const lineRange = resolveCodeLineRange(state.doc, targetPos, cursorPos);
   const preRect = pre.getBoundingClientRect();
   const { lineTop, lineBottom } = measureCaretRow(
-    view!,
+    view,
     cursorPos,
-    targetPos!,
+    targetPos,
     node,
     pre,
     preRect,
     lineRange,
   );
-  const overlay = codeLineOverlay.el!;
+  const overlay = handle.root;
   overlay.style.position = 'fixed';
   // 只用 pre 的可见区域做基准：pre 内部横向滚动时高亮条不应跟着移动。
   overlay.style.left = `${preRect.left}px`;
@@ -281,20 +328,25 @@ function updateCodeLineOverlay(view: EditorView | null, state: EditorState, forc
   // fixed 元素不参与任何祖先的 overflow 裁剪，所以裁剪边界要自己算：
   // 代码块可能被滚动容器（工具栏下方）切掉一部分，高亮条必须跟着被切掉，
   // 否则会浮在工具栏上；整行都在可视区外时直接隐藏。
-  const viewport = findScroller();
+  const viewport = findScroller(view);
   const viewTop = viewport ? viewport.getBoundingClientRect().top + viewport.clientTop : 0;
   const viewBottom = viewport ? viewTop + viewport.clientHeight : window.innerHeight;
   const clipTop = Math.max(preRect.top, viewTop);
   const clipBottom = Math.min(preRect.bottom, viewBottom);
 
-  const visibleTop = Math.max(lineTop, clipTop);
-  const visibleBottom = Math.min(lineBottom, clipBottom);
+  // 上下各外扩 2px，让高亮条不完全贴着文字上下边缘，视觉上更舒展。
+  const LINE_PADDING_Y = 2;
+  const visibleTop = Math.max(lineTop, clipTop) - LINE_PADDING_Y;
+  const visibleBottom = Math.min(lineBottom, clipBottom) + LINE_PADDING_Y;
   const visible = clipBottom > clipTop && visibleBottom > visibleTop && preRect.width > 0;
   if (!visible) {
-    overlay.style.visibility = 'hidden';
+    overlay.style.display = 'none';
     return;
   }
-  overlay.style.visibility = 'visible';
+  // 只控制 display，绝不设置内联 visibility：overlay 挂在 tab-pane 内部，
+  // 需要继承 pane 的 visibility——非活动 tab 的 pane 是 visibility:hidden，
+  // overlay 会随之隐藏；一旦内联写了 visible，就会覆盖继承值浮到其他 tab 上。
+  overlay.style.display = '';
   overlay.style.top = `${visibleTop}px`;
   overlay.style.height = `${visibleBottom - visibleTop}px`;
 }
@@ -311,6 +363,8 @@ export const LineFocus = Extension.create<LineFocusOptions>({
     if (!isEnabled()) return [];
 
     const isFocusMode = () => document.documentElement.classList.contains('focus-mode');
+    // 每个 ProseMirror view 独立一份：多标签 keep-alive 时不能共享 overlay 状态。
+    let overlayHandle: CodeLineOverlayHandle | null = null;
 
     return [
       new Plugin<DecorationSet>({
@@ -331,27 +385,33 @@ export const LineFocus = Extension.create<LineFocusOptions>({
           },
         },
         view(editorView: EditorView) {
-          currentView = editorView;
+          overlayHandle = createOverlayHandle(editorView);
+          updateCodeLineOverlay(overlayHandle, editorView.state, true);
           return {
+            update(view, prevState) {
+              if (!overlayHandle) return;
+              overlayHandle.view = view;
+              if (
+                view.state.selection.eq(prevState.selection) &&
+                view.state.doc.eq(prevState.doc)
+              ) {
+                return;
+              }
+              updateCodeLineOverlay(overlayHandle, view.state);
+            },
             destroy() {
-              currentView = null;
-              clearCodeLineOverlay();
-              layoutObserver?.disconnect();
-              layoutObserver = null;
-              classObserver?.disconnect();
-              classObserver = null;
-              observedPre = null;
-              listening = false;
+              destroyOverlayHandle(overlayHandle);
+              overlayHandle = null;
             },
           };
         },
         props: {
           decorations(state) {
             if (!isEnabled()) {
-              clearCodeLineOverlay();
+              if (overlayHandle) clearCodeLineOverlay(overlayHandle);
               return DecorationSet.empty;
             }
-            updateCodeLineOverlay(currentView, state);
+            if (overlayHandle) updateCodeLineOverlay(overlayHandle, state);
             return lineFocusKey.getState(state)!;
           },
         },

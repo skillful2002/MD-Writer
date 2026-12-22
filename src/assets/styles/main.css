@@ -284,9 +284,11 @@ html.focus-mode .focus-mode-editor {
   border-radius: 6px;
 }
 
-/* 深色模式下 0.07 的靛蓝几乎与背景融为一体，提亮到明显可辨但不刺眼。 */
+/* 深色模式：当前行改用中性冷灰，比蓝色选区更沉、更暗。
+   原来当前行与选区同为靛蓝色相且浓度接近，深色下难以区分；
+   换成中性灰后，选中文字时的蓝色高亮一眼可辨。 */
 html.dark .mk-line-focus {
-  background-color: rgba(129, 140, 248, 0.22);
+  background-color: rgba(148, 163, 184, 0.13);
 }
 
 html.focus-mode .mk-line-dim {
