@@ -443,6 +443,10 @@ function handleEditorAiCommand(commandId: string) {
   void executeCommand(commandId, 'ui');
 }
 
+// AI 总开关状态：关闭时隐藏右下角 Dock 与状态栏 token 徽标。
+// 沿用 store 的兼容判定：显式 false 才是关闭，旧配置缺字段时按启用处理。
+const isAiFeatureEnabled = computed(() => aiConfigStore.config.global?.enabled !== false);
+
 // AI 用量徽标（步骤 17）：加载今日 token，会话变化时自动刷新。
 const {
   todayTokens: aiTodayTokens,
@@ -1556,7 +1560,7 @@ onUnmounted(() => {
         :image-paste-warning="imagePasteWarning"
         :external-file-warning="externalFileWarning"
         :session-warning="snapshotWarning"
-        :ai-today-tokens="aiTodayTokens"
+        :ai-today-tokens="isAiFeatureEnabled ? aiTodayTokens : 0"
         @open-about="showAbout"
       />
     </div>
@@ -1591,7 +1595,7 @@ onUnmounted(() => {
 
     <!-- AI Dock（右下角，默认收起为胶囊） -->
     <AiDock
-      v-if="activeViewMode === 'editor' && !isSourceMode"
+      v-if="isAiFeatureEnabled && activeViewMode === 'editor' && !isSourceMode"
       ref="aiDockRef"
       :editor-ref="activeEditorRef"
       :workspace-root="rootFolder"
