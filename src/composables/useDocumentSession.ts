@@ -1,10 +1,20 @@
 import { nextTick, onUnmounted, ref, watch } from 'vue';
-import { openDocument, saveDocument, type DocumentOpenResult } from '../services/tauri/document';
+import {
+  openDocument,
+  readDocumentModifiedTime,
+  saveDocument,
+  type DocumentOpenResult,
+} from '../services/tauri/document';
 import type { SaveReason } from '../services/tauri/history';
 import { normalizeTauriError } from '../services/tauri/client';
 import { confirm, message, open, save } from '../services/tauri/dialog';
 import type { WorkspaceChangedPayload } from '../services/tauri/events';
-import { MAX_OPEN_TABS, useTabsStore, type TabState } from '../stores/tabs';
+import {
+  MAX_OPEN_TABS,
+  normalizeTabContent,
+  useTabsStore,
+  type TabState,
+} from '../stores/tabs';
 import { useSettingsStore } from '../stores/settings';
 import { useRecentFilesStore } from '../stores/recentFiles';
 import { useFoldedHeadingsStore } from '../stores/foldedHeadings';
@@ -34,6 +44,15 @@ export function useDocumentSession(options: DocumentSessionOptions = {}) {
   let autoSaveIntervalId: ReturnType<typeof setInterval> | null = null;
   let autoSaveStatusTimer: ReturnType<typeof setTimeout> | null = null;
   let externalWarningTimer: ReturnType<typeof setTimeout> | null = null;
+  // 原生确认框关闭后窗口会重新获得焦点，若立即再次检查同一 mtime 会无限弹窗。
+  // 弹窗期间及关闭后的冷却窗口内跳过「窗口聚焦」触发的检查；
+  // TAB 切换是用户显式动作，不受此冷却影响。
+  let dialogOpen = false;
+  let dialogClosedAt = 0;
+  let focusCheckInFlight = false;
+  const DIALOG_FOCUS_COOLDOWN_MS = 800;
+  /** 已经就某个 (标签, mtime) 做过聚焦提示，避免对话框关闭后 focus 再问一次。 */
+  const focusPrompted = new Map<string, number>();
   // 保存防重入锁（按标签）：一次 Cmd+S 会同时触发系统菜单加速键与前端 keydown
   // 两条路径，若并发执行会在编码选择框弹出期间重复弹框、并因 mtime 竞争触发"强制覆盖"。
   // 多标签「全部保存」也可能并发命中同一标签，因此锁粒度改为标签。
@@ -140,16 +159,16 @@ export function useDocumentSession(options: DocumentSessionOptions = {}) {
   async function openDocumentWithPrompt(path: string, recordAsRecent = false) {
     const existing = tabsStore.findTabByPath(path);
     if (existing) {
-      tabsStore.activate(existing.id);
-      if (existing.isDirty) {
-        return true;
-      }
+      // 同路径已有标签：走统一激活流程，切换前先检查外部修改。
+      await requestActivateTab(existing.id);
+      return true;
     }
 
     const { id, created } = (() => {
       // 空白未命名标签直接顶替，避免打开文件后留下一个多余的空标签
       const reusableId = tabsStore.findReusableBlankTab();
       if (reusableId) {
+        // 空白标签无磁盘内容，直接激活即可；紧接着会 loadDocumentIntoTab 读盘。
         tabsStore.activate(reusableId);
         return { id: reusableId, created: false };
       }
@@ -279,6 +298,7 @@ export function useDocumentSession(options: DocumentSessionOptions = {}) {
 
     if (!tab.path) {
       // 未命名标签走另存为：先切到该标签再弹框，保证保存的是用户看到的那个文档
+      // 这是保存流程的一部分，不应再触发外部修改确认。
       if (id !== tabsStore.activeTabId) {
         tabsStore.activate(id);
         await nextTick();
@@ -298,13 +318,28 @@ export function useDocumentSession(options: DocumentSessionOptions = {}) {
     } catch (error) {
       const appError = normalizeTauriError(error);
       if (appError.code === 'document_conflict' && !force) {
-        const confirmed = await confirm('文件已被外部修改，是否强制覆盖？', {
-          title: '检测到冲突',
-          kind: 'warning',
-          okLabel: '强制覆盖',
-          cancelLabel: '取消',
-        });
-        if (!confirmed) {
+        const USE_EXTERNAL_LABEL = '使用外部更改';
+        const OVERWRITE_LABEL = '强制覆盖';
+        const CANCEL_LABEL = '取消';
+        const decision = await message(
+          `文件“${basename(path) || path}”在保存前已被外部修改。\n\n` +
+            `选择“${USE_EXTERNAL_LABEL}”将丢弃当前未保存修改并改用磁盘内容；\n` +
+            `选择“${OVERWRITE_LABEL}”会用当前内容覆盖磁盘文件；\n` +
+            `选择“${CANCEL_LABEL}”不做任何更改。`,
+          {
+            title: '检测到冲突',
+            kind: 'warning',
+            buttons: { yes: USE_EXTERNAL_LABEL, no: OVERWRITE_LABEL, cancel: CANCEL_LABEL },
+          },
+        );
+        if (decision === USE_EXTERNAL_LABEL || decision === 'yes' || decision === 'Yes') {
+          // 用户明确放弃本地修改：读入外部版本，本次保存到此结束。
+          const loaded = await loadDocumentIntoTab(id, path, false);
+          if (!loaded) return false;
+          tabsStore.markPendingExternalChange(id, false);
+          return false;
+        }
+        if (decision !== OVERWRITE_LABEL && decision !== 'no' && decision !== 'No') {
           return false;
         }
         // 直接走内部实现，避免撞上自己的防重入锁
@@ -371,7 +406,8 @@ export function useDocumentSession(options: DocumentSessionOptions = {}) {
       const occupant = tabsStore.findTabByPath(result.path);
       if (occupant && occupant.id !== current.id) {
         // 另存到另一个已打开标签的路径：内容已落盘，关闭本标签并刷新对方，
-        // 避免出现「两个标签同一路径」或对方显示旧内容
+        // 避免出现「两个标签同一路径」或对方显示旧内容。
+        // 这是应用内部明确的同步，直接激活并读盘，不走外部修改确认。
         foldedHeadingsStore.migratePath(previousPath, result.path);
         tabsStore.removeTab(current.id);
         tabsStore.activate(occupant.id);
@@ -527,7 +563,7 @@ export function useDocumentSession(options: DocumentSessionOptions = {}) {
       tabsStore.tabs.filter((tab) => tab.id !== keepId),
     );
     if (closed && !tabsStore.tabs.some((tab) => tab.id === activeBefore)) {
-      tabsStore.activate(keepId);
+      await requestActivateTab(keepId);
     }
     return closed;
   }
@@ -606,22 +642,240 @@ export function useDocumentSession(options: DocumentSessionOptions = {}) {
       return;
     }
 
-    let reloaded = 0;
-    let conflict = false;
+    // 只标记，不静默重载：是否采用磁盘版本由用户切换标签时决定。
+    // 保存后 watcher 也会报 modify，切换检查时会用 mtime + 内容比较过滤这种自触发事件。
     for (const tab of affected) {
-      if (!tab.path) continue;
-      if (tab.isDirty) {
-        conflict = true;
-        continue;
-      }
-      if (await loadDocumentIntoTab(tab.id, tab.path, false)) {
-        reloaded += 1;
+      if (tab.path) {
+        tabsStore.markPendingExternalChange(tab.id, true);
       }
     }
-    if (conflict) {
-      showExternalWarning('检测到外部修改，保存时会再次确认');
-    } else if (reloaded > 0) {
-      showExternalWarning(reloaded === 1 ? '已同步外部修改' : `已同步 ${reloaded} 个文件的外部修改`);
+    showExternalWarning(
+      affected.length === 1
+        ? '检测到外部修改，切换到该标签时可确认是否更新'
+        : `检测到 ${affected.length} 个文件的外部修改，切换标签时可确认是否更新`,
+    );
+  }
+
+  /** 统一记录弹窗生命周期，供窗口聚焦检查的冷却判断使用。 */
+  async function withDialogOpen<T>(task: () => Promise<T>): Promise<T> {
+    dialogOpen = true;
+    try {
+      return await task();
+    } finally {
+      dialogOpen = false;
+      dialogClosedAt = Date.now();
+    }
+  }
+
+  /** 干净标签的外部修改确认：更新 / 不更新。 */
+  async function confirmExternalUpdateClean(label: string): Promise<boolean> {
+    return withDialogOpen(async () => {
+      const confirmed = await confirm(`文件“${label}”已在外部修改，是否更新编辑器内容？`, {
+        title: '外部修改',
+        kind: 'warning',
+        okLabel: '更新',
+        cancelLabel: '不更新',
+      });
+      return confirmed;
+    });
+  }
+
+  /**
+   * 脏标签的外部修改确认：使用外部版本 / 保留当前修改 / 取消。
+   * 注意“更新”与“保存”互斥——选择外部版本会丢弃本地未保存修改，
+   * 绝不能先保存再更新，否则会把外部修改反向覆盖。
+   */
+  async function confirmExternalUpdateDirty(label: string): Promise<'external' | 'local' | 'cancel'> {
+    const UPDATE_LABEL = '使用外部版本';
+    const KEEP_LABEL = '保留当前修改';
+    const CANCEL_LABEL = '取消';
+    const result = await withDialogOpen(() =>
+      message(
+        `文件“${label}”已在外部修改，而当前标签也有未保存修改。\n\n` +
+          `选择“${UPDATE_LABEL}”将丢弃当前未保存修改并使用磁盘内容；\n` +
+          `选择“${KEEP_LABEL}”保留当前内容，之后保存仍会提示冲突；\n` +
+          `选择“${CANCEL_LABEL}”返回原标签。`,
+        {
+          title: '外部修改与未保存更改',
+          kind: 'warning',
+          buttons: { yes: UPDATE_LABEL, no: KEEP_LABEL, cancel: CANCEL_LABEL },
+        },
+      ),
+    );
+    if (result === UPDATE_LABEL || result === 'yes' || result === 'Yes') return 'external';
+    if (result === KEEP_LABEL || result === 'no' || result === 'No') return 'local';
+    return 'cancel';
+  }
+
+  let activationToken = 0;
+
+  /**
+   * 检查指定标签是否有待处理的外部修改，必要时让用户选择采用外部版本还是保留当前内容。
+   * 切换标签与窗口重新激活共用此逻辑，避免两处行为不一致。
+   * @param activateAfterCheck 检查完成后是否激活该标签；窗口聚焦检查传 false。
+   */
+  async function checkTabExternalChange(
+    id: string,
+    token: number,
+    activateAfterCheck: boolean,
+  ): Promise<void> {
+    const target = tabsStore.tabs.find((tab) => tab.id === id);
+    if (!target) return;
+
+    const path = target.path;
+    // 未命名标签、图片标签没有磁盘内容可比较，直接激活。
+    if (!path || target.view.viewMode === 'image') {
+      if (token === activationToken && activateAfterCheck) tabsStore.activate(id);
+      return;
+    }
+
+    let diskModifiedMs: number | null;
+    try {
+      diskModifiedMs = await readDocumentModifiedTime(path);
+    } catch (error) {
+      // 读 mtime 失败不应阻止切换：沿用 watcher 的标记，由后续保存冲突保护兜底。
+      console.warn('[tabs] 读取文件修改时间失败:', normalizeTauriError(error).message);
+      if (token === activationToken && activateAfterCheck) tabsStore.activate(id);
+      return;
+    }
+
+    const stillValid = () =>
+      token === activationToken &&
+      tabsStore.tabs.some((tab) => tab.id === id && tab.path === path);
+
+    // 同一 mtime 的忽略决定持续有效；文件再次变化（mtime 改变）时才重新提示。
+    if (diskModifiedMs !== null && diskModifiedMs === target.ignoredExternalModifiedMs) {
+      if (stillValid()) {
+        tabsStore.markPendingExternalChange(id, false);
+        if (activateAfterCheck) tabsStore.activate(id);
+      }
+      return;
+    }
+
+    if (diskModifiedMs === null) {
+      if (stillValid()) {
+        tabsStore.dropPath(path);
+        showExternalWarning('当前文件已在外部被删除，可用「另存为」保存缓冲区');
+        if (activateAfterCheck) tabsStore.activate(id);
+      }
+      return;
+    }
+
+    const mtimeChanged = diskModifiedMs !== target.lastModifiedTime;
+    let needsPrompt = mtimeChanged || target.pendingExternalChange;
+
+    // mtime 相同但 watcher 有标记：读取内容确认是不是“同 mtime 的不同内容”。
+    // 这能过滤自己保存后 watcher 回传的 modify 事件，也不会漏掉真实的同 mtime 修改。
+    if (!mtimeChanged && target.pendingExternalChange) {
+      try {
+        const disk = await openDocument(path);
+        if (stillValid()) {
+          const same = normalizeTabContent(disk.content) === normalizeTabContent(target.content);
+          if (same) {
+            tabsStore.markPendingExternalChange(id, false);
+            needsPrompt = false;
+          }
+        }
+      } catch {
+        // 读不到文件时保持提示，让用户在切换时明确选择。
+        needsPrompt = true;
+      }
+    }
+
+    if (!stillValid()) return;
+
+    if (!needsPrompt) {
+      if (activateAfterCheck) tabsStore.activate(id);
+      return;
+    }
+
+    const label = basename(path) || path;
+    if (target.isDirty) {
+      const decision = await confirmExternalUpdateDirty(label);
+      if (!stillValid()) return;
+      if (decision === 'cancel') return;
+      if (decision === 'local') {
+        tabsStore.setIgnoredExternalModifiedMs(id, diskModifiedMs);
+        if (activateAfterCheck) tabsStore.activate(id);
+        return;
+      }
+      // 使用外部版本：丢弃本地未保存内容，直接读盘替换。
+      if (!(await loadDocumentIntoTab(id, path, false))) return;
+      if (stillValid()) {
+        tabsStore.markPendingExternalChange(id, false);
+        if (activateAfterCheck) tabsStore.activate(id);
+      }
+      return;
+    }
+
+    const update = await confirmExternalUpdateClean(label);
+    if (!stillValid()) return;
+    if (!update) {
+      tabsStore.setIgnoredExternalModifiedMs(id, diskModifiedMs);
+      if (activateAfterCheck) tabsStore.activate(id);
+      return;
+    }
+    if (!(await loadDocumentIntoTab(id, path, false))) return;
+    if (stillValid()) {
+      tabsStore.markPendingExternalChange(id, false);
+      if (activateAfterCheck) tabsStore.activate(id);
+    }
+  }
+
+  /**
+   * 统一 TAB 激活：切换前检查磁盘 mtime，必要时让用户确认是否采用外部版本。
+   * 所有用户可见的标签切换入口都应先走这里，而不是直接 tabsStore.activate。
+   */
+  async function requestActivateTab(id: string): Promise<void> {
+    const target = tabsStore.tabs.find((tab) => tab.id === id);
+    if (!target) return;
+
+    const alreadyActive = tabsStore.activeTabId === id;
+    if (alreadyActive) {
+      // 已激活时仍要检查一次：用户可能正在这个标签上，文件又被外部改成了新的 mtime。
+      // 已忽略的 mtime 不变时直接返回，避免同一修改反复提示。
+      const path = target.path;
+      if (!path || target.view.viewMode === 'image' || target.ignoredExternalModifiedMs === null) {
+        return;
+      }
+    }
+
+    // 切走前先 flush，保证刚输入的 300ms 防抖内容计入脏状态判断。
+    if (!alreadyActive) {
+      options.flushTab?.(tabsStore.activeTabId);
+    }
+
+    await checkTabExternalChange(id, ++activationToken, true);
+  }
+
+  /** 窗口从非活动状态恢复时检查当前标签，不需要切换激活。 */
+  async function checkActiveTabExternalChange(): Promise<void> {
+    // 原生对话框弹出/关闭会让窗口反复 focus，冷却期内跳过，避免无限弹窗。
+    if (dialogOpen || focusCheckInFlight || Date.now() - dialogClosedAt < DIALOG_FOCUS_COOLDOWN_MS) {
+      return;
+    }
+    focusCheckInFlight = true;
+    try {
+      const tab = tabsStore.activeTab;
+      if (!tab?.path) return;
+      const key = `${tab.id}\u0000${tab.path}`;
+      const promptedMtime = focusPrompted.get(key);
+      if (promptedMtime !== undefined && promptedMtime === tab.lastModifiedTime) {
+        // 这个 mtime 已经提示过：对话框里无论选了“保留/取消”，都不该因 focus 再问一次。
+        return;
+      }
+
+      options.flushTab?.(tabsStore.activeTabId);
+      await checkTabExternalChange(tabsStore.activeTabId, ++activationToken, false);
+
+      // 记录本次检查时的 mtime；真正刷新 mtime 的分支会改 tab.lastModifiedTime，
+      // 于是下一次外部修改产生新 mtime 时仍能正常提示。
+      const after = tabsStore.tabs.find((item) => item.id === tab.id);
+      if (after?.path) {
+        focusPrompted.set(`${after.id}\u0000${after.path}`, after.lastModifiedTime ?? -1);
+      }
+    } finally {
+      focusCheckInFlight = false;
     }
   }
 
@@ -708,5 +962,7 @@ export function useDocumentSession(options: DocumentSessionOptions = {}) {
     closeTabsToLeft,
     closeSavedTabs,
     handleWorkspaceChange,
+    requestActivateTab,
+    checkActiveTabExternalChange,
   };
 }

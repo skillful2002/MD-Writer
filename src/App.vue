@@ -188,7 +188,9 @@ const { stats, outlineItems, activeOutlinePos, handleEditorUpdate, scrollToHeadi
   useAppEditorState(activeEditorRef);
 
 const { activeViewMode, imagePreviewUrl, isFullscreenPreview, handleOpenImage, closeFullscreenPreview, resetToEditor } =
-  useImagePreview();
+  useImagePreview({
+    activateTab: (id) => void documentSession.requestActivateTab(id),
+  });
 
 /** 把某个标签的缓存展示态投影到全局（状态栏 / 大纲面板）。 */
 function projectTabState(tab: TabState) {
@@ -532,7 +534,7 @@ async function handleOpenSearchResult(selection: {
 }) {
   const existing = tabsStore.findTabByPath(selection.path);
   if (existing) {
-    tabsStore.activate(existing.id);
+    await documentSession.requestActivateTab(existing.id);
   } else {
     const opened = await documentSession.openDocumentWithPrompt(selection.path, false);
     if (!opened) return;
@@ -721,7 +723,7 @@ function handleFileCreatedWrapper(name: string, isFolder: boolean, targetDir?: s
 
 /** 标签栏：激活 / 关闭 / 排序 / 新建。 */
 function handleTabActivate(id: string) {
-  tabsStore.activate(id);
+  void documentSession.requestActivateTab(id);
 }
 
 async function handleTabClose(id: string) {
@@ -1125,14 +1127,21 @@ const { executeCommand } = useCommandDispatcher({
     await documentSession.saveAllTabs();
   },
   activateNextTab: () => {
-    tabsStore.activateNext();
+    const tabs = tabsStore.tabs;
+    if (tabs.length === 0) return;
+    const next = tabs[(tabsStore.activeIndex + 1) % tabs.length];
+    void documentSession.requestActivateTab(next.id);
   },
   activatePreviousTab: () => {
-    tabsStore.activatePrevious();
+    const tabs = tabsStore.tabs;
+    if (tabs.length === 0) return;
+    const previous = tabs[(tabsStore.activeIndex - 1 + tabs.length) % tabs.length];
+    void documentSession.requestActivateTab(previous.id);
   },
   // activateByIndex 是 1 基，与 tab.jump1..9 的序号对齐
   activateTabByIndex: (index: number) => {
-    tabsStore.activateByIndex(index);
+    const target = tabsStore.tabs[index - 1];
+    if (target) void documentSession.requestActivateTab(target.id);
   },
   openRecentByIndex,
   openRecentFileByIndex,
@@ -1189,8 +1198,22 @@ useMenuEvents(async (commandId) => {
   await executeCommand(commandId, 'menu');
 });
 
+/** 窗口从非活动状态恢复时，主动检查当前标签是否被外部修改。 */
+function handleWindowFocus() {
+  void documentSession.checkActiveTabExternalChange();
+}
+
+/** 部分平台切走窗口不触发 blur/focus，用 visibilitychange 兜底。 */
+function handleVisibilityChange() {
+  if (document.visibilityState === 'visible') {
+    handleWindowFocus();
+  }
+}
+
 onMounted(async () => {
   window.addEventListener('keydown', handleImageManagerKeydown);
+  window.addEventListener('focus', handleWindowFocus);
+  document.addEventListener('visibilitychange', handleVisibilityChange);
   // 字体枚举（macOS 上首次可达数百 ms）后台预取并缓存，
   // 打开设置面板时直接命中，避免首开同步等待 IPC。
   prefetchSystemFonts();
@@ -1216,6 +1239,8 @@ onMounted(async () => {
 
 onUnmounted(() => {
   window.removeEventListener('keydown', handleImageManagerKeydown);
+  window.removeEventListener('focus', handleWindowFocus);
+  document.removeEventListener('visibilitychange', handleVisibilityChange);
   workspaceSession.cleanup();
   windowSession.cleanup();
   stopWatchingMenuShortcuts();

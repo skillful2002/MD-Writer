@@ -36,6 +36,11 @@ export async function openDocument(path: string) {
   return invokeCommand<DocumentOpenResult>(TAURI_COMMANDS.openDocument, { path });
 }
 
+/** 读取文件当前 mtime；返回 null 表示文件不存在。 */
+export async function readDocumentModifiedTime(path: string): Promise<number | null> {
+  return invokeCommand<number | null>(TAURI_COMMANDS.getDocumentModifiedTimeMs, { path });
+}
+
 export async function saveDocument(
   path: string,
   content: string,

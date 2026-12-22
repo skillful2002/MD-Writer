@@ -385,6 +385,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             open_document,
             save_document,
+            get_document_modified_time_ms,
             list_document_history,
             read_document_history,
             restore_document_history,

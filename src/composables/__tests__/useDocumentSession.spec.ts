@@ -7,6 +7,7 @@ const confirmMock = vi.fn();
 const messageMock = vi.fn();
 const openDocumentMock = vi.fn();
 const saveDocumentMock = vi.fn();
+const readDocumentModifiedTimeMock = vi.fn();
 
 const recentFilesStoreState = {
   add: vi.fn(),
@@ -29,6 +30,7 @@ vi.mock('../../services/tauri/dialog', () => ({
 vi.mock('../../services/tauri/document', () => ({
   openDocument: openDocumentMock,
   saveDocument: saveDocumentMock,
+  readDocumentModifiedTime: readDocumentModifiedTimeMock,
 }));
 
 vi.mock('../../stores/recentFiles', () => ({
@@ -56,6 +58,7 @@ describe('useDocumentSession', () => {
     messageMock.mockReset();
     openDocumentMock.mockReset();
     saveDocumentMock.mockReset();
+    readDocumentModifiedTimeMock.mockReset();
     recentFilesStoreState.add.mockClear();
   });
 
@@ -98,7 +101,7 @@ describe('useDocumentSession', () => {
         lastModifiedMs: 1500,
         encoding: 'utf-8',
       });
-    confirmMock.mockResolvedValueOnce(true);
+    messageMock.mockResolvedValueOnce('强制覆盖');
 
     const session = await loadSession();
     const tabs = await store();
@@ -308,41 +311,37 @@ describe('useDocumentSession', () => {
     expect(tabs.activeTab.isDirty).toBe(true);
   });
 
-  it('reloads clean tabs after external workspace changes', async () => {
+  it('marks clean tabs on external workspace changes without reloading', async () => {
     vi.useFakeTimers();
-    openDocumentMock
-      .mockResolvedValueOnce({
-        path: '/tmp/demo.md',
-        content: 'old',
-        lastModifiedMs: 1000,
-        encoding: 'utf-8',
-      })
-      .mockResolvedValueOnce({
-        path: '/tmp/demo.md',
-        content: 'updated',
-        lastModifiedMs: 1500,
-        encoding: 'utf-8',
-      });
+    openDocumentMock.mockResolvedValue({
+      path: '/tmp/demo.md',
+      content: 'old',
+      lastModifiedMs: 1000,
+      encoding: 'utf-8',
+    });
 
     const session = await loadSession();
     const tabs = await store();
 
     await session.openDocumentWithPrompt('/tmp/demo.md');
+    openDocumentMock.mockClear();
+
     await session.handleWorkspaceChange({
       rootPath: '/tmp',
       kind: 'modify',
       paths: ['/tmp/demo.md'],
     });
 
-    expect(tabs.activeTab.content).toBe('updated');
-    expect(tabs.activeTab.lastModifiedTime).toBe(1500);
-    expect(session.externalFileWarning.value).toBe('已同步外部修改');
+    expect(openDocumentMock).not.toHaveBeenCalled();
+    expect(tabs.activeTab.content).toBe('old');
+    expect(tabs.activeTab.pendingExternalChange).toBe(true);
+    expect(session.externalFileWarning.value).toContain('切换到该标签时可确认是否更新');
 
     vi.clearAllTimers();
     vi.useRealTimers();
   });
 
-  it('does not reload dirty tabs after external workspace changes', async () => {
+  it('marks dirty tabs on external workspace changes without reloading', async () => {
     vi.useFakeTimers();
     openDocumentMock.mockResolvedValue({
       path: '/tmp/demo.md',
@@ -367,7 +366,7 @@ describe('useDocumentSession', () => {
 
     expect(openDocumentMock).not.toHaveBeenCalled();
     expect(tabs.activeTab.content).toBe('draft');
-    expect(session.externalFileWarning.value).toBe('检测到外部修改，保存时会再次确认');
+    expect(tabs.activeTab.pendingExternalChange).toBe(true);
 
     vi.clearAllTimers();
     vi.useRealTimers();
@@ -647,5 +646,339 @@ describe('useDocumentSession', () => {
 
     expect(tabs.tabs.map((tab) => tab.path)).toEqual(['/tmp/a.md']);
     expect(tabs.activeTabId).toBe(keep!.id);
+  });
+});
+
+describe('useDocumentSession external-change activation', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    openMock.mockReset();
+    saveMock.mockReset();
+    confirmMock.mockReset();
+    messageMock.mockReset();
+    openDocumentMock.mockReset();
+    saveDocumentMock.mockReset();
+    readDocumentModifiedTimeMock.mockReset();
+    recentFilesStoreState.add.mockClear();
+  });
+
+  async function loadSession() {
+    const { useDocumentSession } = await import('../useDocumentSession');
+    return useDocumentSession();
+  }
+
+  async function store() {
+    const { useTabsStore } = await import('../../stores/tabs');
+    return useTabsStore();
+  }
+
+  async function openTwoTabs() {
+    openDocumentMock.mockImplementation(async (path: string) => ({
+      path,
+      content: path === '/tmp/a.md' ? 'a-old' : 'b-old',
+      lastModifiedMs: 1000,
+      encoding: 'utf-8',
+    }));
+    const session = await loadSession();
+    const tabs = await store();
+    await session.openDocumentWithPrompt('/tmp/a.md');
+    await session.openDocumentWithPrompt('/tmp/b.md');
+    // 默认停在 a.md，让测试里的目标标签 b.md 是“切换过去”的标签。
+    tabs.activate(tabs.tabs[0].id);
+    return { session, tabs };
+  }
+
+  it('prompts on switch and reloads the disk version when the user chooses update', async () => {
+    const { session, tabs } = await openTwoTabs();
+    const target = tabs.tabs.find((tab) => tab.path === '/tmp/b.md')!;
+
+    readDocumentModifiedTimeMock.mockResolvedValue(2000);
+    confirmMock.mockResolvedValue(true);
+    openDocumentMock.mockImplementation(async (path: string) => ({
+      path,
+      content: 'b-new',
+      lastModifiedMs: 2000,
+      encoding: 'utf-8',
+    }));
+
+    await session.requestActivateTab(target.id);
+
+    expect(confirmMock).toHaveBeenCalled();
+    expect(tabs.activeTabId).toBe(target.id);
+    expect(tabs.activeTab.content).toBe('b-new');
+    expect(tabs.activeTab.lastModifiedTime).toBe(2000);
+    expect(tabs.activeTab.pendingExternalChange).toBe(false);
+  });
+
+  it('ignores the same mtime after the user chooses not to update', async () => {
+    const { session, tabs } = await openTwoTabs();
+    const target = tabs.tabs.find((tab) => tab.path === '/tmp/b.md')!;
+
+    readDocumentModifiedTimeMock.mockResolvedValue(2000);
+    confirmMock.mockResolvedValue(false);
+
+    await session.requestActivateTab(target.id);
+
+    expect(tabs.activeTab.content).toBe('b-old');
+    expect(tabs.activeTab.lastModifiedTime).toBe(1000);
+    expect(tabs.activeTab.ignoredExternalModifiedMs).toBe(2000);
+
+    // 回到另一个标签再切回来，同一 mtime 不再提示
+    const other = tabs.tabs.find((tab) => tab.path === '/tmp/a.md')!;
+    await session.requestActivateTab(other.id);
+    confirmMock.mockClear();
+    await session.requestActivateTab(target.id);
+
+    expect(confirmMock).not.toHaveBeenCalled();
+    expect(tabs.activeTab.content).toBe('b-old');
+
+    // 文件再次变化后重新提示：只让目标文件读到新 mtime，避免干扰对照标签。
+    readDocumentModifiedTimeMock.mockImplementation(async (path: string) =>
+      path === '/tmp/b.md' ? 3000 : 1000,
+    );
+    confirmMock.mockResolvedValue(false);
+    await session.requestActivateTab(other.id);
+    confirmMock.mockClear();
+    await session.requestActivateTab(target.id);
+
+    expect(confirmMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('uses the external version for a dirty tab without saving the local buffer', async () => {
+    const { session, tabs } = await openTwoTabs();
+    const target = tabs.tabs.find((tab) => tab.path === '/tmp/b.md')!;
+    tabs.updateContent(target.id, 'b-unsaved');
+    tabs.markUserEdit(target.id);
+
+    readDocumentModifiedTimeMock.mockResolvedValue(2000);
+    messageMock.mockResolvedValue('使用外部版本');
+    openDocumentMock.mockImplementation(async (path: string) => ({
+      path,
+      content: 'b-from-disk',
+      lastModifiedMs: 2000,
+      encoding: 'utf-8',
+    }));
+
+    await session.requestActivateTab(target.id);
+
+    expect(messageMock).toHaveBeenCalled();
+    expect(saveDocumentMock).not.toHaveBeenCalled();
+    expect(tabs.activeTab.content).toBe('b-from-disk');
+    expect(tabs.activeTab.isDirty).toBe(false);
+  });
+
+  it('keeps the local buffer for a dirty tab and preserves conflict protection', async () => {
+    const { session, tabs } = await openTwoTabs();
+    const target = tabs.tabs.find((tab) => tab.path === '/tmp/b.md')!;
+    tabs.updateContent(target.id, 'b-unsaved');
+    tabs.markUserEdit(target.id);
+
+    readDocumentModifiedTimeMock.mockResolvedValue(2000);
+    messageMock.mockResolvedValue('保留当前修改');
+
+    await session.requestActivateTab(target.id);
+
+    expect(tabs.activeTab.content).toBe('b-unsaved');
+    expect(tabs.activeTab.lastModifiedTime).toBe(1000);
+    expect(tabs.activeTab.ignoredExternalModifiedMs).toBe(2000);
+  });
+
+  it('does not switch tabs when the dirty-tab prompt is cancelled', async () => {
+    const { session, tabs } = await openTwoTabs();
+    const target = tabs.tabs.find((tab) => tab.path === '/tmp/b.md')!;
+    const activeBefore = tabs.activeTabId;
+    tabs.updateContent(target.id, 'b-unsaved');
+    tabs.markUserEdit(target.id);
+
+    readDocumentModifiedTimeMock.mockResolvedValue(2000);
+    messageMock.mockResolvedValue('取消');
+
+    await session.requestActivateTab(target.id);
+
+    expect(tabs.activeTabId).toBe(activeBefore);
+    expect(tabs.activeTab.ignoredExternalModifiedMs).toBeNull();
+  });
+
+  it('filters a self-triggered watcher event when mtime and content match', async () => {
+    const { session, tabs } = await openTwoTabs();
+    const target = tabs.tabs.find((tab) => tab.path === '/tmp/b.md')!;
+    tabs.markPendingExternalChange(target.id, true);
+
+    readDocumentModifiedTimeMock.mockResolvedValue(1000);
+    confirmMock.mockResolvedValue(false);
+
+    await session.requestActivateTab(target.id);
+
+    expect(confirmMock).not.toHaveBeenCalled();
+    expect(tabs.activeTab.pendingExternalChange).toBe(false);
+  });
+
+  it('does not let an old activation overwrite a newer one', async () => {
+    const { session, tabs } = await openTwoTabs();
+    openDocumentMock.mockImplementation(async (path: string) => ({
+      path,
+      content: 'x',
+      lastModifiedMs: 1000,
+      encoding: 'utf-8',
+    }));
+    await session.openDocumentWithPrompt('/tmp/c.md');
+    const target = tabs.tabs.find((tab) => tab.path === '/tmp/b.md')!;
+    const other = tabs.tabs.find((tab) => tab.path === '/tmp/c.md')!;
+    tabs.activate(tabs.tabs[0].id);
+
+    // 让 mtime 立即返回，但把确认框卡住：旧请求会在等待用户确认期间被新请求取代。
+    readDocumentModifiedTimeMock.mockImplementation(async (path: string) =>
+      path === '/tmp/b.md' ? 2000 : 1000,
+    );
+    let resolveConfirm!: (value: boolean) => void;
+    confirmMock.mockReturnValue(
+      new Promise<boolean>((resolve) => {
+        resolveConfirm = resolve;
+      }),
+    );
+    openDocumentMock.mockImplementation(async (path: string) => ({
+      path,
+      content: 'stale',
+      lastModifiedMs: 3000,
+      encoding: 'utf-8',
+    }));
+
+    const stale = session.requestActivateTab(target.id);
+    // 先让旧请求走到确认框前
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const fresh = session.requestActivateTab(other.id);
+    await fresh;
+    resolveConfirm(true);
+    await stale;
+
+    expect(tabs.activeTabId).toBe(other.id);
+  });
+});
+
+describe('useDocumentSession save conflict and focus checks', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    openMock.mockReset();
+    saveMock.mockReset();
+    confirmMock.mockReset();
+    messageMock.mockReset();
+    openDocumentMock.mockReset();
+    saveDocumentMock.mockReset();
+    readDocumentModifiedTimeMock.mockReset();
+    recentFilesStoreState.add.mockClear();
+  });
+
+  async function loadSession() {
+    const { useDocumentSession } = await import('../useDocumentSession');
+    return useDocumentSession();
+  }
+
+  async function store() {
+    const { useTabsStore } = await import('../../stores/tabs');
+    return useTabsStore();
+  }
+
+  it('loads the external version from the save conflict prompt', async () => {
+    saveDocumentMock.mockRejectedValueOnce({ code: 'document_conflict', message: 'conflict' });
+    messageMock.mockResolvedValueOnce('使用外部更改');
+    openDocumentMock.mockResolvedValue({
+      path: '/tmp/demo.md',
+      content: 'external',
+      lastModifiedMs: 2000,
+      encoding: 'utf-8',
+    });
+
+    const session = await loadSession();
+    const tabs = await store();
+    tabs.replaceDocument(tabs.activeTabId, {
+      content: 'local draft',
+      path: '/tmp/demo.md',
+      lastModifiedTime: 1000,
+    });
+    tabs.updateContent(tabs.activeTabId, 'local draft');
+
+    await expect(session.saveCurrentDocument()).resolves.toBe(false);
+
+    expect(messageMock).toHaveBeenCalled();
+    expect(saveDocumentMock).toHaveBeenCalledTimes(1);
+    expect(tabs.activeTab.content).toBe('external');
+    expect(tabs.activeTab.lastModifiedTime).toBe(2000);
+    expect(tabs.activeTab.isDirty).toBe(false);
+  });
+
+  it('checks the active tab when the window regains focus', async () => {
+    openDocumentMock.mockResolvedValue({
+      path: '/tmp/demo.md',
+      content: 'old',
+      lastModifiedMs: 1000,
+      encoding: 'utf-8',
+    });
+    const session = await loadSession();
+    const tabs = await store();
+    await session.loadDocumentFromPath('/tmp/demo.md');
+
+    readDocumentModifiedTimeMock.mockResolvedValue(2000);
+    confirmMock.mockResolvedValue(true);
+    openDocumentMock.mockResolvedValue({
+      path: '/tmp/demo.md',
+      content: 'new',
+      lastModifiedMs: 2000,
+      encoding: 'utf-8',
+    });
+
+    await session.checkActiveTabExternalChange();
+
+    expect(confirmMock).toHaveBeenCalled();
+    expect(tabs.activeTab.content).toBe('new');
+    expect(tabs.activeTab.lastModifiedTime).toBe(2000);
+  });
+});
+
+describe('useDocumentSession focus prompt loop guard', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    openMock.mockReset();
+    saveMock.mockReset();
+    confirmMock.mockReset();
+    messageMock.mockReset();
+    openDocumentMock.mockReset();
+    saveDocumentMock.mockReset();
+    readDocumentModifiedTimeMock.mockReset();
+    recentFilesStoreState.add.mockClear();
+  });
+
+  async function loadSession() {
+    const { useDocumentSession } = await import('../useDocumentSession');
+    return useDocumentSession();
+  }
+
+  async function store() {
+    const { useTabsStore } = await import('../../stores/tabs');
+    return useTabsStore();
+  }
+
+  it('does not re-prompt for the same mtime after a focus check', async () => {
+    openDocumentMock.mockResolvedValue({
+      path: '/tmp/demo.md',
+      content: 'old',
+      lastModifiedMs: 1000,
+      encoding: 'utf-8',
+    });
+    const session = await loadSession();
+    const tabs = await store();
+    await session.loadDocumentFromPath('/tmp/demo.md');
+
+    readDocumentModifiedTimeMock.mockResolvedValue(2000);
+    confirmMock.mockResolvedValue(false); // 用户选择“不更新”
+
+    await session.checkActiveTabExternalChange();
+    expect(confirmMock).toHaveBeenCalledTimes(1);
+
+    // 模拟原生对话框关闭后窗口再次 focus
+    await session.checkActiveTabExternalChange();
+    expect(confirmMock).toHaveBeenCalledTimes(1);
+    expect(tabs.activeTab.ignoredExternalModifiedMs).toBe(2000);
   });
 });

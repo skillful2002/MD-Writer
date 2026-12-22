@@ -39,6 +39,7 @@ export const TAURI_COMMANDS = {
   moveWorkspaceEntry: 'move_workspace_entry',
   notifyFrontendReady: 'notify_frontend_ready',
   openDocument: 'open_document',
+  getDocumentModifiedTimeMs: 'get_document_modified_time_ms',
   openEditorWindow: 'open_editor_window',
   refreshNativeMenuShortcuts: 'refresh_native_menu_shortcuts',
   syncTableMenuState: 'sync_table_menu_state',

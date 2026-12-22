@@ -13,7 +13,12 @@ import { message } from '../services/tauri/dialog';
  * 图片标签的 `view.viewMode === 'image'` 在生命周期内不变，App 侧据此判定该标签
  * 不需要挂载 MarkdownEditor 实例。
  */
-export function useImagePreview() {
+export interface ImagePreviewOptions {
+  /** 复用现有标签时走统一激活入口（由 App 注入，避免图片预览依赖 documentSession）。 */
+  activateTab?: (id: string) => void;
+}
+
+export function useImagePreview(options: ImagePreviewOptions = {}) {
   const tabsStore = useTabsStore();
 
   const activeViewMode = computed(() => tabsStore.activeTab.view.viewMode);
@@ -31,7 +36,12 @@ export function useImagePreview() {
       (tab) => tab.view.viewMode === 'image' && tab.view.imagePath === path,
     );
     if (existing) {
-      tabsStore.activate(existing.id);
+      // 图片标签无磁盘内容，activateTab 入口内部会直接放行。
+      if (options.activateTab) {
+        options.activateTab(existing.id);
+      } else {
+        tabsStore.activate(existing.id);
+      }
       isFullscreenPreview.value = false;
       return;
     }

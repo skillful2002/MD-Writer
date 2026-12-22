@@ -24,8 +24,8 @@ pub use config::{
     write_app_settings_command,
 };
 pub use document::{
-    authorize_image_asset, import_document_image, open_document, resolve_document_image_path,
-    save_document, save_document_image,
+    authorize_image_asset, get_document_modified_time_ms, import_document_image, open_document,
+    resolve_document_image_path, save_document, save_document_image,
 };
 pub use history::{
     clear_document_history, delete_document_history, list_document_history,

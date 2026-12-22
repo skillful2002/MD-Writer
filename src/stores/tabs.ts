@@ -70,6 +70,16 @@ export interface TabState {
   /** 文件已在外部/应用内被删除，缓冲区保留 */
   fileDeleted: boolean;
   /**
+   * watcher 曾检测到该文件被外部修改，等待切换标签时确认是否更新。
+   * 这是运行时状态，不写进会话快照。
+   */
+  pendingExternalChange: boolean;
+  /**
+   * 用户选择“不更新 / 保留当前修改”时忽略的磁盘 mtime。
+   * 同一个 mtime 不重复提示；文件再次变化时仍会提示。
+   */
+  ignoredExternalModifiedMs: number | null;
+  /**
    * 撤销栈重置令牌：历史版本「覆盖恢复」成功后自增，
    * 编辑器据此把内容灌回并清空 prosemirror-history，避免恢复后按一次撤销退回旧内容。
    */
@@ -182,6 +192,8 @@ export function createTab(options: CreateTabOptions = {}): TabState {
     everActivated: options.everActivated ?? false,
     loading: options.loading ?? false,
     fileDeleted: options.fileDeleted ?? false,
+    pendingExternalChange: false,
+    ignoredExternalModifiedMs: null,
     historyResetToken: 0,
   };
   recomputeDirty(tab);
@@ -359,6 +371,8 @@ export const useTabsStore = defineStore('tabs', {
       tab.hasUserEdit = false;
       tab.fileDeleted = false;
       tab.loading = false;
+      tab.pendingExternalChange = false;
+      tab.ignoredExternalModifiedMs = null;
       recomputeDirty(tab);
     },
 
@@ -419,7 +433,31 @@ export const useTabsStore = defineStore('tabs', {
         tab.lastModifiedTime = lastModifiedTime;
       }
       tab.fileDeleted = false;
+      tab.pendingExternalChange = false;
+      tab.ignoredExternalModifiedMs = null;
       recomputeDirty(tab);
+    },
+
+    /**
+     * watcher 检测到外部修改：只标记，不做静默重载。
+     * 由标签切换流程决定是更新编辑器还是保留当前内容。
+     */
+    markPendingExternalChange(id: string | undefined, pending = true): void {
+      const tab = this.resolveTab(id);
+      tab.pendingExternalChange = pending;
+    },
+
+    /** 记录用户选择“不更新”时忽略的磁盘 mtime，避免同一修改反复提示。 */
+    setIgnoredExternalModifiedMs(id: string | undefined, modifiedMs: number | null): void {
+      const tab = this.resolveTab(id);
+      tab.ignoredExternalModifiedMs = modifiedMs;
+      tab.pendingExternalChange = false;
+    },
+
+    /** 更新标签记录的磁盘 mtime（保存成功后由后端返回值驱动）。 */
+    setLastModifiedTime(id: string | undefined, lastModifiedTime: number | null): void {
+      const tab = this.resolveTab(id);
+      tab.lastModifiedTime = lastModifiedTime;
     },
 
     /** 把标签重置为空白未命名缓冲（关闭文件夹、新建文档时用）。 */
@@ -445,6 +483,8 @@ export const useTabsStore = defineStore('tabs', {
       tab.initialLine = null;
       tab.fileDeleted = false;
       tab.loading = false;
+      tab.pendingExternalChange = false;
+      tab.ignoredExternalModifiedMs = null;
     },
 
     setSuggestedDir(id: string | undefined, dir: string | null): void {
@@ -527,6 +567,8 @@ export const useTabsStore = defineStore('tabs', {
       tab.path = newPath;
       tab.fileDeleted = false;
       tab.suggestedDir = null;
+      tab.pendingExternalChange = false;
+      tab.ignoredExternalModifiedMs = null;
     },
 
     /** 路径被删除（应用内删除或外部 watcher）：保留缓冲区，只打标记。 */
@@ -535,6 +577,8 @@ export const useTabsStore = defineStore('tabs', {
       for (const tab of this.tabs) {
         if (tab.path === path) {
           tab.fileDeleted = true;
+          tab.pendingExternalChange = false;
+          tab.ignoredExternalModifiedMs = null;
           hits.push(tab.id);
         }
       }

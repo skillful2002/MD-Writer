@@ -224,6 +224,19 @@ fn validate_image_asset_path(path: &Path) -> Result<PathBuf, AppError> {
     Ok(path.canonicalize()?)
 }
 
+/// 读取文件当前修改时间（毫秒）。
+///
+/// 返回 `None` 表示文件已不存在；前端在切换标签时用它做轻量外部修改检查，
+/// 不必为每个标签读取整份文件。
+#[tauri::command]
+pub fn get_document_modified_time_ms(path: String) -> Result<Option<u64>, AppError> {
+    let path_ref = Path::new(&path);
+    if !path_ref.exists() {
+        return Ok(None);
+    }
+    read_modified_time_ms(path_ref).map(Some)
+}
+
 fn read_modified_time_ms(path: &Path) -> Result<u64, AppError> {
     let metadata = fs::metadata(path)?;
     let modified = metadata.modified()?;
@@ -262,8 +275,8 @@ fn unique_image_target(images_dir: &Path, filename: &str) -> (PathBuf, String) {
 #[cfg(test)]
 mod tests {
     use super::{
-        atomic_write, import_document_image, open_document, save_document, save_document_image,
-        validate_image_asset_path,
+        atomic_write, get_document_modified_time_ms, import_document_image, open_document,
+        save_document, save_document_image, validate_image_asset_path,
     };
     use crate::error::AppError;
     use base64::Engine;
@@ -297,6 +310,29 @@ mod tests {
         assert_eq!(result.content, "# demo");
         assert!(result.last_modified_ms > 0);
 
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn get_document_modified_time_ms_matches_open_document() {
+        let dir = test_dir();
+        let path = dir.join("demo.md");
+        atomic_write(&path, b"# demo").unwrap();
+        let path_str = path.to_string_lossy().to_string();
+
+        let result = open_document(path_str.clone()).unwrap();
+        let modified = get_document_modified_time_ms(path_str).unwrap();
+
+        assert_eq!(modified, Some(result.last_modified_ms));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn get_document_modified_time_ms_returns_none_for_missing_file() {
+        let dir = test_dir();
+        let path = dir.join("missing.md").to_string_lossy().to_string();
+
+        assert_eq!(get_document_modified_time_ms(path).unwrap(), None);
         let _ = fs::remove_dir_all(dir);
     }
 

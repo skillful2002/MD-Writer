@@ -150,12 +150,15 @@ bun run test
   - Images: `png`, `jpg`, `jpeg`, `gif`, `webp`, `svg`
 - If a file type is “missing” from the sidebar, this Rust filter is usually why.
 
-### External file watching only refreshes the tree
+### External file watching marks tabs; switching resolves the conflict
 
-- The native watcher in `src-tauri/src/lib.rs` emits debounced `file-changed` events.
-- `useFileTree.ts` listens for those and refreshes the folder tree when the changed path is inside the current root folder.
-- That path does not auto-reload the open document content.
-- Save conflict detection is handled separately with last-modified timestamps in `useFileOperations.ts`.
+- The native `notify` watcher in `src-tauri/src/state.rs` emits debounced `workspace-changed` events (`rootPath`, `kind`, `paths`); there is no `file-changed` event and no `useFileTree.ts` / `useFileOperations.ts`.
+- `useWorkspaceSession.ts` refreshes the tree and forwards events to `useDocumentSession.handleWorkspaceChange`.
+- `modify` / `create` events only mark affected tabs with `pendingExternalChange`; they never silently reload content. `remove` events call `tabsStore.dropPath()` and keep the buffer with `fileDeleted`.
+- Every user-visible TAB switch must go through `documentSession.requestActivateTab(id)`; it reads the disk mtime via `get_document_modified_time_ms`, asks the user to update/keep the buffer when needed, and always re-checks its activation token after each `await` to survive concurrent switches.
+- `App.vue` also calls `checkActiveTabExternalChange()` on window `focus` / `visibilitychange`, so the active tab is checked when the window regains focus; the same prompts are reused.
+- Save conflict detection remains a separate mtime check in Rust (`save_document` with `expected_last_modified_ms`). Its prompt offers `使用外部更改 / 强制覆盖 / 取消`; choosing the external version loads the disk content and abandons the local buffer without writing to disk.
+- Do not reintroduce direct `tabsStore.activate()` calls for user-driven switches; internal, explicit sync paths (save-as, image preview, session restore) are the exceptions.
 
 ### Drag and drop is split in two places
 
