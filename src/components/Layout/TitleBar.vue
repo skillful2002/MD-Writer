@@ -7,13 +7,13 @@
       color: var(--text-color);
       border-color: var(--border-color);
     "
-    data-tauri-drag-region
+    data-tauri-drag-region="deep"
   >
     <!-- 左：logo + HTML 菜单（仅 Win/Linux；Mac 走系统菜单栏） -->
     <div v-if="!isMac" class="flex items-center h-full space-x-1">
       <img src="/icon.png" class="w-4 h-4 mr-2" alt="Logo" />
 
-      <div class="flex items-center h-full" data-tauri-no-drag>
+      <div class="flex items-center h-full" data-tauri-drag-region="false">
         <div
           v-for="menu in menus"
           :key="menu.id"
@@ -32,6 +32,7 @@
               border: 1px solid var(--border-color);
               border-top: none;
             "
+            data-tauri-drag-region="false"
             @mousedown.stop
           >
             <template v-for="(item, idx) in menu.items" :key="idx">
@@ -70,13 +71,13 @@
       </div>
     </div>
 
-    <!-- 中：文件名（全平台居中，替代原生标题栏文本） -->
-    <div class="flex-1 text-center text-xs truncate px-3" data-tauri-no-drag>
+    <!-- 中：文件名（全平台居中，替代原生标题栏文本；属于可拖拽区） -->
+    <div class="flex-1 text-center text-xs truncate px-3">
       {{ fileTitle || '未命名' }}
     </div>
 
     <!-- 右：面板切换按钮 + 窗口控制按钮（窗口按钮仅 Win/Linux，Mac 用系统红绿灯） -->
-    <div class="flex items-center h-full ml-auto" data-tauri-no-drag>
+    <div class="flex items-center h-full ml-auto" data-tauri-drag-region="false">
       <button
         v-if="hasUpdate"
         class="update-indicator"
@@ -105,15 +106,29 @@
         @toggle-outline="$emit('toggle-outline')"
         @toggle-source="$emit('toggle-source')"
         @toggle-focus="$emit('toggle-focus')"
-        @toggle-toolbar="settingsStore.updateSetting('toolbarVisible', !settingsStore.settings.toolbarVisible)"
+        @toggle-toolbar="
+          settingsStore.updateSetting('toolbarVisible', !settingsStore.settings.toolbarVisible)
+        "
       />
 
-      <div v-if="!isMac" class="control-btn hover:bg-black/5" @click="minimize">
+      <button
+        v-if="!isMac"
+        type="button"
+        class="control-btn hover:bg-black/5"
+        aria-label="最小化"
+        @click="minimize"
+      >
         <svg class="w-3 h-3" viewBox="0 0 12 12">
           <rect fill="currentColor" width="10" height="1" x="1" y="6" />
         </svg>
-      </div>
-      <div v-if="!isMac" class="control-btn hover:bg-black/5" @click="toggleMaximize">
+      </button>
+      <button
+        v-if="!isMac"
+        type="button"
+        class="control-btn hover:bg-black/5"
+        aria-label="最大化或还原"
+        @click="toggleMaximize"
+      >
         <svg class="w-3 h-3" viewBox="0 0 12 12">
           <rect
             fill="currentColor"
@@ -126,8 +141,14 @@
             fill-opacity="0"
           />
         </svg>
-      </div>
-      <div v-if="!isMac" class="control-btn hover:bg-red-500 hover:text-white group" @click="close">
+      </button>
+      <button
+        v-if="!isMac"
+        type="button"
+        class="control-btn hover:bg-red-500 hover:text-white group"
+        aria-label="关闭"
+        @click="close"
+      >
         <svg class="w-3 h-3" viewBox="0 0 12 12">
           <path
             fill="currentColor"
@@ -136,7 +157,7 @@
             stroke-width="1.2"
           />
         </svg>
-      </div>
+      </button>
     </div>
   </div>
 </template>

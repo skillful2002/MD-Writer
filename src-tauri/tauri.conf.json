@@ -22,7 +22,7 @@
         "transparent": false,
         "shadow": true,
         "titleBarStyle": "Overlay",
-        "hiddenTitle": false,
+        "hiddenTitle": true,
         "dragDropEnabled": false
       }
     ],

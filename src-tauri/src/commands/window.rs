@@ -99,7 +99,9 @@ pub async fn open_editor_window(
     let builder = builder.decorations(false);
 
     #[cfg(target_os = "macos")]
-    let builder = builder.title_bar_style(TitleBarStyle::Transparent);
+    let builder = builder
+        .title_bar_style(TitleBarStyle::Overlay)
+        .hidden_title(true);
 
     let window = builder
         .build()

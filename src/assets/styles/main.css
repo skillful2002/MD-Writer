@@ -232,23 +232,27 @@ body {
     color 0.2s;
 }
 
-/* ── 标题栏拖拽 ────────────────────────────────────────────── */
-.custom-titlebar-drag-area {
-  cursor: default;
-}
-
-[data-tauri-drag-region] {
+/* ── 标题栏拖拽 ──────────────────────────────────────────────
+ * 实际拖拽由 Tauri 注入的 drag.js 根据 data-tauri-drag-region 处理；
+ * 以下 -webkit-app-region 仅作 Electron/旧 WebView 兼容，不参与 Tauri 判定。
+ * data-tauri-no-drag 是项目内 CSS 钩子，drag.js 只识别
+ * data-tauri-drag-region="false"，交互元素需显式标注后者。
+ */
+[data-tauri-drag-region]:not([data-tauri-drag-region='false']),
+[data-tauri-drag-region='deep'] *:not([data-tauri-drag-region='false']) {
   -webkit-app-region: drag;
 }
 
 [data-tauri-no-drag],
 [data-tauri-no-drag] *,
-[data-tauri-drag-region] button,
-[data-tauri-drag-region] input,
-[data-tauri-drag-region] textarea,
-[data-tauri-drag-region] select,
-[data-tauri-drag-region] a,
-[data-tauri-drag-region] [role='button'] {
+[data-tauri-drag-region='false'],
+[data-tauri-drag-region='false'] *,
+[data-tauri-drag-region]:not([data-tauri-drag-region='false']) button,
+[data-tauri-drag-region]:not([data-tauri-drag-region='false']) input,
+[data-tauri-drag-region]:not([data-tauri-drag-region='false']) textarea,
+[data-tauri-drag-region]:not([data-tauri-drag-region='false']) select,
+[data-tauri-drag-region]:not([data-tauri-drag-region='false']) a,
+[data-tauri-drag-region]:not([data-tauri-drag-region='false']) [role='button'] {
   -webkit-app-region: no-drag;
 }
 
